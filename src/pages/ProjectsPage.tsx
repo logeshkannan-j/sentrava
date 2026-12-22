@@ -3,12 +3,12 @@ import { ArrowRight, Building2, CalendarRange, CheckCircle2, FolderKanban, Layer
 import { useApp } from '../lib/app-context'
 import { getProjects } from '../lib/api'
 import type { ProjectSummary } from '../lib/types'
-import { cn, formatDate, projectAccent, statusTone } from '../lib/utils'
+import { cn, formatDate, projectAccent, roleLabel, statusTone } from '../lib/utils'
 import { Badge, Button, PageHeader, ProgressBar } from '../components/ui/primitives'
 import { EmptyState, ErrorState, Skeleton } from '../components/ui/states'
 
 export function ProjectsPage() {
-  const { projectId, setProjectId, navigate, projects: contextProjects } = useApp()
+  const { projectId, setProjectId, navigate, projects: contextProjects, context } = useApp()
   const projectsQuery = useQuery({ queryKey: ['projects'], queryFn: ({ signal }) => getProjects(signal) })
   const projects = projectsQuery.data?.projects ?? contextProjects
   const activeProject = projects.find((project) => project.id === projectId)
@@ -31,7 +31,9 @@ export function ProjectsPage() {
       <PageHeader
         eyebrow="Project Operations · Projects"
         title="Projects Portfolio"
-        description="Authorised projects in this workspace. Selecting a project scopes dashboards, registers, gate operations and Biggie to that site — portfolio scope keeps all reads and disables mutations."
+        description={singleProject
+          ? 'Your site. Dashboards, registers, the gate and Biggie all show this project.'
+          : 'Your sites. Pick a project to see its dashboards, registers, gate and Biggie. The all-projects view is read-only.'}
         actions={
           <>
             <Button variant="secondary" size="sm" icon={<RefreshCw size={13} className={projectsQuery.isFetching ? 'animate-spin' : undefined} />} onClick={() => { void projectsQuery.refetch() }} disabled={projectsQuery.isFetching}>Refresh</Button>
@@ -41,12 +43,12 @@ export function ProjectsPage() {
       />
 
       {/* Portfolio summary */}
-      <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {[
           { label: 'Authorised projects', value: String(projects.length), hint: `${activeCount} active in delivery`, icon: FolderKanban, tone: 'border-gold-bright/25 bg-gold-soft text-gold' },
-          { label: 'Active scope', value: portfolio ? 'Portfolio' : activeProject?.code ?? '—', hint: portfolio ? 'All authorised projects · read-only' : activeProject?.name ?? 'Select a project', icon: Layers, tone: portfolio ? 'border-warning/25 bg-warning-soft text-warning' : 'border-info/25 bg-info-soft text-info' },
+          { label: 'Showing', value: portfolio ? 'All projects' : activeProject?.name ?? '—', hint: portfolio ? 'Read-only view' : activeProject?.location ?? 'Select a project', icon: Layers, tone: portfolio ? 'border-warning/25 bg-warning-soft text-warning' : 'border-info/25 bg-info-soft text-info' },
           { label: singleProject ? 'Delivery progress' : 'Average delivery progress', value: averageProgress === null ? '—' : `${averageProgress}%`, hint: averageProgress === null ? 'Progress not reported yet' : singleProject ? 'Reported progress' : 'Mean reported progress across projects', icon: CheckCircle2, tone: 'border-success/25 bg-success-soft text-success' },
-          { label: 'Current role', value: projects.length ? 'Scoped access' : 'No projects', hint: 'Project access is enforced by the API for the configured role', icon: Users, tone: 'border-line bg-surface-2 text-ink-2' },
+          { label: 'Your role', value: context?.roleLabel ?? (context?.role ? roleLabel(context.role) : '—'), hint: projects.length ? `You can open ${projects.length} project${projects.length === 1 ? '' : 's'}` : 'No projects yet', icon: Users, tone: 'border-line bg-surface-2 text-ink-2' },
         ].map((item) => {
           const Icon = item.icon
           return (
@@ -65,7 +67,7 @@ export function ProjectsPage() {
       {portfolio && (
         <div className="flex flex-wrap items-center gap-2 rounded-xl border border-warning/25 bg-warning-soft px-3.5 py-2.5 text-[11.5px] font-semibold text-warning">
           <Layers size={14} />
-          Portfolio scope is active: dashboards, reports and AI combine all authorised projects. Creating or editing records, gate movements and workflow actions require a specific project.
+          You are viewing all projects together. To add or change records or use the gate, pick one project.
         </div>
       )}
 
@@ -81,9 +83,9 @@ export function ProjectsPage() {
       ) : projectsQuery.isError && !projects.length ? (
         <ErrorState message={(projectsQuery.error as Error).message} onRetry={() => { void projectsQuery.refetch() }} />
       ) : projects.length === 0 ? (
-        <div className="surface"><EmptyState icon={<FolderKanban size={21} />} title="No projects assigned" description="No projects are available to the configured local role. Check SENTRAVA_DEV_PROJECTS on the API server." /></div>
+        <div className="surface"><EmptyState icon={<FolderKanban size={21} />} title="No projects yet" description="Ask your administrator to give you access to a project." /></div>
       ) : (
-        <div className="grid gap-4 lg:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           {projects.map((project) => {
             const current = project.id === projectId
             const accent = project.accent ?? projectAccent(project.id)
@@ -95,7 +97,6 @@ export function ProjectsPage() {
                   <span className="grid size-12 shrink-0 place-items-center rounded-2xl border border-gold-bright/35 bg-[linear-gradient(135deg,rgba(141,185,240,.36),rgba(245,182,158,.3))] text-gold"><Building2 size={21} /></span>
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono text-[10.5px] font-bold tracking-[0.06em] text-gold">{project.code}</span>
                       <Badge tone={statusTone(project.status)} dot>{project.status}</Badge>
                       {current && <Badge tone="gold" icon={<CheckCircle2 size={11} />}>Current scope</Badge>}
                     </div>
@@ -130,7 +131,6 @@ export function ProjectsPage() {
                 <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-line-soft pt-4">
                   <Button variant="primary" size="sm" icon={<ArrowRight size={13} />} onClick={() => openProject(project, 'dashboard')}>{current ? 'Open dashboard' : 'Switch to project'}</Button>
                   <Button variant="secondary" size="sm" icon={<Map size={13} />} onClick={() => openProject(project, 'project-overview')}>Site map</Button>
-                  <span className="ml-auto hidden font-mono text-[10px] text-ink-3 sm:inline">{project.id}</span>
                 </div>
               </article>
             )
@@ -139,7 +139,7 @@ export function ProjectsPage() {
       )}
 
       <p className="px-1 text-[10.5px] leading-relaxed text-ink-3">
-        Projects are provisioned in the local SQLite workspace. This workspace does not expose project creation or deletion from the UI; project access for the configured role is enforced by the API server.
+        To add a project or change who can open it, ask your administrator.
       </p>
     </div>
   )

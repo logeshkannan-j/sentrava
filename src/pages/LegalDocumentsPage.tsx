@@ -1,22 +1,23 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  CalendarDays, Copy, FileText, FolderLock, FolderOpen, HardDrive, Paperclip, Pencil, Plus, RefreshCw, Search, Trash2, Upload,
+  CalendarDays, Copy, Download, Eye, FileText, FolderLock, FolderOpen, HardDrive, Loader2, MoreHorizontal, Paperclip, Pencil, Plus, RefreshCw, Search, Trash2, Upload,
 } from 'lucide-react'
 import { useMemo, useRef, useState, type FormEvent } from 'react'
 import { useApp } from '../lib/app-context'
 import {
   ApiError, MAX_UPLOAD_BYTES, UPLOAD_ACCEPT, copyLegalAttachment, createLegalDocument, deleteLegalAttachment, deleteLegalDocument,
-  fileToBase64, getLegalDocuments, updateLegalDocument, uploadLegalAttachment,
+  fileToBase64, getLegalDocuments, isInlinePreviewable, updateLegalDocument, uploadLegalAttachment,
 } from '../lib/api'
 import type { AttachmentMeta, LegalDocument, LegalDocumentInput } from '../lib/types'
 import { cn, formatBytes, formatDate, formatDateTime, type Tone } from '../lib/utils'
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog'
 import { KpiCard } from '../components/ui/kpi-card'
-import { Badge, Button, PageHeader } from '../components/ui/primitives'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '../components/ui/menu'
+import { Badge, Button, IconButton, PageHeader } from '../components/ui/primitives'
 import { EmptyState, ErrorState, InlineAlert, Skeleton } from '../components/ui/states'
 import { useToast } from '../components/ui/toast'
 import {
-  AttachmentRow, ErrorList, SelectField, TextAreaField, TextField, formInputClass, formLabelClass, useAttachmentActions, useDebouncedValue,
+  ErrorList, SelectField, TextAreaField, TextField, actorRoleLabel, formInputClass, formLabelClass, useAttachmentActions, useDebouncedValue,
 } from '../components/workforce/shared'
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
@@ -31,6 +32,22 @@ function expiryMeta(doc: Pick<LegalDocument, 'expiryDate'>): { tone: Tone; label
   const soon = new Date(Date.now() + 60 * 86400000).toISOString().slice(0, 10)
   if (doc.expiryDate <= soon) return { tone: 'warning', label: `Expiring ${formatDate(doc.expiryDate)}` }
   return { tone: 'success', label: `Valid to ${formatDate(doc.expiryDate)}` }
+}
+
+/**
+ * The name to show for whoever stored or uploaded something. Account ids (such as the local developer account
+ * "local-developer") are not names, so the role is shown instead, or nothing when the role is unknown.
+ */
+function personLabel(name: string | undefined, id: string | undefined, role?: string): string {
+  const value = (name || id || '').trim()
+  const looksLikeAccountId = !value || (value === id && /^[a-z0-9]+(?:[-_.][a-z0-9]+)+$/.test(value))
+  if (!looksLikeAccountId) return value
+  return role ? actorRoleLabel(role) : ''
+}
+
+function fileTypeLabel(fileName: string): string {
+  const index = fileName.lastIndexOf('.')
+  return index > 0 ? fileName.slice(index + 1).toUpperCase().slice(0, 5) : 'FILE'
 }
 
 function confidentialityTone(value: string): Tone {
@@ -234,7 +251,7 @@ function CopyAttachmentDialog({ targetDoc, presetSource, projectId, onClose, onD
                             <span className="block break-all text-[12.5px] font-bold leading-snug text-ink">{attachment.fileName}</span>
                             <span className="mt-0.5 block text-[11px] font-semibold text-ink-2">{doc.title}</span>
                             <span className="mt-0.5 block text-[10.5px] text-ink-3">
-                              {attachment.label ? `${attachment.label} · ` : ''}{formatBytes(attachment.sizeBytes)} · uploaded by {attachment.uploaderName || attachment.uploadedBy || 'Unknown'}{attachment.uploaderRole ? ` (${attachment.uploaderRole})` : ''} · {formatDateTime(attachment.createdAt)}
+                              {attachment.label ? `${attachment.label} · ` : ''}{formatBytes(attachment.sizeBytes)} · uploaded {personLabel(attachment.uploaderName, attachment.uploadedBy, attachment.uploaderRole) ? `by ${personLabel(attachment.uploaderName, attachment.uploadedBy, attachment.uploaderRole)} · ` : ''}{formatDateTime(attachment.createdAt)}
                             </span>
                           </span>
                         </label>
@@ -250,7 +267,7 @@ function CopyAttachmentDialog({ targetDoc, presetSource, projectId, onClose, onD
                     <div className="text-[9.5px] font-extrabold uppercase tracking-[0.13em] text-ink-3">Copy being reused</div>
                     <div className="mt-0.5 break-all text-[12.5px] font-bold text-ink">{selectedSource?.attachment.fileName}</div>
                     <div className="mt-0.5 text-[11px] text-ink-2">From: {selectedSource?.doc.title ?? 'current document'}</div>
-                    {selectedSource && <div className="mt-0.5 text-[10.5px] text-ink-3">{formatBytes(selectedSource.attachment.sizeBytes)} · uploaded by {selectedSource.attachment.uploaderName || selectedSource.attachment.uploadedBy || 'Unknown'}{selectedSource.attachment.uploaderRole ? ` (${selectedSource.attachment.uploaderRole})` : ''} · {formatDateTime(selectedSource.attachment.createdAt)}</div>}
+                    {selectedSource && <div className="mt-0.5 text-[10.5px] text-ink-3">{formatBytes(selectedSource.attachment.sizeBytes)} · uploaded {personLabel(selectedSource.attachment.uploaderName, selectedSource.attachment.uploadedBy, selectedSource.attachment.uploaderRole) ? `by ${personLabel(selectedSource.attachment.uploaderName, selectedSource.attachment.uploadedBy, selectedSource.attachment.uploaderRole)} · ` : ''}{formatDateTime(selectedSource.attachment.createdAt)}</div>}
                   </div>
                 )}
                 {destinationOptions.length === 0 ? (
@@ -285,10 +302,73 @@ function CopyAttachmentDialog({ targetDoc, presetSource, projectId, onClose, onD
   )
 }
 
+// ---------- One attached copy ----------
+
+/**
+ * An attached copy: View and Download up front; copying and removing sit in the “…” menu so a removal is
+ * never one stray tap away (removing still asks for confirmation).
+ */
+function VaultCopyRow({ attachment, busy, onView, onDownload, onCopy, onRemove }: {
+  attachment: AttachmentMeta
+  busy: boolean
+  onView: (attachment: AttachmentMeta) => void
+  onDownload: (attachment: AttachmentMeta) => void
+  onCopy?: (attachment: AttachmentMeta) => void
+  onRemove?: (attachment: AttachmentMeta) => void
+}) {
+  const previewable = isInlinePreviewable(attachment.mimeType)
+  const uploader = personLabel(attachment.uploaderName, attachment.uploadedBy, attachment.uploaderRole)
+  const actionClass = 'inline-flex h-8 items-center justify-center gap-1.5 rounded-[0.6rem] border border-line bg-surface px-2.5 text-[11.5px] font-bold text-ink transition-colors hover:border-ink-3/50 hover:bg-surface-3 disabled:pointer-events-none disabled:opacity-50'
+  return (
+    <div className="rounded-xl border border-line bg-surface-2/60 p-3">
+      <div className="flex items-start gap-2.5">
+        <span className="grid size-9 shrink-0 place-items-center rounded-lg border border-line bg-surface text-ink-2" aria-hidden="true">
+          {busy ? <Loader2 size={16} className="animate-spin" /> : <FileText size={16} />}
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="min-w-0 break-all text-[12.5px] font-bold leading-snug text-ink">{attachment.label || attachment.fileName}</span>
+            <Badge tone="neutral">{fileTypeLabel(attachment.fileName)}</Badge>
+            <span className="font-mono text-[10.5px] font-semibold text-ink-3">{formatBytes(attachment.sizeBytes)}</span>
+          </div>
+          {attachment.label && <div className="mt-0.5 break-all text-[10.5px] text-ink-3">{attachment.fileName}</div>}
+          <div className="mt-1 text-[10.5px] text-ink-3">
+            Uploaded {uploader && <>by <span className="font-bold text-ink-2">{uploader}</span> · </>}<time dateTime={attachment.createdAt}>{formatDateTime(attachment.createdAt)}</time>
+          </div>
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            {previewable && (
+              <button type="button" disabled={busy} onClick={() => onView(attachment)} className={actionClass} aria-label={`View ${attachment.fileName} in a new tab`}>
+                <Eye size={13} /> View
+              </button>
+            )}
+            <button type="button" disabled={busy} onClick={() => onDownload(attachment)} className={actionClass} aria-label={`Download ${attachment.fileName}`}>
+              <Download size={13} /> Download
+            </button>
+          </div>
+        </div>
+        {(onCopy || onRemove) && (
+          <DropdownMenu modal={false}>
+            <DropdownMenuTrigger asChild>
+              <IconButton label={`More actions for ${attachment.fileName}`} className="-mr-1 -mt-1 size-8" disabled={busy}><MoreHorizontal size={16} /></IconButton>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent>
+              {onCopy && <DropdownMenuItem onSelect={() => onCopy(attachment)}><Copy size={14} />Copy to another document</DropdownMenuItem>}
+              {onCopy && onRemove && <DropdownMenuSeparator />}
+              {onRemove && <DropdownMenuItem onSelect={() => onRemove(attachment)} className="text-critical data-[highlighted]:bg-critical-soft data-[highlighted]:text-critical"><Trash2 size={14} />Remove this copy…</DropdownMenuItem>}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
+      </div>
+    </div>
+  )
+}
+
 // ---------- Document card ----------
 
-function LegalDocumentCard({ doc, canManage, canDelete, canRecord, uploading, onEdit, onDelete, onPickFiles, onCopyFrom, onCopyTo, onView, onDownload, onRemoveAttachment, busyAttachmentId }: {
+function LegalDocumentCard({ doc, storedBy, canManage, canDelete, canRecord, uploading, onEdit, onDelete, onPickFiles, onCopyFrom, onCopyTo, onView, onDownload, onRemoveAttachment, busyAttachmentId }: {
   doc: LegalDocument
+  /** Who stored the document, already turned into a name or role (empty when unknown). */
+  storedBy: string
   canManage: boolean
   canDelete: boolean
   canRecord: boolean
@@ -340,8 +420,8 @@ function LegalDocumentCard({ doc, canManage, canDelete, canRecord, uploading, on
           <dd className="mt-0.5 font-semibold text-ink-2">{doc.party || '—'}</dd>
         </div>
         <div className="col-span-2 sm:col-span-4">
-          <dt className="font-extrabold uppercase tracking-[0.1em] text-ink-3">Stored in vault</dt>
-          <dd className="mt-0.5 font-semibold text-ink-2">{doc.createdByName || doc.createdBy || 'System'} · {formatDateTime(doc.createdAt)}{doc.updatedAt !== doc.createdAt ? ` · updated ${formatDateTime(doc.updatedAt)}` : ''}</dd>
+          <dt className="font-extrabold uppercase tracking-[0.1em] text-ink-3">Stored</dt>
+          <dd className="mt-0.5 font-semibold text-ink-2">{storedBy ? `${storedBy} · ` : ''}{formatDateTime(doc.createdAt)}{doc.updatedAt !== doc.createdAt ? ` · updated ${formatDateTime(doc.updatedAt)}` : ''}</dd>
         </div>
       </dl>
 
@@ -358,25 +438,25 @@ function LegalDocumentCard({ doc, canManage, canDelete, canRecord, uploading, on
           {canManage && (
             <div className="flex flex-wrap items-center gap-1.5">
               <Button variant="secondary" size="xs" icon={<Upload size={12} />} loading={uploading} disabled={!canRecord || uploading} title={!canRecord ? 'Select a specific project to attach copies' : undefined} onClick={onPickFiles}>Attach copies</Button>
-              <Button variant="secondary" size="xs" icon={<Copy size={12} />} disabled={!canRecord || uploading} title={!canRecord ? 'Select a specific project to copy copies' : undefined} onClick={onCopyFrom}>Copy from another document</Button>
+              <Button variant="secondary" size="xs" icon={<Copy size={12} />} disabled={!canRecord || uploading} title={!canRecord ? 'Select a specific project to reuse a copy' : undefined} onClick={onCopyFrom}>Reuse a copy</Button>
             </div>
           )}
         </div>
         {doc.attachments.length === 0 ? (
           <p className="mt-2 text-[11.5px] leading-relaxed text-ink-3">
-            No scanned copy is attached yet.{canManage ? ' Use “Attach copies” to upload PDF or image copies (up to 10 MB each, multiple files allowed), or reuse a copy already stored on another document.' : ''}
+            No scanned copy yet.{canManage ? ' Use “Attach copies” to upload a PDF or photo (up to 10 MB each), or “Reuse a copy” to take one from another document.' : ''}
           </p>
         ) : (
           <div className="mt-2.5 space-y-2">
             {doc.attachments.map((attachment) => (
-              <AttachmentRow
+              <VaultCopyRow
                 key={attachment.id}
                 attachment={attachment}
                 busy={busyAttachmentId === attachment.id}
                 onView={onView}
                 onDownload={onDownload}
                 onCopy={canManage && canRecord && !uploading ? onCopyTo : undefined}
-                onDelete={canManage && canRecord && !uploading ? onRemoveAttachment : undefined}
+                onRemove={canManage && canRecord && !uploading ? onRemoveAttachment : undefined}
               />
             ))}
           </div>
@@ -386,7 +466,16 @@ function LegalDocumentCard({ doc, canManage, canDelete, canRecord, uploading, on
       {canManage && (
         <div className="mt-3 flex flex-wrap items-center justify-end gap-1.5">
           <Button variant="ghost" size="xs" icon={<Pencil size={12} />} disabled={!canRecord} title={!canRecord ? 'Select a specific project to edit documents' : undefined} onClick={onEdit}>Edit details</Button>
-          {canDelete && <Button variant="ghost" size="xs" icon={<Trash2 size={12} />} disabled={!canRecord} title={!canRecord ? 'Select a specific project to delete documents' : undefined} onClick={onDelete}>Delete document</Button>}
+          {canDelete && (
+            <DropdownMenu modal={false}>
+              <DropdownMenuTrigger asChild>
+                <IconButton label={`More actions for ${doc.title}`} className="size-7" disabled={!canRecord}><MoreHorizontal size={15} /></IconButton>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent>
+                <DropdownMenuItem onSelect={onDelete} className="text-critical data-[highlighted]:bg-critical-soft data-[highlighted]:text-critical"><Trash2 size={14} />Delete document…</DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
         </div>
       )}
     </article>
@@ -546,7 +635,7 @@ export function LegalDocumentsPage() {
       <PageHeader
         eyebrow="Administration · Legal Document Vault"
         title="Legal Document Vault"
-        description="Single, searchable storage for statutory licences, labour licences, insurance policies and compliance records. Attach multiple scanned copies, reuse an existing copy on another document, and track versions, uploader names, timestamps and expiry dates."
+        description="One safe place for licences, insurance policies and other legal papers. Attach scanned copies, keep versions, and see what expires soon."
         actions={
           <>
             <Button variant="secondary" size="sm" icon={<RefreshCw size={13} className={docsQuery.isFetching ? 'animate-spin' : ''} />} onClick={() => { void docsQuery.refetch() }}>Refresh</Button>
@@ -565,8 +654,8 @@ export function LegalDocumentsPage() {
       </div>
 
       {canManage && needsProject && (
-        <InlineAlert tone="warning" title="Portfolio scope is read-only">
-          Pick a project to store legal documents or attach copies.
+        <InlineAlert tone="warning" title="You are viewing all projects">
+          Choose a project to store documents or attach copies.
           <div className="mt-2 flex flex-wrap gap-2">
             {projects.slice(0, 4).map((project) => (
               <Button key={project.id} size="xs" variant="secondary" onClick={() => setProjectId(project.id)}>{project.name}</Button>
@@ -575,11 +664,11 @@ export function LegalDocumentsPage() {
         </InlineAlert>
       )}
       {!canManage && (
-        <InlineAlert tone="info" title="Read-only vault">
-          Your role can search and review legal documents and their attached copies. Only administrators and the safety team can store documents, attach or copy files, or edit details.
+        <InlineAlert tone="info" title="View only">
+          You can search and open documents and their copies. Only administrators and the safety team can store, attach or change them.
         </InlineAlert>
       )}
-      {canManage && <InlineAlert tone="info" title="Copies, versions and audit trail"><span className="font-semibold">Attach copies</span> accepts PDF, image, Office, text, CSV and ZIP files up to 10 MB each — several files at once are allowed. <span className="font-semibold">Copy from another document</span> reuses an existing copy without uploading it again. Every upload, copy, edit and delete records your name and the time in the audit trail.</InlineAlert>}
+      {canManage && summary.total > 0 && <InlineAlert tone="info" title="Attaching copies"><span className="font-semibold">Attach copies</span> takes PDF, photo, Office, text, CSV and ZIP files up to 10 MB each, several at once. <span className="font-semibold">Reuse a copy</span> takes a file already stored on another document. Every change is saved with your name and the time.</InlineAlert>}
 
       <div className="surface space-y-3 p-4">
         <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-6">
@@ -644,13 +733,22 @@ export function LegalDocumentsPage() {
         </div>
       ) : docsQuery.isError && !docsQuery.data ? (
         <div className="surface"><ErrorState message={(docsQuery.error as Error).message} onRetry={() => { void docsQuery.refetch() }} /></div>
+      ) : documents.length === 0 && (summary.total === 0 || !hasFilters) ? (
+        <div className="surface">
+          <EmptyState
+            icon={<FolderLock size={22} />}
+            title="No legal documents yet"
+            description={canRecord ? 'Store your first licence, insurance policy or certificate, then attach the scanned copy.' : canManage ? 'Choose a project in the top bar, then store your first document.' : 'The safety team or an administrator stores legal documents here.'}
+            action={canRecord ? <Button variant="primary" size="sm" icon={<Plus size={13} />} onClick={() => setFormDialog({ editing: null })}>Store legal document</Button> : undefined}
+          />
+        </div>
       ) : documents.length === 0 ? (
         <div className="surface">
           <EmptyState
             icon={<FolderLock size={22} />}
-            title="No legal documents match these filters"
-            description={hasFilters ? 'Try a different search, category, status, expiry state or issue period.' : 'Store the first statutory licence, insurance policy or compliance record in the vault.'}
-            action={hasFilters ? <Button variant="secondary" size="sm" onClick={clearFilters}>Clear filters</Button> : canRecord ? <Button variant="primary" size="sm" icon={<Plus size={13} />} onClick={() => setFormDialog({ editing: null })}>Store legal document</Button> : undefined}
+            title="No documents match these filters"
+            description="Try a different search, category, status, expiry or issue date."
+            action={<Button variant="secondary" size="sm" onClick={clearFilters}>Clear filters</Button>}
           />
         </div>
       ) : (
@@ -659,6 +757,7 @@ export function LegalDocumentsPage() {
             <LegalDocumentCard
               key={doc.id}
               doc={doc}
+              storedBy={personLabel(doc.createdByName, doc.createdBy, doc.createdBy && doc.createdBy === context?.actorId ? context?.role : undefined)}
               canManage={canManage}
               canDelete={canDelete}
               canRecord={canRecord}
@@ -714,8 +813,8 @@ export function LegalDocumentsPage() {
         {removing && (
           <DialogContent>
             <DialogHeader>
-              <DialogTitle>Remove {removing.attachment.fileName}?</DialogTitle>
-              <DialogDescription>The attached copy will be detached from “{removing.doc.title}” and deleted from storage. Copies of the same file on other documents are not affected. This cannot be undone.</DialogDescription>
+              <DialogTitle>Remove this copy?</DialogTitle>
+              <DialogDescription><span className="break-all font-semibold text-ink">{removing.attachment.label || removing.attachment.fileName}</span> will be taken off “{removing.doc.title}” and deleted. Copies of the same file on other documents stay. This cannot be undone.</DialogDescription>
             </DialogHeader>
             <DialogFooter>
               <Button variant="ghost" size="sm" onClick={() => setRemoving(null)} disabled={removeBusy}>Cancel</Button>
@@ -729,7 +828,7 @@ export function LegalDocumentsPage() {
         {deleting && (
           <DialogContent>
             <DialogHeader>
-              <DialogTitle>Delete “{deleting.title}” from the vault?</DialogTitle>
+              <DialogTitle className="pr-6">Delete “{deleting.title}” from the vault?</DialogTitle>
               <DialogDescription>
                 {deleting.attachments.length
                   ? `${deleting.attachments.length} attached cop${deleting.attachments.length === 1 ? 'y' : 'ies'} will be deleted with the document. Copies that were reused on other documents stay there.`

@@ -14,6 +14,9 @@ import { InlineAlert, ErrorState } from '../components/ui/states'
 import { SegmentedControl } from '../components/ui/tabs'
 import { useToast } from '../components/ui/toast'
 import { WorkerPortrait } from '../components/brand/WorkerPortrait'
+import { CameraQrScanner } from '../components/idcards/CameraQrScanner'
+import { CAMERA_SUPPORT_MESSAGE, cameraScanSupport, type CameraScanSupport } from '../lib/camera-scan'
+import { photoPath, usePhotoSrc } from '../lib/id-cards'
 
 type Method = 'QR scan' | 'Manual entry' | 'ID card' | 'ANPR'
 type Outcome =
@@ -66,6 +69,8 @@ export function GateTerminalPage() {
   const [clock, setClock] = useState(() => new Date())
   const inputRef = useRef<HTMLInputElement>(null)
   const scanSeq = useRef(0)
+  const [cameraSupport, setCameraSupport] = useState<CameraScanSupport | null>(null)
+  useEffect(() => { void cameraScanSupport().then(setCameraSupport) }, [])
 
   const gateQuery = useQuery({ queryKey: ['gate', projectId], queryFn: ({ signal }) => getGate(signal) })
   const data = gateQuery.data
@@ -280,7 +285,7 @@ export function GateTerminalPage() {
                 className="border-white/10 bg-white/[0.04]"
               />
             </div>
-            <span className="ml-auto inline-flex items-center gap-1.5 text-[10.5px] font-semibold text-[#8FA0B8]"><Camera size={12} className="text-[#8DB9F0]" />Camera bridge ready</span>
+            <span className="ml-auto inline-flex items-center gap-1.5 text-[10.5px] font-semibold text-[#8FA0B8]" title={cameraSupport && cameraSupport !== 'yes' ? CAMERA_SUPPORT_MESSAGE[cameraSupport] : undefined}><Camera size={12} className="text-[#8DB9F0]" />{cameraSupport === 'yes' ? 'Camera scanning available' : 'QR scanner or typed ID'}</span>
           </div>
 
           <div className="relative p-4 sm:p-5">
@@ -317,6 +322,7 @@ export function GateTerminalPage() {
                 onScan={() => void runScan(code)}
                 onPick={(value) => { setCode(value); void runScan(value) }}
                 showDemoCodes={sampleSite}
+                cameraSupport={cameraSupport}
               />
             )}
 
@@ -412,7 +418,7 @@ export function GateTerminalPage() {
 }
 
 function ScannerIdle({
-  code, setCode, scanning, method, disabled, manualFallback, setManualFallback, inputRef, onKeyDown, onScan, onPick, showDemoCodes,
+  code, setCode, scanning, method, disabled, manualFallback, setManualFallback, inputRef, onKeyDown, onScan, onPick, showDemoCodes, cameraSupport,
 }: {
   code: string
   setCode: (value: string) => void
@@ -427,13 +433,23 @@ function ScannerIdle({
   onPick: (value: string) => void
   /** The sample credentials only exist in the bundled sample dataset. */
   showDemoCodes: boolean
+  cameraSupport: CameraScanSupport | null
 }) {
   const showManual = manualFallback || method === 'Manual entry'
+  const [cameraOpen, setCameraOpen] = useState(false)
+  const [cameraNote, setCameraNote] = useState('')
+  const openCamera = () => {
+    if (cameraSupport === 'yes') { setCameraNote(''); setCameraOpen(true) }
+    else setCameraNote(CAMERA_SUPPORT_MESSAGE[cameraSupport ?? 'no-reader'])
+  }
   return (
     <div className="animate-fade-in">
       {/* QR display area */}
       {!showManual ? (
         <div className="relative mx-auto flex max-w-md flex-col items-center rounded-2xl border border-dashed border-[#8DB9F0]/30 bg-[#080d16]/50 px-6 py-7 text-center">
+          {cameraOpen && !disabled ? (
+            <CameraQrScanner onResult={(value) => { setCameraOpen(false); onPick(value) }} onClose={() => setCameraOpen(false)} />
+          ) : (
           <div className="relative grid size-36 place-items-center">
             <span className="absolute inset-0 rounded-[1.6rem] border-2 border-[#8DB9F0]/25" />
             <span className="absolute left-0 top-0 size-7 rounded-tl-[1.4rem] border-l-[3px] border-t-[3px] border-[#8DB9F0]" />
@@ -443,8 +459,13 @@ function ScannerIdle({
             <QrIcon size={62} strokeWidth={1.2} className="text-[#8DB9F0]/80" />
             {scanning && <span className="pointer-events-none absolute inset-x-3 top-1/2 h-0.5 rounded-full bg-[#8DB9F0] shadow-[0_0_18px_4px_rgba(141,185,240,.55)]" style={{ animation: 'scan 1.1s ease-in-out infinite' }} />}
           </div>
-          <div className="mt-4 text-[11px] font-extrabold uppercase tracking-[0.2em] text-[#F5B69E]">{scanning ? 'Reading credential…' : 'Ready to scan'}</div>
-          <p className="mt-1.5 max-w-xs text-[12px] leading-relaxed text-[#9EACC0]">Present the worker QR card, gate pass, visitor pass or vehicle plate to the camera — or type the ID below.</p>
+          )}
+          <div className="mt-4 text-[11px] font-extrabold uppercase tracking-[0.2em] text-[#F5B69E]">{scanning ? 'Reading credential…' : cameraOpen ? 'Camera on' : 'Ready to scan'}</div>
+          <p className="mt-1.5 max-w-xs text-[12px] leading-relaxed text-[#9EACC0]">Scan the worker’s ID card, gate pass or visitor pass with the QR scanner{method === 'QR scan' ? ' or the camera' : ''}, or type the ID below.</p>
+          {method === 'QR scan' && !cameraOpen && (
+            <Button type="button" variant="secondary" size="sm" icon={<Camera size={14} />} disabled={disabled} onClick={openCamera} className="mt-3 border-white/12 bg-white/[0.05] text-[#DCE4EF] hover:bg-white/[0.09]">Scan with camera</Button>
+          )}
+          {cameraNote && !cameraOpen && <p className="mt-2 max-w-sm text-[11.5px] leading-relaxed text-[#F5B69E]" role="status">{cameraNote}</p>}
           <form
             className="mt-4 flex w-full flex-col gap-2 sm:flex-row"
             onSubmit={(event) => { event.preventDefault(); onScan() }}
@@ -546,6 +567,7 @@ function ScanResultPanel({
   manualFallback: boolean
 }) {
   const meta = workerPhoto?.meta ?? {}
+  const photoSrc = usePhotoSrc(scan.kind === 'worker' && scan.id ? photoPath('worker', scan.id, scan.photoTag) : null)
   return (
     <div className="animate-fade-in" aria-live="polite">
       <div className={cn('overflow-hidden rounded-2xl border', eligible ? 'border-[#20A779]/35 bg-[#0b1f1a]/50' : 'border-[#D94B4B]/40 bg-[#251014]/60')}>
@@ -563,7 +585,7 @@ function ScanResultPanel({
           <div className="mx-auto w-28 shrink-0 sm:mx-0">
             {scan.kind === 'worker' ? (
               <div className="overflow-hidden rounded-2xl border-2 border-white/15 bg-[#16243A] shadow-[0_16px_36px_-18px_rgba(0,0,0,.8)]">
-                <WorkerPortrait name={scan.name ?? scan.code} code={scan.code} className="aspect-[4/5] w-full" rounded="xl" />
+                <WorkerPortrait name={scan.name ?? scan.code} code={scan.code} photoUrl={photoSrc} className="aspect-[4/5] w-full" rounded="xl" />
               </div>
             ) : (
               <div className={cn('grid aspect-[4/5] w-full place-items-center rounded-2xl border-2', eligible ? 'border-[#8DB9F0]/30 bg-[#8DB9F0]/10 text-[#F5B69E]' : 'border-[#D94B4B]/30 bg-[#D94B4B]/10 text-[#F38B8B]')}>

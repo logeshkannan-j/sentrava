@@ -186,7 +186,7 @@ export function IncidentCompositionChart({ stats, height = 220 }: { stats: Dashb
     { name: 'Lost time', value: stats.lostTime, color: dark ? '#E66363' : '#C74343' },
     { name: 'Other incidents', value: other, color: dark ? '#64748B' : '#7B8798' },
   ].filter((item) => item.value > 0)
-  if (!data.length) return <ChartEmpty height={height} message="No incidents recorded in this scope" />
+  if (!data.length) return <ChartEmpty height={height} message="No incidents recorded for this project yet" />
   const total = data.reduce((sum, item) => sum + item.value, 0)
   return (
     <div className="flex flex-col items-center gap-3 sm:flex-row">

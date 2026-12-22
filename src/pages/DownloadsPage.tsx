@@ -40,15 +40,7 @@ const primaryAction = cn(actionBase, 'bg-gold-bright text-[#13213A] shadow-[0_8p
 const secondaryAction = cn(actionBase, 'border border-line bg-surface text-ink hover:border-ink-3/50 hover:bg-surface-3')
 
 function FileActions({ card, file }: { card: DownloadFormCard; file: DownloadFileEntry }) {
-  if (!file.available || !file.url) {
-    return (
-      <div className="mt-2.5 flex flex-wrap items-center gap-2">
-        <span className="inline-flex h-8 items-center gap-1.5 rounded-[0.6rem] border border-dashed border-line bg-surface px-3 text-[11px] font-semibold text-ink-3">
-          File not supplied yet
-        </span>
-      </div>
-    )
-  }
+  if (!file.available || !file.url) return null
   const downloadable = <Download size={13} strokeWidth={2.1} aria-hidden="true" />
   return (
     <div className="mt-2.5 flex flex-wrap items-center gap-2">
@@ -81,16 +73,15 @@ function FileActions({ card, file }: { card: DownloadFormCard; file: DownloadFil
 function FileBlock({ card, file }: { card: DownloadFormCard; file: DownloadFileEntry }) {
   const meta = fileTypeMeta(file.type)
   const noteId = file.note ? `${card.id}-${file.fileName}-note` : undefined
+  const size = formatFileSize(file.sizeBytes)
   return (
-    <div className="rounded-xl border border-line-soft bg-surface-2/70 p-2.5" aria-describedby={noteId}>
+    <div className="rounded-xl border border-line-soft bg-surface-2/70 p-2.5" aria-describedby={noteId} title={file.available ? file.fileName : undefined}>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <Badge tone={meta.tone}>{meta.label}</Badge>
-        <span className="font-mono text-[10.5px] font-medium text-ink-3" title={file.sizeBytes !== null ? `${file.sizeBytes.toLocaleString('en-IN')} bytes` : undefined}>
-          {formatFileSize(file.sizeBytes)}
-        </span>
-        {!file.available && <Badge tone="warning" dot>Awaiting file</Badge>}
+        {file.label && <span className="text-[11.5px] font-semibold text-ink-2">{file.label}</span>}
+        {file.available && size && <span className="text-[11px] font-medium text-ink-3">{file.label ? '· ' : ''}{size}</span>}
+        {!file.available && <span className="text-[11px] font-semibold text-ink-3">Coming soon</span>}
       </div>
-      <div className="mt-1.5 break-all font-mono text-[10px] leading-snug text-ink-3">{file.fileName}</div>
       {file.note && (
         <div id={noteId} className="mt-1.5 flex items-start gap-1.5 text-[11px] font-semibold leading-snug text-warning">
           <Info size={12} className="mt-0.5 shrink-0" aria-hidden="true" />
@@ -126,14 +117,14 @@ function FormCard({ card }: { card: DownloadFormCard }) {
   )
 }
 
-function GroupHeading({ title, description, count }: { title: string; description?: string; count: number }) {
+function GroupHeading({ title, description, count, noun = 'form' }: { title: string; description?: string; count: number; noun?: string }) {
   return (
     <div className="mb-3.5 flex flex-wrap items-end justify-between gap-2">
       <div className="min-w-0">
         <h2 className="font-display text-lg font-semibold tracking-[-0.02em] text-ink sm:text-xl">{title}</h2>
         {description && <p className="mt-1 max-w-2xl text-[12.5px] leading-relaxed text-ink-2">{description}</p>}
       </div>
-      <Badge tone="neutral">{count} {count === 1 ? 'card' : 'cards'}</Badge>
+      <Badge tone="neutral">{count} {noun}{count === 1 ? '' : 's'}</Badge>
     </div>
   )
 }
@@ -244,14 +235,14 @@ export function DownloadsPage({ section }: { section?: DownloadSection }) {
           <div className="flex shrink-0 items-center justify-between gap-2 text-[11.5px] font-medium text-ink-3 sm:justify-end" role="status" aria-live="polite">
             <span>
               {summary.hadQuery
-                ? `Showing ${summary.matched} of ${summary.total} ${summary.total === 1 ? 'card' : 'cards'}`
-                : `${summary.total} ${summary.total === 1 ? 'card' : 'cards'} in this section`}
+                ? `${summary.matched} of ${summary.total} match`
+                : `${summary.total} ${summary.total === 1 ? 'form' : 'forms'}`}
             </span>
           </div>
         </div>
         <p className="mt-2 flex items-start gap-1.5 text-[11px] leading-relaxed text-ink-3">
           <Info size={12} className="mt-0.5 shrink-0" aria-hidden="true" />
-          <span>PDF forms can be viewed in a new tab or downloaded. Excel and PowerPoint files download only — open them in their desktop app.</span>
+          <span>PDF forms open in a new tab or download. Excel and PowerPoint files download only: open them in Excel or PowerPoint.</span>
         </p>
       </div>
 
@@ -260,7 +251,7 @@ export function DownloadsPage({ section }: { section?: DownloadSection }) {
           <EmptyState
             icon={<SearchX size={21} />}
             title="No forms match your search"
-            description={`No card title in ${active.name} contains “${query.trim()}”. Try a shorter word, check the spelling, or clear the search.`}
+            description={`Nothing in ${active.name} matches “${query.trim()}”. Try a shorter word, check the spelling, or clear the search.`}
             action={(
               <button type="button" onClick={() => setQuery('')} className={secondaryAction}>
                 <X size={13} aria-hidden="true" /> Clear search
@@ -274,7 +265,7 @@ export function DownloadsPage({ section }: { section?: DownloadSection }) {
             const filtered = filterCardsByTitle(group.cards, query)
             if (!filtered.length) return null
             const heading = group.title
-              ? <GroupHeading title={group.title} description={group.description} count={filtered.length} />
+              ? <GroupHeading title={group.title} description={group.description} count={filtered.length} noun={group.archive ? 'report' : 'form'} />
               : null
             if (group.archive) {
               return (

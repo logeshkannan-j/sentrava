@@ -39,7 +39,10 @@ npm run dev
 | `npm run preview` | Serve the production build locally |
 | `npm start` | Serve the built app (`dist/`) and the API from one Node.js server, the way the hosted site runs. Run `npm run build` first. |
 | `npm run lint` | Run oxlint |
-| `npm run test:api` | Run the store and HTTP API test suites (`node --test`) |
+| `npm run test:api` | Run the store, HTTP API, cloud storage and backup test suites (`node --test`) |
+| `npm run backup:db` | Create a consistent SQLite snapshot in `data/backups/` and, when cloud storage is configured, upload it to `<prefix>/backups/` (`-- --local-only`, `-- --keep 14`, `-- --db path`) |
+| `npm run restore:db -- <file> [--yes]` | Validate a backup file and (with `--yes`, API stopped) restore it; `--from-cloud <backup-file-name>` downloads it from the bucket first |
+| `npm run storage:migrate` | Move existing SQLite-stored document copies and induction files to the configured cloud bucket (`-- --dry-run`, `-- --db path`) |
 
 ### Configuration
 
@@ -59,10 +62,18 @@ The API development commands (`npm run dev:api` and `npm run dev:full`) load env
 | `SENTRAVA_DEV_PROJECTS` | `*` | Comma-separated project IDs the development fallback may access (`*` = all sample projects) |
 | `SENTRAVA_DEV_ACTOR_ID` | `local-developer` | Actor id for the development fallback on workflow transitions (used for approval separation) |
 | `SENTRAVA_AUTH_REQUIRED` | `false` | Set `true` to require a signed-in session on every API route. When `false` (default), requests without a session use the `SENTRAVA_DEV_*` fallback so local tools and tests keep working. |
-| `SENTRAVA_SHOW_DEMO_CREDENTIALS` | unset | Controls the `GET /api/auth/demo-accounts` endpoint. When unset, the endpoint reports demo accounts while auth is not required or `SENTRAVA_DEMO_SIGN_IN` is on; set `true` to always report them (for local demos/tests) or `false` to hide them everywhere. |
+| `SENTRAVA_SHOW_DEMO_CREDENTIALS` | unset | Controls the `GET /api/auth/demo-accounts` endpoint. When unset, the endpoint reports demo accounts while auth is not required or `SENTRAVA_DEMO_SIGN_IN` is on, except when a workspace file is loaded (a real site never lists them); set `true` to always report them (for local demos/tests) or `false` to hide them everywhere. |
 | `SENTRAVA_DEMO_SIGN_IN` | `false` | Set `true` on a public demo (the hosted site does) to list the demo accounts on the sign-in page, so visitors can pick one. Otherwise the sign-in page is manual username/password only. |
 | `SENTRAVA_SESSION_HOURS` | `12` | Session lifetime in hours (tokens are stored hashed, sent as an HttpOnly cookie and/or `Authorization: Bearer`). |
 | `SENTRAVA_DEMO_PASSWORD` | `Sentrava@2026` | Password for the seeded demo accounts. Change it before sharing a database. |
+| `SMTP_HOST` | — | Mail server for sign-in emails (forgot-password codes, email checks, access codes). For free Gmail use `smtp.gmail.com`. When unset, emails are not sent: each one is saved as a text file in the outbox folder instead, and the sign-in page tells people to ask their administrator. |
+| `SMTP_PORT` | `465` | Mail server port (`465` for Gmail with SSL, `587` for STARTTLS servers). |
+| `SMTP_SECURE` | `true` on port 465 | Set `false` for a STARTTLS server on port 587. |
+| `SMTP_USER` | — | Mail account user name (for Gmail, the full Gmail address). |
+| `SMTP_PASS` | — | Mail account password. For Gmail this must be a 16-character **app password** (Google Account → Security → 2-Step Verification → App passwords), not the normal password; spaces are ignored. |
+| `MAIL_FROM` | `SENTRAVA <SMTP_USER>` | Sender shown on emails, e.g. `SENTRAVA Safety <safety.site@gmail.com>`. |
+| `SENTRAVA_OUTBOX_DIR` | `data/outbox` | Folder where emails are saved when SMTP is not set up (or a send fails). Git-ignored; it holds sign-in codes, so keep it private. |
+| `SENTRAVA_TRUST_PROXY` | `false` | Set `true` behind a reverse proxy (Render does this) so sign-in rate limits use the visitor's address from `X-Forwarded-For` instead of the proxy's. |
 | `DEEPSEEK_API_KEY` | — | DeepSeek API key, read **only on the server** for Biggie's secure proxy. Never put it in frontend code or any `VITE_*` variable. When unset, Biggie uses the local deterministic engine and `/api/ai/status` reports `provider: "local"`. |
 | `DEEPSEEK_MODEL` | `deepseek-flash` | DeepSeek model used by the server proxy (for example `deepseek-flash`, or `deepseek-v4-pro`). |
 | `DEEPSEEK_BASE_URL` | `https://api.deepseek.com` | DeepSeek API base URL used by the server proxy (override for a local mock in tests). |
@@ -84,6 +95,18 @@ The API development commands (`npm run dev:api` and `npm run dev:full`) load env
 | `WHATSAPP_AUTO_WEBHOOK` | on | With the tunnel running, SENTRAVA sets Meta's phone-number webhook override to the current URL on every start (needs `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_VERIFY_TOKEN`). Set `off` to manage the callback URL by hand. |
 | `WHATSAPP_BUSINESS_ACCOUNT_ID` | — | Optional, recommended: the WhatsApp Business Account ID from Meta → WhatsApp → API Setup. When set, SENTRAVA also makes sure the app is subscribed to that account's webhooks, which the automatic URL update relies on. |
 | `CLOUDFLARED_PATH` | — | Full path to `cloudflared.exe` if it is not on `PATH` or in `%LOCALAPPDATA%\Programs\cloudflared`. |
+| `SENTRAVA_STORAGE_DRIVER` | `sqlite` | Where uploaded document copies and induction files are stored. `sqlite` (default) keeps them as BLOBs in the database; `s3` / `r2` store new uploads in an S3-compatible bucket. Set to `s3`/`r2` only with the `SENTRAVA_S3_*` variables below, otherwise the API refuses to start with a clear error. |
+| `SENTRAVA_S3_ENDPOINT` | — | S3-compatible endpoint, e.g. `https://<account-id>.r2.cloudflarestorage.com` (Cloudflare R2), `https://s3.us-west-004.backblazeb2.com` (Backblaze B2) or `https://<project>.supabase.co/storage/v1/s3` (Supabase Storage). |
+| `SENTRAVA_S3_REGION` | `auto` | Signing region. Use `auto` for R2, or the bucket's region for B2 / Supabase / AWS S3. |
+| `SENTRAVA_S3_BUCKET` | — | Bucket that holds document copies and backups. |
+| `SENTRAVA_S3_ACCESS_KEY_ID` | — | Bucket API access key (server-side only). |
+| `SENTRAVA_S3_SECRET_ACCESS_KEY` | — | Bucket API secret (server-side only; never sent to the browser). |
+| `SENTRAVA_S3_PREFIX` | `sentrava` | Key prefix inside the bucket: `<prefix>/attachments/...` for documents and `<prefix>/backups/...` for SQLite snapshots. |
+| `SENTRAVA_S3_FORCE_PATH_STYLE` | `true` | Path-style URLs (`endpoint/bucket/key`). Set `false` for virtual-host buckets (`bucket.endpoint/key`). |
+| `SENTRAVA_S3_TIMEOUT_MS` | `30000` | Timeout for each cloud storage request. |
+| `SENTRAVA_BACKUP_DIR` | `data/backups` | Local folder for database snapshots (kept alongside the cloud copy). |
+
+`.env.example` lists every variable with safe placeholder values; copy it to `.env` and fill in what you need.
 
 Without a session and with auth required, `/api/context` and every operational route return `401`. Sessions are stored in SQLite (`sessions` table) and every web/WhatsApp action is recorded against the signed-in user in the audit trail.
 
@@ -103,21 +126,6 @@ Seeded on first run (password `Sentrava@2026` unless `SENTRAVA_DEMO_PASSWORD` is
 | `procurement.manager` | Vishal Steel | Procurement Manager | Procurement | All projects |
 | `contractor` | Rajesh Kumar | Contractor | Operations | `PR-2026-001`, `PR-2026-014` |
 
-## Host it online for free
-
-[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/logeshkannan-j/sentrava)
-
-SENTRAVA can run as a single Node.js web service: `npm start` serves the built app and the API from the same address. The repository includes a [`render.yaml`](render.yaml) Blueprint for Render's free plan:
-
-1. Click **Deploy to Render** above and sign in to Render (a GitHub login works).
-2. Review the `sentrava-safety` web service it lists and approve the deploy. The first build takes a few minutes.
-3. Open the address Render shows, normally `https://sentrava-safety.onrender.com`. The sign-in page lists the demo accounts.
-
-What to expect on the free plan:
-
-- It sleeps after 15 minutes without visitors, and the next visit wakes it in about a minute.
-- Its disk is temporary, so the sample data is created again after every sleep, restart or redeploy. Use it as a demo, not for real records.
-- A service made from the public repository link does not redeploy when you push: click **Manual Deploy → Deploy latest commit** in the Render dashboard, or connect GitHub as below so every push to `main` redeploys it.
 ### Your own projects and monthly safety reports
 
 To run SENTRAVA for your own site instead of the sample projects, put a workspace file at `data/workspace.json` (or point `SENTRAVA_WORKSPACE_FILE` at one). The file is git-ignored, so company data never reaches GitHub.
@@ -155,6 +163,21 @@ A minimal file (every report field is optional; a missing figure is left out, ne
 
 The full list of report fields is the `MonthlyReportData` type in [src/lib/types.ts](src/lib/types.ts).
 
+## Host it online for free
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/logeshkannan-j/sentrava)
+
+SENTRAVA can run as a single Node.js web service: `npm start` serves the built app and the API from the same address. The repository includes a [`render.yaml`](render.yaml) Blueprint for Render's free plan:
+
+1. Click **Deploy to Render** above and sign in to Render (a GitHub login works).
+2. Review the `sentrava-safety` web service it lists and approve the deploy. The first build takes a few minutes.
+3. Open the address Render shows, normally `https://sentrava-safety.onrender.com`. The sign-in page lists the demo accounts.
+
+What to expect on the free plan:
+
+- It sleeps after 15 minutes without visitors, and the next visit wakes it in about a minute.
+- Its disk is temporary, so the sample data is created again after every sleep, restart or redeploy. Use it as a demo, not for real records.
+- A service made from the public repository link does not redeploy when you push: click **Manual Deploy → Deploy latest commit** in the Render dashboard, or connect GitHub as below so every push to `main` redeploys it.
 - Biggie answers with the built-in engine; add `DEEPSEEK_API_KEY` in the Render dashboard to use DeepSeek. The local Ollama model and the WhatsApp agent stay on your own computer.
 
 To redeploy on every push, connect GitHub to Render once:
@@ -213,9 +236,27 @@ To run the same build on your computer, run `npm run build`, then `npm start`, a
 - **Staff Directory** (`#staff-directory`) — employees and contractors in one register with live IN / OUT status, timestamped check-in / check-out movements and notes, add / edit / activate / delete, and sorting / filtering by type, status, order (newest, oldest, name, code), joined date, month and year, or latest movement. All roles can browse the directory read-only for their projects; administrators and the Workforce / HR Admin add people and record movements (specific project required — portfolio scope is read-only).
 - **Security Team** (`#security-team`) — roster of security officers, supervisors and guards with code (`SEC-###`), designation, gate assignment, shift, phone, ID / PSARA reference and duty status (`On duty`, `Off duty`, `On leave`). Administrators and the Safety Manager manage the roster and quick-toggle duty status; Safety Officers and gate operators have read-only access; other roles do not see the page.
 - **ID Card Control** (`#id-card-control`) — worker ID card register with states `Active` (automatic clearance), `Approved` (manual), `Pending` (onboarding not complete) and `Rejected`. Administrators and the safety team (Safety Manager, Safety Officer) can approve, reject with a reason, or reset to automatic. A rejected card is enforced immediately at the Gate Terminal: scans resolve `eligible: false` with the rejection reason shown to the operator and `POST /api/gate/action` refuses entry / exit. The HR / Workforce Admin and gate operators can view the register read-only with honest read-only notes.
-- **Legal Document Vault** (`#legal-documents`) — searchable register of statutory licences, labour licences, insurance policies, management-system certificates, agreements and returns with document number, category, issuing authority, issue / expiry dates, confidentiality, status (`Active` / `Archived`), version, tags and notes. Each document stores multiple attached copies (BLOB in SQLite, up to 10 MB each, JSON base64 upload) with uploader name, role and timestamp; an existing copy can be reused on another document (`Copy from another document` / `Copy to…`) without re-uploading; copies can be previewed in a new tab (PDF / image / text) or downloaded with the session token. Expiry badges flag expired and expiring-within-60-days documents. Administrators and the safety team manage documents; only administrators and the Safety Manager may delete.
+- **Legal Document Vault** (`#legal-documents`) — searchable register of statutory licences, labour licences, insurance policies, management-system certificates, agreements and returns with document number, category, issuing authority, issue / expiry dates, confidentiality, status (`Active` / `Archived`), version, tags and notes. Each document stores multiple attached copies (SQLite BLOB by default, or free cloud object storage when configured — up to 10 MB each, JSON base64 upload) with uploader name, role and timestamp; an existing copy can be reused on another document (`Copy from another document` / `Copy to…`) without re-uploading; copies can be previewed in a new tab (PDF / image / text) or downloaded with the session token. Expiry badges flag expired and expiring-within-60-days documents. Administrators and the safety team manage documents; only administrators and the Safety Manager may delete.
 - **Induction Documents** (`#induction-documents`) — contractors and the workforce / safety team upload worker induction records (ID proof, police verification, medical fitness, safety training certificate, skill certificate, insurance / WC policy, induction acknowledgement, other) against a worker with title, induction reference, notes and file. Every upload is stamped with the uploader's name, role and time and the document timeline; HR / safety reviewers verify, reject with a required reason, reset to pending, or delete. Contractors get an honest "screening is done by HR / safety" note and cannot screen or delete.
 - **Downloads** (`#downloads-*`) — add-only library of SENTRAVA safety forms in six sections (Work Permits, Site Inspection Checklists, Rapid Safety Audit Reports, Worker Fitness, Hazardous Substances (COSHH), Monthly Reporting) with title search, form-number sorting, file-type badges, exact file sizes, inline PDF preview in a new tab and direct download; see `src/lib/downloads.ts` for the catalogue and `public/downloads/` for the files.
+
+#### Free cloud document storage and database backups
+
+Document copies (legal vault copies + induction uploads) and SQLite database backups can live in any S3-compatible bucket with a free tier. **Cloudflare R2** is the recommended default: 10 GB storage with no egress fees. Backblaze B2, Supabase Storage (S3 endpoint) and MinIO work the same way. No new npm package or SDK is needed — the server signs requests itself (AWS Signature Version 4) and talks to the bucket with Node's built-in `fetch` and `crypto`.
+
+1. Create a bucket in Cloudflare R2 (or your provider) and an API token with **Object Read & Write** for that bucket.
+2. Add the values to `.env` (or your host's environment variables) — see `.env.example`:
+   `SENTRAVA_STORAGE_DRIVER=s3`, `SENTRAVA_S3_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com`, `SENTRAVA_S3_REGION=auto`, `SENTRAVA_S3_BUCKET=<bucket>`, `SENTRAVA_S3_ACCESS_KEY_ID=<key id>`, `SENTRAVA_S3_SECRET_ACCESS_KEY=<secret>`.
+3. *(Optional)* Move copies that are already stored in SQLite into the bucket: `npm run storage:migrate` (use `-- --dry-run` first). Existing SQLite copies remain downloadable even if you skip this step.
+4. Restart the API. `GET /api/system` reports the active driver, bucket and counts per driver, and **System Health → Storage and memory** shows *Cloud document storage*.
+5. Administrators can use **System Health → Database backups → Back up to cloud** (or `npm run backup:db`) to take a consistent `VACUUM INTO` snapshot, upload it to `<prefix>/backups/`, download it again, and restore it with `npm run restore:db`. The newest 14 snapshots are kept locally and in the bucket.
+
+How it behaves:
+
+- **SQLite stays the default and the fallback.** With `SENTRAVA_STORAGE_DRIVER` unset/empty/`sqlite`, nothing changes: uploads are stored as SQLite BLOBs exactly as before. With `s3`/`r2`, new legal-vault copies, copies made with *Copy from another document* (each copy gets its own cloud object, so deleting one copy never removes another) and induction uploads go to the bucket; old SQLite rows stay readable. Deleting a copy, legal document or induction document also removes its cloud object(s).
+- **The browser never sees storage credentials.** Uploads still arrive through the authenticated SENTRAVA API (10 MB limit), and downloads/previews are still streamed by the API after its normal role check. Bucket keys and secrets exist only in server environment variables.
+- **Honest failures.** If the bucket is unreachable, rejects the credentials or times out, uploads return `502` with a clear message and leave no broken rows; a download whose cloud object has gone missing returns `502` instead of an empty file; failed backup uploads keep the local snapshot and report the upload error. An explicit `s3`/`r2` driver with missing `SENTRAVA_S3_*` variables stops the API at startup with the list of missing names.
+- **Backups while hosted.** On a host with a temporary disk (like Render's free plan) the SQLite file is recreated on sleep/redeploy, so upload snapshots to the bucket (or keep running on a machine with a persistent disk) if the data matters. `POST /api/system/backup`, `GET /api/system/backups` and `GET /api/system/backups/:fileName/download` are limited to Organization / Project Administrators and recorded in the audit trail; the System Health backup controls are hidden from other roles.
 
 ### Records, governance and administration
 
@@ -224,7 +265,7 @@ To run the same build on your computer, run `npm run build`, then `npm start`, a
 - Record detail sheet with Overview, Workflow and History tabs; workflow dialogs collect the reason/evidence the state machine requires and show only actions your role may perform. Registers without a bespoke workflow use a shared lifecycle restricted to non-worker roles.
 - **Multi-department access** — roles are tied to departments (Safety, HR, Engineering + MEP, Quality, Administration, Security, Procurement) and a project scope. The token stored in SQLite only identifies the user; on every request the server resolves the user's current role, department, project scope and allowed register types from its own policy tables. Department dashboards (`GET /api/departments/summary`) show only the departments, registers and activity the user may access. Sidebar, quick-create, AI, reports and dashboards all use the same visibility rules, and destructive/administrative actions (user management, organisation settings, gate actions, WhatsApp sending) are role-gated on the server.
 - **Users & activity** — user administration (create/edit, role, department, project scope, phone, password reset, activate/deactivate) is available to administrators only and audited. Sign-in, failed logins, user changes, WhatsApp outbound/inbound and denied WhatsApp actions are written to the activity log; record creation, edits and workflow transitions are written to the append-only workflow history. The Audit Logs page merges both trails, scoped to the caller's permitted projects and registers.
-- **Notifications**, **Audit Logs** (workflow trail and gate register with filters and CSV export), **System Health**, **Organization Settings** (persisted via `PATCH /api/settings`, admin-only editing), **Departments** directory, **Permissions** policy reference and **Users** administration.
+- **Notifications**, **Audit Logs** (workflow trail and gate register with filters and CSV export), **System Health** (runtime checks, SQLite file size, document storage driver/usage and, for administrators, cloud database backups), **Organization Settings** (persisted via `PATCH /api/settings`, admin-only editing), **Departments** directory, **Permissions** policy reference and **Users** administration.
 - **Projects** portfolio with scope badges and one-click project switching.
 
 ### WhatsApp Business integration
@@ -291,7 +332,9 @@ All endpoints except `/api/health`, `/api/auth/me`, `/api/auth/login`, `/api/aut
 | `GET/POST /api/whatsapp/webhook` | Meta verification handshake and signed inbound Q&A / register submissions |
 | `GET /api/notifications`, `POST /api/notifications/read` | Notifications and read state |
 | `GET /api/audit` | Workflow events, activity trail and gate register, scoped to the caller |
-| `GET /api/system` | Runtime checks and workspace totals |
+| `GET /api/system` | Runtime checks, workspace totals and document storage status (driver, bucket, counts per storage driver) |
+| `POST /api/system/backup` | Create a SQLite snapshot (`VACUUM INTO`) and upload it to cloud storage when configured (administrators only) |
+| `GET /api/system/backups`, `GET /api/system/backups/:fileName/download` | List cloud + local snapshots and download one (administrators only) |
 | `GET/PATCH /api/settings` | Organization settings (admin-only edits) |
 
 The Biggie engine (`server/ai.mjs`) is a local deterministic engine: it interprets requests against live SQLite records, and its answer is the verified context for the optional server-side DeepSeek proxy (`server/deepseek.mjs`). When `DEEPSEEK_API_KEY` is configured on the server, Biggie sends that verified context to DeepSeek Flash (`POST {DEEPSEEK_BASE_URL}/chat/completions`, `thinking: { type: "disabled" }`) purely to rephrase it in the requested language — record creation proposals skip the proxy so confirmation cards stay intact, replies that introduce record references absent from the verified answer are discarded, and any upstream failure keeps the deterministic local answer. The API key is read only from the server environment and is never sent to the browser; without a key no external AI call is made. When a register workspace or record sheet is open, the UI sends that register as `focusType`; the AI resolves the register to answer about as *explicitly named register in the message → `focusType` → default*, and refuses a focus register the role cannot view.
@@ -317,7 +360,9 @@ server/            Local API and SQLite store
   whatsapp.mjs     WhatsApp Business Cloud API adapter, signature verification, typing indicator and inbound parsing
   agent.mjs        Provider-agnostic tool-calling loop (Ollama local / DeepSeek cloud) with fallback
   whatsapp-agent.mjs  WhatsApp agent tools, system prompt, draft cards and YES-confirmed execution
-  *.test.mjs       node:test suites (store, HTTP, agent)
+  object-storage.mjs  Zero-dependency S3-compatible object storage client (SigV4 via node:crypto + fetch)
+  backup.mjs       SQLite VACUUM INTO snapshots, cloud upload, retention pruning and local fallback
+  *.test.mjs       node:test suites (store, HTTP, agent, cloud storage + backups)
 src/
   pages/           Route-level pages (dashboard, command centre, gate, onboarding, AI, reports, departments, users, WhatsApp, admin, record workspaces, …)
   components/      brand, ui, layout, records, ai (Biggie3D, BiggieCompanion, biggie-face, biggie-poses, biggie-tips, biggie-mood, AiDrawer, AiChatPanel, BiggieBadge), analytics
@@ -325,7 +370,9 @@ src/
   index.css        Tailwind v4 theme tokens and base styles
 public/            Brand icons, manifest, favicon
 scripts/dev-all.mjs  Runs API + Vite together
+scripts/backup-db.mjs, restore-db.mjs, migrate-attachments-to-cloud.mjs  Backup, restore and storage-migration CLIs
 data/sentrava.sqlite Local starter database (sample data)
+data/backups/      Local database snapshots (created on demand; Git-ignored)
 ```
 
 Key libraries: React 19, TypeScript, Tailwind CSS v4, Radix primitives, TanStack Query, TanStack Table, React Hook Form + Zod, Recharts, Three.js (Biggie 3D), Lucide icons, `qrcode-generator`.
@@ -334,12 +381,12 @@ Key libraries: React 19, TypeScript, Tailwind CSS v4, Radix primitives, TanStack
 
 ## Local prototype boundaries
 
-- **Authentication is real but opt-in.** Sessions use hashed passwords (scrypt), hashed tokens with a TTL, HttpOnly cookies and/or bearer tokens, and the server enforces role, department and project policies on every request. Session enforcement is switched on with `SENTRAVA_AUTH_REQUIRED=true`; when it is not set, requests without a session deliberately fall back to the `SENTRAVA_DEV_*` identity so local tools and tests keep working. There is no SSO, MFA or self-service password reset, and demo accounts are seeded from `server/identity.mjs`.
+- **Authentication is real but opt-in.** Sessions use hashed passwords (scrypt), hashed tokens with a TTL, HttpOnly cookies and/or bearer tokens, and the server enforces role, department and project policies on every request. Session enforcement is switched on with `SENTRAVA_AUTH_REQUIRED=true`; when it is not set, requests without a session deliberately fall back to the `SENTRAVA_DEV_*` identity so local tools and tests keep working. People can sign in with their username or email; repeated wrong passwords pause sign-in for a few minutes. "Forgot password?" emails a 6-digit code (single use, 10 minutes, 5 tries) when SMTP is set up, and new people activate their own account with an admin-issued access code. Only the organization admin manages users and access codes. There is no SSO or MFA, and demo accounts are seeded from `server/identity.mjs`.
 - **Local sample data only.** Do not enter real worker identity documents or personal data. Identity documents and uploaded files are never stored by the app.
 - **Grounded AI, local by default.** The deterministic Biggie engine answers from the signed-in user's authorized local records and invents nothing. Only when `DEEPSEEK_API_KEY` is set on the server does the secure proxy let DeepSeek Flash rephrase that verified answer; the key never reaches the browser, proposals never leave the server for the model, and any failure or unverified record reference falls back to the local answer. Biggie's 3D companion is a real Three.js WebGL model built procedurally in-app to match the supplied reference art; no official vendor GLB/GLTF with authored clips was supplied, so the workspace says so and the procedural model is used. Setting `VITE_BIGGIE_MODEL_URL` to a supplied GLB/GLTF with named clips switches the companion to that model (with an honest fallback to procedural if loading fails).
 - **WhatsApp needs Meta credentials and a public HTTPS webhook.** The Cloud API adapter reads `WHATSAPP_*` environment variables and does not simulate sends: unconfigured instances report `unconfigured` and return `503`, and inbound webhooks must be signed with `WHATSAPP_APP_SECRET`. Local verification covers configuration state, signature checks, duplicate suppression, sender authorization, Q&A, submissions and the agent's draft/confirm flow (against mock Meta and model servers); actual delivery to phones requires a Meta WhatsApp Business account and a publicly reachable HTTPS webhook URL. The free Cloudflare quick tunnel is meant for development: its URL changes on every restart and it stops when this PC sleeps. For a fixed URL use a named Cloudflare tunnel on your own domain, or host the API on a server.
 - **The WhatsApp agent is only as good as its model.** A small local model (for example a 4B model on a laptop GPU) is free and private but slower (often 10–40 s per reply) and misreads complex requests more often than a cloud model. Every action still needs the sender's YES and every record reference is checked against tool results.
-- **Local SQLite.** The API is a single-process server with no multi-tenant hardening, backup or retention automation. On Render's free plan the database lives on a temporary disk and is recreated from the sample data after every sleep or deploy.
+- **Local SQLite with optional cloud storage/backups.** The API is a single-process server with no multi-tenant hardening. Document copies and induction files use SQLite BLOBs by default; when `SENTRAVA_STORAGE_DRIVER=s3` (Cloudflare R2 or another S3-compatible free bucket) is configured they are stored in that bucket, and administrators can upload SQLite snapshots there (`POST /api/system/backup` or `npm run backup:db`; restore with `npm run restore:db`). Backups are on-demand snapshots, not a managed point-in-time recovery service; there is no automatic schedule, so run `npm run backup:db` from Task Scheduler/cron if you want regular copies. On Render's free plan the database lives on a temporary disk and is recreated from the sample data after every sleep or deploy — restore from a snapshot there if you need the data back. Cloud storage is verified against a local S3-compatible mock in tests; actual R2/B2/Supabase access requires your own bucket and API token.
 - Workflow rules and role policies are fixed defaults, not yet project-configurable policy.
 
 ---

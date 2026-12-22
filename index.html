@@ -9,6 +9,25 @@
     <meta name="theme-color" content="#f2f1fa" />
     <meta name="description" content="SENTRAVA — safety-first construction EHS, workforce and site intelligence. Raise PPE and material requests, track permits, observations, incidents and compliance in one secure workspace." />
     <title>SENTRAVA &mdash; Construction Safety &amp; EHS Intelligence</title>
+    <script>
+      // Use the saved colour theme before the first paint, so dark-theme users get a dark loading screen
+      // instead of a white flash. Same key and default as src/lib/theme.tsx.
+      (function () {
+        var theme = 'light'
+        try {
+          var stored = localStorage.getItem('sentrava.theme')
+          if (stored === 'dark' || stored === 'light') theme = stored
+          else if (stored === 'system' && window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches) theme = 'dark'
+        } catch (error) { /* storage blocked: keep light */ }
+        var root = document.documentElement
+        root.setAttribute('data-theme', theme)
+        root.style.colorScheme = theme
+        if (theme === 'dark') {
+          var meta = document.querySelector('meta[name="theme-color"]')
+          if (meta) meta.setAttribute('content', '#0e1524')
+        }
+      })()
+    </script>
     <style>
       #boot-splash { position: fixed; inset: 0; z-index: 99999; display: grid; place-items: center; background: #f2f1fa; color: #1f2438; font-family: "Segoe UI", system-ui, sans-serif; transition: opacity .4s ease; }
       #boot-splash .mark { display: grid; justify-items: center; gap: 12px; }
@@ -25,6 +44,14 @@
       #boot-retry button:hover { border-color: #8db9f0; }
       #boot-retry small { font-size: 11px; color: #7a8099; }
       #boot-retry small:empty { display: none; }
+      html[data-theme="dark"] { background: #0e1524; }
+      html[data-theme="dark"] #boot-splash { background: #0e1524; color: #f3f2fb; }
+      html[data-theme="dark"] #boot-splash .logo { filter: drop-shadow(0 10px 24px rgba(141,185,240,.22)); }
+      html[data-theme="dark"] #boot-splash .tag { color: #8db9f0; }
+      html[data-theme="dark"] #boot-splash .bar { background: #263552; }
+      html[data-theme="dark"] #boot-retry { color: #b7c0d6; }
+      html[data-theme="dark"] #boot-retry button { border-color: #354563; background: #172238; color: #f3f2fb; }
+      html[data-theme="dark"] #boot-retry small { color: #93a0ba; }
     </style>
   </head>
   <body>

@@ -1,9 +1,10 @@
 import { useQuery } from '@tanstack/react-query'
-import { ArrowUpRight, Check, CheckCircle2, FilePlus2, FileText, RefreshCw, ShieldCheck, Users, XCircle } from 'lucide-react'
+import { ArrowUpRight, CalendarCheck, Check, CheckCircle2, FilePlus2, FileText, RefreshCw, ShieldCheck, Users, XCircle } from 'lucide-react'
 import { useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useApp } from '../lib/app-context'
-import { cn, exportCsv, exportExcel as writeExcel, formatDateTime } from '../lib/utils'
+import type { ApiContext, DashboardData } from '../lib/types'
+import { cn, exportCsv, exportExcel as writeExcel, formatDate, formatDateTime } from '../lib/utils'
 import { useToast } from '../components/ui/toast'
 import { Button } from '../components/ui/primitives'
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog'
@@ -19,21 +20,47 @@ const reports: Array<{ id: ReportKind; title: string; description: string; icon:
   { id: 'permit', title: 'Permit to Work Register', description: 'Permit status, risk levels, validity windows and pending approvals for the selected project.', icon: CheckCircle2, accent: 'warning', scope: 'Operations · Daily' },
 ]
 
+/** The signed-in person's name for "Prepared by"; account ids (e.g. local-developer) give way to the role. */
+function preparedByName(context: ApiContext | null | undefined): string {
+  const name = (context?.user?.name || context?.name || '').trim()
+  const accountId = !name || name === context?.actorId || /^[a-z0-9]+(?:[-_.][a-z0-9]+)+$/.test(name)
+  if (!accountId) return name
+  return context?.user?.roleLabel || context?.roleLabel || 'Site team'
+}
+
+/** A percentage, or "—" when there is nothing to measure it against (e.g. 0 of 0 inspections). */
+function percentOf(value: number, total: number): string {
+  return total > 0 ? `${value}%` : '—'
+}
+
 function toneText(accent: string) {
   return { gold: 'bg-gold-soft text-gold border-gold-bright/25', info: 'bg-info-soft text-info border-info/25', violet: 'bg-violet-soft text-violet border-violet/25', success: 'bg-success-soft text-success border-success/25', warning: 'bg-warning-soft text-warning border-warning/25' }[accent] ?? 'bg-surface-2 text-ink-2 border-line'
 }
 
 export function ReportsPage() {
   const [active, setActive] = useState<ReportKind>('executive')
+  const { navigate, projectId } = useApp()
+  // Shared with the dashboard and the preview below: tells whether a monthly safety report exists.
+  const dashboardQuery = useQuery({ queryKey: ['dashboard', projectId], queryFn: ({ signal }) => import('../lib/api').then((api) => api.getDashboard(signal)) })
+  const monthly = dashboardQuery.data?.monthlyReport ?? null
 
   return (
     <div className="space-y-5">
       <div className="flex flex-col gap-1">
         <div className="eyebrow text-gold">Intelligence · Reports</div>
         <h1 className="font-display text-[26px] font-semibold tracking-[-0.03em] text-ink sm:text-[30px]">Reports &amp; Exports</h1>
-        <p className="max-w-2xl text-[12.5px] leading-relaxed text-ink-2">Generate branded, print-ready reports from live project records. Every report opens with a full preview and can be printed to PDF or exported to Excel / CSV.</p>
+        <p className="max-w-2xl text-[12.5px] leading-relaxed text-ink-2">Ready-to-print reports made from your live site records. Pick a report, check the preview, then print it, save it as PDF or download it for Excel.</p>
       </div>
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+      <div className={cn('grid gap-3 sm:grid-cols-2', monthly ? 'lg:grid-cols-3' : 'xl:grid-cols-5')}>
+        {monthly && (
+          <button type="button" onClick={() => navigate('monthly-report')} className="surface-flat group flex flex-col p-3.5 text-left transition-all hover:-translate-y-0.5 hover:border-gold-bright/40">
+            <span className={cn('grid size-9 place-items-center rounded-xl border', toneText('gold'))}><CalendarCheck size={17} /></span>
+            <span className="mt-3 text-[12.5px] font-bold leading-snug text-ink">Monthly Safety Report</span>
+            <span className="mt-1 text-[10px] font-extrabold uppercase tracking-[0.12em] text-ink-3">Safety · Monthly</span>
+            <span className="mt-2 text-[11px] leading-relaxed text-ink-2">{monthly.title || 'The monthly safety report'}: manpower, safe man-hours, training, observations, injuries and the site score.</span>
+            <span className="mt-auto inline-flex items-center gap-1 pt-3 text-[10.5px] font-bold text-ink-3 group-hover:text-gold">Open monthly report <ArrowUpRight size={11} /></span>
+          </button>
+        )}
         {reports.map((report) => {
           const Icon = report.icon
           const selected = active === report.id
@@ -42,8 +69,8 @@ export function ReportsPage() {
               <span className={cn('grid size-9 place-items-center rounded-xl border', toneText(report.accent))}><Icon size={17} /></span>
               <span className="mt-3 text-[12.5px] font-bold leading-snug text-ink">{report.title}</span>
               <span className="mt-1 text-[10px] font-extrabold uppercase tracking-[0.12em] text-ink-3">{report.scope}</span>
-              <span className="mt-2 line-clamp-2 text-[11px] leading-relaxed text-ink-2">{report.description}</span>
-              <span className={cn('mt-3 inline-flex items-center gap-1 text-[10.5px] font-bold', selected ? 'text-gold' : 'text-ink-3')}>{selected ? <><Check size={11} />Viewing report</> : <>Open report <ArrowUpRight size={11} /></>}</span>
+              <span className="mt-2 text-[11px] leading-relaxed text-ink-2">{report.description}</span>
+              <span className={cn('mt-auto inline-flex items-center gap-1 pt-3 text-[10.5px] font-bold', selected ? 'text-gold' : 'text-ink-3')}>{selected ? <><Check size={11} />Viewing report</> : <>Open report <ArrowUpRight size={11} /></>}</span>
             </button>
           )
         })}
@@ -58,7 +85,7 @@ function ReportPreview({ kind }: { kind: ReportKind }) {
   const [previewOpen, setPreviewOpen] = useState(false)
   const [evidence, setEvidence] = useState<{ name: string; dataUrl: string } | null>(null)
   const report = reports.find((item) => item.id === kind)!
-  const { context } = useApp()
+  const { context, projectId, projects } = useApp()
   // Reports must never request record types the signed-in role cannot view (the API would reject them).
   const allowed = context?.allowedTypes ?? '*'
   const canViewType = (type: string) => allowed === '*' || allowed.includes(type)
@@ -68,8 +95,8 @@ function ReportPreview({ kind }: { kind: ReportKind }) {
   const wantPermits = (kind === 'permit' || kind === 'executive') && canViewPermits
   const wantGateData = (kind === 'gate' || kind === 'executive' || kind === 'workforce') && canViewGateData
 
-  const dashboardQuery = useQuery({ queryKey: ['dashboard'], queryFn: ({ signal }) => import('../lib/api').then((api) => api.getDashboard(signal)) })
-  const gateQuery = useQuery({ queryKey: ['gate'], queryFn: ({ signal }) => import('../lib/api').then((api) => api.getGate(signal)), enabled: wantGateData })
+  const dashboardQuery = useQuery({ queryKey: ['dashboard', projectId], queryFn: ({ signal }) => import('../lib/api').then((api) => api.getDashboard(signal)) })
+  const gateQuery = useQuery({ queryKey: ['gate', projectId], queryFn: ({ signal }) => import('../lib/api').then((api) => api.getGate(signal)), enabled: wantGateData })
   const permitsQuery = useQuery({ queryKey: ['records', 'permit', 'report'], queryFn: ({ signal }) => import('../lib/api').then((api) => api.getRecords({ types: ['permit'], limit: 100 }, signal)), enabled: wantPermits })
   const d = dashboardQuery.data
 
@@ -91,7 +118,8 @@ function ReportPreview({ kind }: { kind: ReportKind }) {
   }
 
   const s = d.stats
-  const projectName = d.projects.length === 1 ? d.projects[0].name : 'All authorized projects'
+  const projectName = projects.find((project) => project.id === projectId)?.name ?? (d.projects.length === 1 ? d.projects[0].name : 'All projects')
+  const preparedLine = `Prepared by ${preparedByName(context)} · ${formatDate(d.generatedAt)} · ${projectName}`
   const permits = permitsQuery.data?.records ?? []
 
   const sections: Array<{ label: string; value: string; hint?: string }> = [
@@ -101,7 +129,7 @@ function ReportPreview({ kind }: { kind: ReportKind }) {
     { label: 'Open observations', value: String(s.openObservations), hint: `${s.openObservationsOverdue} overdue for closure` },
     { label: 'Open NCRs', value: String(s.openNcr), hint: `${s.pendingNcr} pending · ${s.closedNcr} closed` },
     { label: 'Incidents recorded', value: String(s.incidents), hint: `${s.nearMiss} near miss · ${s.lostTime} lost time · ${s.daysSinceLti == null ? 'LTI streak not recorded' : `${s.daysSinceLti} days since LTI`}` },
-    { label: 'Inspection completion', value: `${s.inspectionRate}%`, hint: `${s.inspectionsCompleted} of ${s.inspectionsTotal} completed` },
+    { label: 'Inspection completion', value: percentOf(s.inspectionRate, s.inspectionsTotal), hint: s.inspectionsTotal > 0 ? `${s.inspectionsCompleted} of ${s.inspectionsTotal} completed` : 'No inspections recorded yet' },
     { label: 'Pending approvals', value: String(s.pendingApprovals), hint: `${s.pendingVisitors} visitor pass approvals pending` },
   ]
 
@@ -132,7 +160,7 @@ function ReportPreview({ kind }: { kind: ReportKind }) {
         <div className="min-w-0">
           <div className="text-[10px] font-extrabold uppercase tracking-[0.14em] text-gold">Live preview · {projectName}</div>
           <h2 className="mt-1 font-display text-[18px] font-semibold tracking-tight text-ink">{report.title}</h2>
-          <p className="mt-1 text-[11.5px] text-ink-2">Data generated {formatDateTime(d.generatedAt)} · Dataset: {d.dataset}</p>
+          <p className="mt-1 text-[11.5px] text-ink-2">Figures as of {formatDateTime(d.generatedAt)}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="secondary" size="sm" icon={<RefreshCw size={13} />} onClick={() => { void dashboardQuery.refetch(); if (wantPermits) void permitsQuery.refetch(); if (wantGateData) void gateQuery.refetch() }}>Refresh</Button>
@@ -190,14 +218,14 @@ function ReportPreview({ kind }: { kind: ReportKind }) {
 
           {kind === 'permit' && !canViewPermits && (
             <div className="px-4 pb-4 sm:px-6 sm:pb-6">
-              <div className="rounded-xl border border-dashed border-line p-4 text-[12px] text-ink-2">Work Permit records are not visible to your role. The permit register is omitted from this report and no permit data was requested.</div>
+              <div className="rounded-xl border border-dashed border-line p-4 text-[12px] text-ink-2">Your role cannot see work permits, so the permit list is left out of this report.</div>
             </div>
           )}
 
           {(kind === 'permit' || kind === 'executive') && canViewPermits && (
             <div className="px-4 pb-4 sm:px-6 sm:pb-6">
               <div className="eyebrow mb-2.5">Permit register ({permits.length})</div>
-              {permits.length === 0 ? <div className="rounded-xl border border-dashed border-line p-4 text-[12px] text-ink-2">No permit records in this project scope.</div> : (
+              {permits.length === 0 ? <div className="rounded-xl border border-dashed border-line p-4 text-[12px] text-ink-2">No permits in this project yet.</div> : (
                 <div className="overflow-x-auto rounded-xl border border-line-soft">
                   <table className="w-full min-w-[560px] border-collapse text-left text-[11.5px]">
                     <thead><tr className="border-b border-line-soft bg-surface-2/60 text-[9.5px] uppercase tracking-[0.12em] text-ink-3"><th className="px-3 py-2">Reference</th><th className="px-3 py-2">Permit</th><th className="px-3 py-2">Risk</th><th className="px-3 py-2">Owner</th><th className="px-3 py-2">Status</th><th className="px-3 py-2">Valid until</th></tr></thead>
@@ -210,14 +238,14 @@ function ReportPreview({ kind }: { kind: ReportKind }) {
 
           {kind === 'workforce' && !canViewWorkers && (
             <div className="px-4 pb-4 sm:px-6 sm:pb-6">
-              <div className="rounded-xl border border-dashed border-line p-4 text-[12px] text-ink-2">Worker and gate roster details are not visible to your role, so they are omitted from this report.</div>
+              <div className="rounded-xl border border-dashed border-line p-4 text-[12px] text-ink-2">Your role cannot see worker and gate details, so they are left out of this report.</div>
             </div>
           )}
 
           {kind === 'workforce' && canViewWorkers && gateQuery.data && (
             <div className="px-4 pb-4 sm:px-6 sm:pb-6">
               <div className="eyebrow mb-2.5">Workforce on site ({gateQuery.data.insideWorkerList.length} inside · {gateQuery.data.workers.length} registered)</div>
-              {gateQuery.data.workers.length === 0 ? <div className="rounded-xl border border-dashed border-line p-4 text-[12px] text-ink-2">No worker records registered in this project scope yet.</div> : (
+              {gateQuery.data.workers.length === 0 ? <div className="rounded-xl border border-dashed border-line p-4 text-[12px] text-ink-2">No workers registered in this project yet.</div> : (
                 <div className="grid gap-2 sm:grid-cols-2">
                   {gateQuery.data.workers.slice(0, 12).map((worker) => (
                     <div key={worker.id} className="flex items-center gap-2.5 rounded-xl border border-line-soft px-3 py-2">
@@ -233,7 +261,7 @@ function ReportPreview({ kind }: { kind: ReportKind }) {
 
           {kind === 'gate' && !canViewGateData && (
             <div className="px-4 pb-4 sm:px-6 sm:pb-6">
-              <div className="rounded-xl border border-dashed border-line p-4 text-[12px] text-ink-2">Gate movement and occupancy details are not visible to your role, so they are omitted from this report.</div>
+              <div className="rounded-xl border border-dashed border-line p-4 text-[12px] text-ink-2">Your role cannot see gate movements, so they are left out of this report.</div>
             </div>
           )}
 
@@ -254,7 +282,7 @@ function ReportPreview({ kind }: { kind: ReportKind }) {
 
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line-soft bg-surface-2/50 px-4 py-3 text-[10px] text-ink-3 sm:px-6">
             <span className="font-bold uppercase tracking-[0.16em] text-ink-2">SENTRAVA · Your Site. Your Team. Your Intelligence.</span>
-            <span>Generated locally from live SQLite records · Verify before external distribution</span>
+            <span>{preparedLine}</span>
           </div>
         </div>
       </div>
@@ -262,23 +290,23 @@ function ReportPreview({ kind }: { kind: ReportKind }) {
       <div className="flex flex-wrap items-center gap-2 border-t border-line-soft px-4 py-3.5 sm:px-5">
         <label className="inline-flex cursor-pointer items-center gap-2 text-[11.5px] font-semibold text-ink-2">
           <FilePlus2 size={14} className="text-gold" />
-          <span>Attach evidence image (optional, session only)</span>
+          <span>Add a photo to this report (optional)</span>
           <input type="file" accept="image/*" className="sr-only" onChange={(event) => void onEvidence(event.target.files?.[0])} />
         </label>
         {evidence && <span className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface-2 px-2 py-1 text-[10.5px] text-ink-2">{evidence.name}<button type="button" onClick={() => setEvidence(null)} className="text-ink-3 hover:text-critical" aria-label="Remove evidence image"><XCircle size={12} /></button></span>}
-        <span className="ml-auto text-[10.5px] text-ink-3">Evidence images are not saved to the database.</span>
+        <span className="ml-auto text-[10.5px] text-ink-3">The photo is only used for this report and is not saved.</span>
       </div>
 
-      <ReportPrintDialog open={previewOpen} onClose={() => setPreviewOpen(false)} kind={kind} />
+      <ReportPrintDialog open={previewOpen} onClose={() => setPreviewOpen(false)} kind={kind} preparedLine={preparedLine} />
     </div>
   )
 }
 
-function ReportCover({ kind, data, projectName }: { kind: ReportKind; data: import('../lib/types').DashboardData; projectName: string }) {
+function ReportCover({ kind, data, projectName }: { kind: ReportKind; data: DashboardData; projectName: string }) {
   const report = reports.find((item) => item.id === kind)!
   const Icon = report.icon
   return (
-    <div className="relative overflow-hidden border-b border-line bg-[linear-gradient(118deg,rgba(141,185,240,.38)_0%,rgba(233,232,248,.94)_48%,rgba(245,182,158,.34)_100%)] p-5 text-ink sm:p-7">
+    <div className="hero-band relative overflow-hidden border-b border-line p-5 text-ink sm:p-7">
       <div className="pointer-events-none absolute inset-0 blueprint-grid opacity-50" />
       <div className="pointer-events-none absolute -right-24 -top-28 size-72 rounded-full" style={{ background: 'radial-gradient(circle, rgba(141,185,240,.45), transparent 64%)' }} />
       <div className="relative flex flex-wrap items-start justify-between gap-4">
@@ -294,21 +322,19 @@ function ReportCover({ kind, data, projectName }: { kind: ReportKind; data: impo
       </div>
       <div className="relative mt-5 flex flex-wrap gap-x-6 gap-y-1.5 border-t border-line pt-3 text-[10.5px] text-ink-2">
         <span>Generated <span className="font-mono text-ink">{formatDateTime(data.generatedAt)}</span></span>
-        <span>Founder <span className="font-semibold text-ink">Logesh Kannan</span></span>
-        <span>Dataset <span className="font-mono text-ink">{data.dataset}</span></span>
         <span className="ml-auto hidden text-gold sm:inline">ONE PLATFORM. EVERY RISK. ZERO COMPROMISE.</span>
       </div>
     </div>
   )
 }
 
-function ReportPrintDialog({ open, onClose, kind }: { open: boolean; onClose: () => void; kind: ReportKind }) {
+function ReportPrintDialog({ open, onClose, kind, preparedLine }: { open: boolean; onClose: () => void; kind: ReportKind; preparedLine: string }) {
   const toast = useToast()
-  const { context } = useApp()
+  const { context, projectId } = useApp()
   const allowed = context?.allowedTypes ?? '*'
   const canViewType = (type: string) => allowed === '*' || allowed.includes(type)
   const query = useQuery({
-    queryKey: ['report-print', kind, allowed, context?.canUseGate ?? false],
+    queryKey: ['report-print', projectId, kind, allowed, context?.canUseGate ?? false],
     queryFn: async () => {
       const api = await import('../lib/api')
       const canPermits = canViewType('permit')
@@ -347,14 +373,14 @@ function ReportPrintDialog({ open, onClose, kind }: { open: boolean; onClose: ()
                     <div className="font-display text-[22px] font-bold tracking-[0.18em] text-[#0B111C]">SENTRA<span className="text-[#2F659D]">VA</span></div>
                     <div className="mt-1 text-[9px] font-bold uppercase tracking-[0.2em] text-[#5A6679]">Your Site. Your Team. Your Intelligence.</div>
                   </div>
-                  <div className="text-right text-[10px] text-[#4B5565]"><div className="font-bold text-[#111827]">{report.title}</div><div>{dataset.dashboard.projects.map((project) => project.name).join(' · ') || 'All authorized projects'}</div><div>Generated {formatDateTime(dataset.dashboard.generatedAt)}</div></div>
+                  <div className="text-right text-[10px] text-[#4B5565]"><div className="font-bold text-[#111827]">{report.title}</div><div>{dataset.dashboard.projects.map((project) => project.name).join(' · ') || 'All projects'}</div><div>Generated {formatDateTime(dataset.dashboard.generatedAt)}</div></div>
                 </div>
                 <p className="mt-3 text-[11px] leading-relaxed text-[#4B5565]">This preview mirrors the printed A4 report. Use your browser’s print dialog to output a PDF or send it to a printer.</p>
               </div>
             )}
           </DialogBody>
           <DialogFooter>
-            <span className="mr-auto hidden text-[10.5px] text-ink-3 sm:inline">Uses the browser print dialog — no data leaves this device.</span>
+            <span className="mr-auto hidden text-[10.5px] text-ink-3 sm:inline">Opens your browser’s print window. Nothing is sent anywhere.</span>
             <Button variant="ghost" size="sm" onClick={onClose}>Close</Button>
             <Button variant="primary" size="sm" disabled={!dataset} icon={<FileText size={13} />} onClick={() => { try { print() } catch { toast.error('Print dialog unavailable', 'Use Ctrl+P in your browser.') } }}>Print / Save PDF</Button>
           </DialogFooter>
@@ -367,13 +393,13 @@ function ReportPrintDialog({ open, onClose, kind }: { open: boolean; onClose: ()
               <div className="font-display text-[22px] font-bold tracking-[0.18em] text-[#0B111C]">SENTRA<span className="text-[#2F659D]">VA</span></div>
               <div className="mt-1 text-[9px] font-bold uppercase tracking-[0.2em] text-[#5A6679]">Your Site. Your Team. Your Intelligence.</div>
             </div>
-            <div className="text-right text-[10px] text-[#4B5565]"><div className="font-bold text-[#111827]">{report.title}</div><div>{dataset.dashboard.projects.map((project) => project.name).join(' · ') || 'All authorized projects'}</div><div>Generated {formatDateTime(dataset.dashboard.generatedAt)}</div></div>
+            <div className="text-right text-[10px] text-[#4B5565]"><div className="font-bold text-[#111827]">{report.title}</div><div>{dataset.dashboard.projects.map((project) => project.name).join(' · ') || 'All projects'}</div><div>Generated {formatDateTime(dataset.dashboard.generatedAt)}</div></div>
           </div>
           <div className="mt-5 grid grid-cols-4 gap-3">
             {[
               ['Compliance', `${dataset.dashboard.stats.compliance}%`], ['Workforce inside', `${dataset.dashboard.stats.workforceInside}/${dataset.dashboard.stats.totalWorkforce}`],
               ['Active permits', String(dataset.dashboard.stats.activePermits)], ['Open observations', String(dataset.dashboard.stats.openObservations)],
-              ['Open NCR', String(dataset.dashboard.stats.openNcr)], ['Incidents', String(dataset.dashboard.stats.incidents)], ['Inspection rate', `${dataset.dashboard.stats.inspectionRate}%`], ['Pending approvals', String(dataset.dashboard.stats.pendingApprovals)],
+              ['Open NCR', String(dataset.dashboard.stats.openNcr)], ['Incidents', String(dataset.dashboard.stats.incidents)], ['Inspection rate', percentOf(dataset.dashboard.stats.inspectionRate, dataset.dashboard.stats.inspectionsTotal)], ['Pending approvals', String(dataset.dashboard.stats.pendingApprovals)],
             ].map(([label, value]) => <div key={label} className="rounded-lg border border-[#D8DEE6] p-2.5"><div className="text-[8.5px] font-extrabold uppercase tracking-[0.1em] text-[#5A6679]">{label}</div><div className="mt-1 font-display text-[18px] font-bold text-[#111827]">{value}</div></div>)}
           </div>
           <div className="mt-6">
@@ -414,7 +440,7 @@ function ReportPrintDialog({ open, onClose, kind }: { open: boolean; onClose: ()
             </div>
           )}
           <div className="mt-7 flex items-center justify-between border-t border-[#D8DEE6] pt-3 text-[8.5px] uppercase tracking-[0.14em] text-[#5A6679]">
-            <span>SENTRAVA · Enterprise Safety Intelligence · Founded by Logesh Kannan</span><span>Confidential · Page 1</span>
+            <span>SENTRAVA · {preparedLine}</span><span>Confidential · Page 1</span>
           </div>
         </div>,
         document.body,

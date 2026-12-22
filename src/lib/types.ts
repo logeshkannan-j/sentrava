@@ -57,6 +57,8 @@ export interface WorkflowAction {
   to: string
   evidence: string[]
   reason: boolean
+  /** Fields that must be filled in before this step (catalog workflows). */
+  needs?: string[]
 }
 
 export interface RecordRow {
@@ -310,6 +312,8 @@ export interface GateCheck {
 
 export interface GateScan {
   found: boolean
+  /** Version of the worker's stored photo (worker scans only). */
+  photoTag?: string
   kind: string
   id?: string
   code: string
@@ -445,6 +449,40 @@ export interface AiStatus {
   label: string
 }
 
+export interface StorageUsage {
+  count: number
+  bytes: number
+}
+
+export interface SystemStorageInfo {
+  driver: 'sqlite' | 's3' | string
+  cloud: boolean
+  bucket: string
+  endpointHost: string
+  region: string
+  prefix: string
+  pathStyle: string
+  attachments: { local: StorageUsage; cloud: StorageUsage }
+  backupKeep: number
+}
+
+export interface DatabaseBackupInfo {
+  fileName: string
+  sizeBytes: number
+  createdAt?: string
+  modifiedAt?: string
+  uploaded?: boolean
+  location: 'cloud' | 'local' | string
+  key?: string
+}
+
+export interface DatabaseBackupList {
+  cloudConfigured: boolean
+  cloud: DatabaseBackupInfo[]
+  local: DatabaseBackupInfo[]
+  warning: string
+}
+
 export interface SystemInfo {
   status: string
   version: string
@@ -456,6 +494,7 @@ export interface SystemInfo {
   actorId: string
   role: string
   database: { engine: string; mode: string; fileSizeBytes: number }
+  storage?: SystemStorageInfo
   stats: { projects: number; records: number; workflowEvents: number; gateEvents: number; conversations: number; notifications: number; users?: number; activity?: number; whatsappMessages?: number }
   memory: { rssMb: number; heapMb: number }
   ai?: AiStatus
@@ -505,6 +544,8 @@ export interface TransitionInput {
   expectedVersion: number
   reason?: string
   evidence?: Record<string, boolean | string>
+  /** Values filled in during the step, such as the root cause or who will fix it. */
+  fields?: Record<string, string | number>
 }
 
 export interface RecordListResponse {
@@ -527,6 +568,10 @@ export interface AuthUser {
   departmentLabel: string
   projectIds: string[] | '*'
   lastLoginAt: string | null
+  /** Sign-in and password-reset email (empty when none is set). */
+  email?: string
+  /** When the person finished or skipped the first-time guide; null shows it again. */
+  tourCompletedAt?: string | null
 }
 
 export interface UserAccount extends AuthUser {
@@ -616,6 +661,7 @@ export interface CreateUserInput {
   department?: string
   password: string
   phone?: string
+  email?: string
   projectIds?: string[] | '*'
   active?: boolean
 }
@@ -625,9 +671,96 @@ export interface UpdateUserInput {
   role?: string
   department?: string
   phone?: string
+  email?: string
   projectIds?: string[] | '*'
   active?: boolean
   password?: string
+}
+
+// ---------- Sign-in options, password reset, site access codes ----------
+
+export interface AuthOptions {
+  email: { enabled: boolean }
+  password: { minLength: number; rule: string }
+  codeMinutes: number
+}
+
+/** Whether this site can send email (no addresses or passwords are ever sent to the browser). */
+export interface MailStatus {
+  enabled: boolean
+  mode: 'smtp' | 'outbox'
+  provider: string | null
+  from: string | null
+}
+
+export interface ForgotPasswordResponse {
+  ok: true
+  message: string
+  emailEnabled: boolean
+  codeMinutes: number
+}
+
+export interface ActivationStartResponse {
+  verification: 'email' | 'none'
+  /** The email the account will use: in full when typed, partly hidden when it came from the code. */
+  emailHint: string
+  sent?: boolean
+  codeMinutes?: number
+  name: string
+  accessLabel: string
+  roleLabel: string
+  projects: string[]
+  expiresAt: string
+  suggestedUsername: string
+}
+
+export type AccessCodeStatus = 'waiting' | 'used' | 'expired' | 'revoked'
+
+export interface AccessCode {
+  id: string
+  /** Shown as ABCD-EFGH. */
+  code: string
+  name: string
+  email: string
+  accessType: string
+  accessLabel: string
+  role: string
+  department: string
+  projectIds: string[] | '*'
+  status: AccessCodeStatus
+  createdAt: string
+  createdBy: string
+  createdByName: string
+  expiresAt: string
+  usedAt: string | null
+  usedByUsername: string | null
+  revokedAt: string | null
+  lastEmailedAt: string | null
+}
+
+export interface AccessType {
+  id: string
+  label: string
+  role: string
+  roleLabel: string
+  department: string
+  description: string
+}
+
+export interface AccessCodesResponse {
+  codes: AccessCode[]
+  accessTypes: AccessType[]
+  email: MailStatus
+}
+
+export interface CreateAccessCodeInput {
+  name: string
+  email?: string
+  accessType: string
+  projectIds: string[] | '*'
+  expiresInDays: number
+  sendEmail?: boolean
+  appUrl?: string
 }
 
 // ---------- WhatsApp Business Cloud API ----------

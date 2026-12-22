@@ -373,27 +373,61 @@ test('permit approval enforces expected version and separation of duties through
   const permit = list.data.records.find((record) => record.code === 'PTW-2026-196')
   assert.ok(permit, 'seeded pending permit should be listed')
   assert.equal(permit.status, 'Pending approval')
+  assert.deepEqual(permit.workflowActions, [], 'permit steps are signed on the permit document')
 
-  const stale = await api(main.baseUrl, `/api/records/${permit.id}/transitions`, {
-    method: 'POST', projectId: 'PR-2026-001', body: { action: 'approve_permit', expectedVersion: permit.version + 5, reason: 'Controls verified on site' },
-  })
-  assert.equal(stale.status, 409)
-
-  const shortReason = await api(main.baseUrl, `/api/records/${permit.id}/transitions`, {
-    method: 'POST', projectId: 'PR-2026-001', body: { action: 'approve_permit', expectedVersion: permit.version, reason: 'ok' },
-  })
-  assert.equal(shortReason.status, 400)
-
-  const approved = await api(main.baseUrl, `/api/records/${permit.id}/transitions`, {
+  // The one-click approval is gone: it must be signed on the permit document.
+  const oneClick = await api(main.baseUrl, `/api/records/${permit.id}/transitions`, {
     method: 'POST', projectId: 'PR-2026-001', body: { action: 'approve_permit', expectedVersion: permit.version, reason: 'Gas test and confined space controls verified on site' },
   })
-  assert.equal(approved.status, 200)
-  assert.equal(approved.data.record.status, 'Approved')
+  assert.equal(oneClick.status, 409)
+
+  const document = await api(main.baseUrl, `/api/permits/${permit.id}`, { projectId: 'PR-2026-001' })
+  assert.equal(document.status, 200)
+  assert.equal(document.data.permit.progress.stage, 'Submitted')
+
+  const stale = await api(main.baseUrl, `/api/permits/${permit.id}/actions`, {
+    method: 'POST', projectId: 'PR-2026-001', body: { action: 'reject_permit', expectedVersion: permit.version + 5, reason: 'Gas test readings are missing' },
+  })
+  assert.equal(stale.status, 409)
+  const shortReason = await api(main.baseUrl, `/api/permits/${permit.id}/actions`, {
+    method: 'POST', projectId: 'PR-2026-001', body: { action: 'reject_permit', expectedVersion: permit.version, reason: 'ok' },
+  })
+  assert.equal(shortReason.status, 400)
+  const rejected = await api(main.baseUrl, `/api/permits/${permit.id}/actions`, {
+    method: 'POST', projectId: 'PR-2026-001', body: { action: 'reject_permit', expectedVersion: permit.version, reason: 'Gas test readings are missing' },
+  })
+  assert.equal(rejected.status, 200)
+  assert.equal(rejected.data.permit.record.status, 'Draft')
+
+  // The same person cannot request and then check a permit.
+  const fresh = rejected.data.permit
+  const saved = await api(main.baseUrl, `/api/permits/${permit.id}/document`, {
+    method: 'PUT', projectId: 'PR-2026-001',
+    body: {
+      expectedVersion: fresh.record.version,
+      data: {
+        validFromAt: new Date(Date.now() - 60000).toISOString(), validToAt: new Date(Date.now() + 4 * 3600000).toISOString(),
+        hazards: ['Toxic or low-oxygen air'], ppe: ['Safety helmet', 'Breathing apparatus'], typeFields: { standbyPerson: 'Kumar' },
+        isolations: [{ point: 'Sump 2 pump isolator', kind: 'Electrical', lockNo: 'L-2', tagNo: 'T-2', isolatedBy: 'Ravi', verified: true }],
+      },
+    },
+  })
+  assert.equal(saved.status, 200, JSON.stringify(saved.data))
+  const signature = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAAAYCAAAAABv36SYAAAAG0lEQVR42mP4TyFgGDVg1IBRA0YNGDVgOBkAAM9C+kzM7FgpAAAAAElFTkSuQmCC'
+  const requested = await api(main.baseUrl, `/api/permits/${permit.id}/sign`, {
+    method: 'POST', projectId: 'PR-2026-001', body: { slot: 'request', expectedVersion: saved.data.permit.record.version, method: 'drawn', image: signature },
+  })
+  assert.equal(requested.status, 200, JSON.stringify(requested.data))
+  const selfCheck = await api(main.baseUrl, `/api/permits/${permit.id}/sign`, {
+    method: 'POST', projectId: 'PR-2026-001', body: { slot: 'check', expectedVersion: requested.data.permit.record.version, method: 'typed', typedName: 'Local developer' },
+  })
+  assert.equal(selfCheck.status, 403)
 
   const history = await api(main.baseUrl, `/api/records/${permit.id}/history`, { projectId: 'PR-2026-001' })
   assert.equal(history.status, 200)
-  assert.equal(history.data.events[0].action, 'approve_permit')
+  assert.equal(history.data.events[0].action, 'request_permit')
   assert.equal(history.data.events[0].actorId, 'local-developer')
+  assert.equal(history.data.events[1].action, 'reject_permit')
   assert.equal(history.data.events.at(-1).action, 'submit_for_approval')
 })
 
@@ -622,7 +656,10 @@ test('notifications, audit trail, system info and settings work end to end', asy
   assert.equal(system.data.status, 'operational')
   assert.equal(system.data.stats.projects, 3)
   assert.ok(system.data.database.fileSizeBytes > 0)
-  assert.equal(system.data.checks.length, 4)
+  assert.equal(system.data.checks.length, 5)
+  assert.equal(system.data.storage.driver, 'sqlite')
+  assert.equal(system.data.storage.cloud, false)
+  assert.match(system.data.checks.find((check) => check.name === 'Document storage').detail, /Local SQLite BLOB storage/)
 
   const settings = await api(main.baseUrl, '/api/settings', { projectId: 'PR-2026-001' })
   assert.equal(settings.status, 200)

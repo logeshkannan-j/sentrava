@@ -135,8 +135,9 @@ export function canSendWhatsApp(role) {
   return role !== 'worker'
 }
 
+/** The organization admin holds the master login: only it manages accounts, access codes and password resets. */
 export function canManageUsers(role) {
-  return role === 'org_admin' || role === 'project_admin'
+  return role === 'org_admin'
 }
 
 // ---------- Workforce, security team, ID card, legal vault & induction document capabilities ----------
@@ -288,5 +289,6 @@ export function publicUser(user) {
     id: user.id, username: user.username, name: user.displayName, phone: user.phone ?? '',
     role: user.role, roleLabel: role.label, department: user.department, departmentLabel: department.label,
     projectIds: user.projectIds, lastLoginAt: user.lastLoginAt ?? null,
+    email: user.email ?? '', tourCompletedAt: user.tourCompletedAt ?? null,
   }
 }

@@ -1,6 +1,6 @@
-import type { CSSProperties } from 'react'
+import qrcode from 'qrcode-generator'
+import { useMemo, type CSSProperties, type ReactNode } from 'react'
 import { cn, formatDate } from '../../lib/utils'
-import { QrCode } from '../ui/qr'
 import { ShieldMark } from './Logo'
 import { WorkerPortrait } from './WorkerPortrait'
 
@@ -20,6 +20,24 @@ export interface IdCardData {
   status?: string
   site?: string
   nationality?: string
+  /** Text of the card's QR: the check address that any phone camera opens. Without it a placeholder is shown. */
+  qrValue?: string
+  /** Card number for this worker (1 for the first card, 2 after one re-issue, …). */
+  issueNo?: number
+}
+
+/** valid: cleared for site; provisional: not cleared yet; blocked: suspended or rejected. */
+export type IdCardState = 'valid' | 'provisional' | 'blocked'
+export type IdCardTone = 'dark' | 'light'
+
+export interface IdCardProps {
+  data: IdCardData
+  className?: string
+  style?: CSSProperties
+  tone?: IdCardTone
+  state?: IdCardState
+  /** Live status line for on-screen cards. Printed cards leave it out: the QR check shows the live status. */
+  showStatus?: boolean
 }
 
 const ACCENT = '#8DB9F0'
@@ -28,151 +46,255 @@ const CARD_FONT = '"Manrope Variable", "Segoe UI", system-ui, sans-serif'
 const DISPLAY_FONT = '"Space Grotesk Variable", "Manrope Variable", "Segoe UI", sans-serif'
 const MONO_FONT = '"JetBrains Mono Variable", ui-monospace, Consolas, monospace'
 
+const PALETTES = {
+  dark: {
+    face: 'linear-gradient(138deg, #17243A 0%, #0E1624 46%, #090E17 100%)', back: 'linear-gradient(150deg, #16233A 0%, #0C131F 52%, #090E17 100%)',
+    ink: '#FDFEFF', text: '#DCE4EF', muted: '#93A2B8', accent: ACCENT, line: 'rgba(255,255,255,.13)', band: 'rgba(0,0,0,.3)',
+    photo: '#16243A', chip: 'rgba(141,185,240,.16)', chipLine: 'rgba(141,185,240,.34)', glow: 0.3,
+  },
+  light: {
+    face: 'linear-gradient(160deg, #FFFFFF 0%, #F4F7FB 100%)', back: 'linear-gradient(160deg, #FFFFFF 0%, #F4F7FB 100%)',
+    ink: '#0B111C', text: '#1F2A3C', muted: '#56667D', accent: '#2F659D', line: 'rgba(11,17,28,.14)', band: '#EAF1F9',
+    photo: '#E3EAF4', chip: '#E3EEFA', chipLine: '#B6CDEA', glow: 0,
+  },
+} as const
+
+/** Worker statuses that the gate accepts. */
+const CLEARED_STATUSES = new Set(['Active', 'Inside', 'Outside'])
+
+/** Card state from the worker status: cleared, not cleared yet, or blocked. */
+export function cardStateForStatus(status?: string): IdCardState {
+  if (!status || CLEARED_STATUSES.has(status)) return 'valid'
+  return /suspended|rejected|blocked/i.test(status) ? 'blocked' : 'provisional'
+}
+
+/** Payload of the QR printed on cards before card codes existed. The gate still accepts it. */
 export function qrPayload(code: string): string {
   return `SENTRAVA:WORKER:${code}`
 }
 
-export function IdCardFront({ data, className, style }: { data: IdCardData; className?: string; style?: CSSProperties }) {
-  const active = !data.status || !/(pending|draft|suspended|rejected)/i.test(data.status)
+/** Crisp, scalable QR drawn as one SVG path (prints sharply at any size). */
+export function CardQr({ value, label, margin = 2, className, size }: { value: string; label: string; margin?: number; className?: string; size?: string }) {
+  const drawing = useMemo(() => {
+    try {
+      const qr = qrcode(0, 'M')
+      qr.addData(value)
+      qr.make()
+      const count = qr.getModuleCount()
+      let path = ''
+      for (let row = 0; row < count; row += 1) {
+        let run = 0
+        for (let column = 0; column <= count; column += 1) {
+          if (column < count && qr.isDark(row, column)) { run += 1; continue }
+          if (run) path += `M${column - run + margin} ${row + margin}h${run}v1h-${run}z`
+          run = 0
+        }
+      }
+      return { size: count + margin * 2, path }
+    } catch {
+      return null
+    }
+  }, [value, margin])
+  if (!drawing) return null
   return (
-    <div
-      className={cn('id-card-front relative isolate flex aspect-[1.586/1] w-full flex-col overflow-hidden rounded-[20px] text-white', className)}
-      style={{ background: 'linear-gradient(138deg, #17243A 0%, #0E1624 46%, #090E17 100%)', boxShadow: '0 26px 55px -28px rgba(0,0,0,.75), 0 0 0 1px rgba(255,255,255,.06)', fontFamily: CARD_FONT, ...style }}
-      aria-label={`SENTRAVA digital ID card for ${data.name}`}
-    >
-      {/* texture layers */}
-      <div className="pointer-events-none absolute inset-0" style={{ backgroundImage: 'linear-gradient(rgba(255,255,255,.035) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.035) 1px, transparent 1px)', backgroundSize: '26px 26px' }} />
-      <div className="pointer-events-none absolute -right-16 -top-20 size-64 rounded-full" style={{ background: 'radial-gradient(circle, rgba(141,185,240,.30), transparent 64%)' }} />
-      <div className="pointer-events-none absolute -bottom-24 -left-10 size-56 rounded-full" style={{ background: 'radial-gradient(circle, rgba(67,139,216,.22), transparent 66%)' }} />
-      <ShieldMark size={220} className="pointer-events-none absolute -bottom-14 -right-8 opacity-[0.055]" />
+    <svg viewBox={`0 0 ${drawing.size} ${drawing.size}`} className={cn('block', className)} style={size ? { width: size, height: size } : undefined} role="img" aria-label={label} shapeRendering="crispEdges">
+      <rect width={drawing.size} height={drawing.size} fill="#FFFFFF" />
+      <path d={drawing.path} fill="#0B111C" />
+    </svg>
+  )
+}
 
-      {/* powder-blue brand edge */}
-      <div className="absolute inset-x-0 top-0 h-[3px]" style={{ background: `linear-gradient(90deg, ${ACCENT}, #F5B69E 35%, rgba(141,185,240,0) 92%)` }} />
+/** A card face that scales as one piece: every size is a share of the card width (85.6 mm when printed). */
+function CardFace({ children, className, style, background, label }: { children: ReactNode; className?: string; style?: CSSProperties; background: string; label: string }) {
+  return (
+    <div className={cn('id-card w-full', className)} style={{ containerType: 'inline-size' }}>
+      <div
+        className="relative isolate flex aspect-[85.6/54] w-full flex-col overflow-hidden"
+        style={{ borderRadius: '4.2cqw', background, fontFamily: CARD_FONT, boxShadow: '0 26px 55px -28px rgba(0,0,0,.75), 0 0 0 1px rgba(255,255,255,.06)', WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact', ...style }}
+        role="img"
+        aria-label={label}
+      >
+        {children}
+      </div>
+    </div>
+  )
+}
+
+function stateLabel(state: IdCardState, status?: string) {
+  if (state === 'valid') return 'Cleared for site'
+  if (state === 'blocked') return status ? `${status} · blocked` : 'Blocked'
+  return status ? `${status} · not cleared` : 'Not cleared yet'
+}
+
+function Watermark({ state }: { state: IdCardState }) {
+  if (state === 'valid') return null
+  return (
+    <div className="pointer-events-none absolute inset-0 z-20 grid place-items-center" aria-hidden="true">
+      <span
+        className="-rotate-[9deg] whitespace-nowrap font-extrabold uppercase"
+        style={{ fontSize: '3.4cqw', letterSpacing: '0.16em', padding: '1.2cqw 3cqw', borderRadius: '1.6cqw', border: `0.45cqw solid ${state === 'blocked' ? '#E26D6D' : '#E9A47F'}`, color: state === 'blocked' ? '#F59A9A' : '#F5B69E', background: 'rgba(11,17,28,.78)' }}
+      >
+        {state === 'blocked' ? 'Blocked · do not use' : 'Not valid for site access'}
+      </span>
+    </div>
+  )
+}
+
+function QrSlot({ value, label, size, caption, tone }: { value?: string; label: string; size: string; caption?: ReactNode; tone: IdCardTone }) {
+  const palette = PALETTES[tone]
+  return (
+    <div className="flex flex-col items-center" style={{ gap: '1cqw' }}>
+      <div style={{ background: '#FFFFFF', padding: '0.8cqw', borderRadius: '1.6cqw', boxShadow: tone === 'dark' ? '0 1.6cqw 3.4cqw -1.6cqw rgba(0,0,0,.55)' : `0 0 0 0.25cqw ${palette.line}` }}>
+        {value ? (
+          <CardQr value={value} label={label} size={size} margin={2} />
+        ) : (
+          <div className="grid place-items-center text-center font-bold" style={{ width: size, height: size, color: '#56667D', fontSize: '1.9cqw', lineHeight: 1.25, border: '0.3cqw dashed #B6C3D4', borderRadius: '1cqw', padding: '1cqw' }}>
+            QR is added when the card is issued
+          </div>
+        )}
+      </div>
+      {caption}
+    </div>
+  )
+}
+
+export function IdCardFront({ data, className, style, tone = 'dark', state, showStatus = true }: IdCardProps) {
+  const palette = PALETTES[tone]
+  const cardState = state ?? cardStateForStatus(data.status)
+  const statusColor = cardState === 'valid' ? '#1C7F62' : cardState === 'blocked' ? '#B4413C' : '#A85A39'
+  const label = { fontSize: '2cqw', letterSpacing: '0.11em', color: palette.muted, fontWeight: 800, textTransform: 'uppercase' as const }
+  const value = { fontSize: '2.7cqw', fontWeight: 700, color: palette.text, lineHeight: 1.15 }
+  return (
+    <CardFace className={className} style={style} background={palette.face} label={`ID card for ${data.name}, card number ${data.code}`}>
+      {palette.glow > 0 && (
+        <>
+          <div className="pointer-events-none absolute rounded-full" style={{ right: '-12cqw', top: '-16cqw', width: '48cqw', height: '48cqw', background: `radial-gradient(circle, rgba(141,185,240,${palette.glow}), transparent 64%)` }} />
+          <div className="pointer-events-none absolute rounded-full" style={{ left: '-8cqw', bottom: '-18cqw', width: '42cqw', height: '42cqw', background: 'radial-gradient(circle, rgba(67,139,216,.2), transparent 66%)' }} />
+        </>
+      )}
+      <ShieldMark size={40} className="pointer-events-none absolute -bottom-[11cqw] -right-[7cqw] opacity-[0.055] size-[40cqw]!" />
+      <div className="absolute inset-x-0 top-0" style={{ height: '0.9cqw', background: `linear-gradient(90deg, ${palette.accent}, #F5B69E 35%, rgba(141,185,240,0) 92%)` }} />
 
       {/* Header */}
-      <div className="relative flex items-center justify-between px-[5.2%] pb-[1.5%] pt-[4.4%]">
-        <div className="flex items-center gap-[2.6%]">
-          <ShieldMark size={30} />
+      <div className="relative flex items-center justify-between" style={{ padding: '3.6cqw 5cqw 0', gap: '3cqw' }}>
+        <div className="flex min-w-0 items-center" style={{ gap: '1.8cqw' }}>
+          <ShieldMark size={24} className="size-[6.4cqw]!" />
           <div className="leading-none">
-            <div style={{ fontFamily: DISPLAY_FONT, fontWeight: 700, letterSpacing: '0.22em', fontSize: 15 }}>SENTRA<span style={{ color: ACCENT }}>VA</span></div>
-            <div style={{ fontSize: 6.4, letterSpacing: '0.24em', color: '#93A2B8', fontWeight: 700, marginTop: 4 }}>WORKFORCE DIGITAL IDENTITY</div>
+            <div style={{ fontFamily: DISPLAY_FONT, fontWeight: 700, letterSpacing: '0.2em', fontSize: '3.5cqw', color: palette.ink }}>SENTRA<span style={{ color: palette.accent }}>VA</span></div>
+            <div style={{ ...label, fontSize: '1.85cqw', letterSpacing: '0.2em', marginTop: '0.9cqw' }}>Worker ID card</div>
           </div>
         </div>
-        <div className="text-right leading-none">
-          <div style={{ fontSize: 6.5, letterSpacing: '0.18em', color: '#8FA0B8', fontWeight: 700 }}>PROJECT ACCESS</div>
-          <div style={{ fontFamily: DISPLAY_FONT, fontSize: 11, fontWeight: 700, color: ACCENT, marginTop: 4, letterSpacing: '0.04em' }}>{data.site || 'SITE CREDENTIAL'}</div>
+        <div className="min-w-0 text-right leading-none">
+          <div className="truncate" style={{ fontFamily: DISPLAY_FONT, fontSize: '2.6cqw', fontWeight: 700, color: palette.accent, maxWidth: '46cqw' }}>{data.project || 'Site access'}</div>
+          {data.site && <div className="truncate" style={{ ...label, fontSize: '1.85cqw', marginTop: '0.9cqw' }}>{data.site}</div>}
         </div>
       </div>
 
       {/* Body */}
-      <div className="relative flex min-h-0 flex-1 gap-[4%] px-[5.2%] pb-[2%] pt-[2.2%]">
-        {/* Portrait */}
-        <div className="relative w-[26%] shrink-0 self-stretch">
-          <div className="h-full w-full overflow-hidden rounded-[12px] border border-white/15 bg-[#16243A] shadow-[inset_0_0_0_2px_rgba(255,255,255,.05)]">
+      <div className="relative flex min-h-0 flex-1 items-center" style={{ padding: '2.4cqw 5cqw 2.2cqw', gap: '3.4cqw' }}>
+        <div className="relative shrink-0" style={{ width: '24cqw' }}>
+          <div className="aspect-[4/5] w-full overflow-hidden" style={{ borderRadius: '2.2cqw', border: `0.3cqw solid ${palette.line}`, background: palette.photo }}>
             <WorkerPortrait name={data.name} code={data.code} photoUrl={data.photoUrl} rounded="lg" className="h-full w-full rounded-none" />
           </div>
-          <div className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full px-2 py-[3px] text-[6.5px] font-extrabold uppercase tracking-[0.12em]" style={{ background: active ? '#1C7F62' : '#A85A39', color: '#fff', boxShadow: '0 4px 10px rgba(0,0,0,.4)' }}>
-            {active ? '● Verified active' : `● ${data.status}`}
-          </div>
+          {showStatus && (
+            <div className="absolute left-1/2 -translate-x-1/2 whitespace-nowrap font-extrabold uppercase" style={{ bottom: '-1.6cqw', fontSize: '1.7cqw', letterSpacing: '0.08em', padding: '0.55cqw 1.4cqw', borderRadius: '9cqw', background: statusColor, color: '#fff', boxShadow: '0 0.8cqw 2cqw rgba(0,0,0,.35)' }}>
+              ● {stateLabel(cardState, data.status)}
+            </div>
+          )}
         </div>
 
-        {/* Details */}
         <div className="flex min-w-0 flex-1 flex-col justify-center">
-          <div style={{ fontSize: 7, letterSpacing: '0.2em', color: '#9AA9BF', fontWeight: 800 }}>AUTHORISED WORKER</div>
-          <div className="mt-[1%] truncate" style={{ fontFamily: DISPLAY_FONT, fontWeight: 700, fontSize: 24, lineHeight: 1.05, letterSpacing: '-0.02em', color: '#FDFEFF' }}>{data.name}</div>
-          <div className="mt-[1.6%] flex items-center gap-2">
-            <span className="rounded-md px-1.5 py-[3px] text-[8px] font-extrabold uppercase tracking-[0.08em]" style={{ background: 'rgba(141,185,240,.16)', color: ACCENT, border: '1px solid rgba(141,185,240,.32)' }}>{data.role || 'General worker'}</span>
-            {data.bloodGroup && <span className="rounded-md border border-white/10 bg-white/[0.05] px-1.5 py-[3px] text-[8px] font-bold text-[#D3DCE9]">Blood {data.bloodGroup}</span>}
-          </div>
-          <div className="mt-[3.2%] grid grid-cols-[auto_1fr] gap-x-2.5 gap-y-[5px] text-[9.2px] leading-none">
-            <span style={{ color: '#8494AC', fontWeight: 700, letterSpacing: '0.08em', fontSize: 6.8, textTransform: 'uppercase', alignSelf: 'center' }}>ID No.</span>
-            <span style={{ fontFamily: MONO_FONT, fontWeight: 700, color: '#F4F7FB', letterSpacing: '0.02em' }}>{data.code}</span>
-            <span style={{ color: '#8494AC', fontWeight: 700, letterSpacing: '0.08em', fontSize: 6.8, textTransform: 'uppercase', alignSelf: 'center' }}>Employer</span>
-            <span className="truncate" style={{ fontWeight: 600, color: '#DCE4EF' }}>{data.contractor}</span>
-            <span style={{ color: '#8494AC', fontWeight: 700, letterSpacing: '0.08em', fontSize: 6.8, textTransform: 'uppercase', alignSelf: 'center' }}>Valid till</span>
-            <span style={{ fontWeight: 700, color: ACCENT }}>{formatDate(data.validUntil) || 'On project exit'}</span>
+          <div style={{ fontFamily: DISPLAY_FONT, fontWeight: 700, fontSize: '4.7cqw', lineHeight: 1.06, letterSpacing: '-0.015em', color: palette.ink, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{data.name}</div>
+          <div className="self-start truncate font-extrabold uppercase" style={{ marginTop: '1.3cqw', fontSize: '2.1cqw', letterSpacing: '0.07em', padding: '0.6cqw 1.3cqw', borderRadius: '1cqw', background: palette.chip, color: palette.accent, border: `0.25cqw solid ${palette.chipLine}`, maxWidth: '100%' }}>{data.role || 'General worker'}</div>
+          <div className="grid" style={{ marginTop: '2.2cqw', gridTemplateColumns: 'auto 1fr', columnGap: '2cqw', rowGap: '1.25cqw', alignItems: 'baseline' }}>
+            <span style={label}>Company</span>
+            <span className="truncate" style={value}>{data.contractor || '—'}</span>
+            <span style={label}>Card no.</span>
+            <span className="truncate" style={{ ...value, fontFamily: MONO_FONT, letterSpacing: '0.02em' }}>{data.code}{data.issueNo && data.issueNo > 1 ? ` · ${data.issueNo}` : ''}</span>
+            <span style={label}>Valid until</span>
+            <span className="truncate" style={{ ...value, color: palette.accent }}>{data.validUntil ? formatDate(data.validUntil) : 'Until project exit'}</span>
           </div>
         </div>
 
-        {/* QR column */}
-        <div className="flex w-[21%] shrink-0 flex-col items-center justify-center gap-[5px]">
-          <div className="rounded-[12px] border border-white/15 bg-white p-[5px] shadow-[0_8px_18px_-8px_rgba(0,0,0,.5)]">
-            <QrCode value={qrPayload(data.code)} size={74} label={`QR gate credential for ${data.code}`} className="rounded-md p-0" />
-          </div>
-          <div className="text-center leading-none">
-            <div style={{ fontSize: 6, letterSpacing: '0.16em', color: '#8FA0B8', fontWeight: 800 }}>SCAN AT GATE</div>
-            <div style={{ fontFamily: MONO_FONT, fontSize: 6.4, color: '#C9D4E3', marginTop: 2 }}>{data.code.replace(/^WRK-/, 'W-')}</div>
-          </div>
+        <div className="flex shrink-0 flex-col items-center justify-center" style={{ width: '18cqw' }}>
+          <QrSlot value={data.qrValue} label={`QR code to check the ID card of ${data.name}`} size="16cqw" tone={tone} caption={<div className="text-center font-extrabold uppercase leading-none" style={{ fontSize: '1.75cqw', letterSpacing: '0.12em', color: palette.muted }}>Scan to check</div>} />
         </div>
       </div>
 
-      {/* Footer strip */}
-      <div className="relative flex items-center justify-between border-t border-white/10 px-[5.2%] py-[2.3%] text-[6.3px] font-bold uppercase tracking-[0.16em]" style={{ background: 'rgba(0,0,0,.28)', color: '#8394AC' }}>
-        <span style={{ color: ACCENT }}>{data.project}</span>
-        <span>Your Site · Your Team · Your Intelligence</span>
-        <span style={{ fontFamily: MONO_FONT, letterSpacing: '0.06em', color: '#9FB0C6' }}>ISS {formatDate(data.issued)}</span>
+      {/* Footer */}
+      <div className="relative flex items-center justify-between" style={{ padding: '1.7cqw 5cqw', gap: '2cqw', background: palette.band, borderTop: `0.25cqw solid ${palette.line}` }}>
+        <span className="truncate font-bold" style={{ fontSize: '2cqw', color: palette.text }}>{data.bloodGroup ? <>Blood group <span style={{ color: palette.accent, fontWeight: 800 }}>{data.bloodGroup}</span></> : 'Wear this card at all times on site'}</span>
+        <span className="shrink-0" style={{ fontSize: '1.85cqw', color: palette.muted, fontFamily: MONO_FONT, fontWeight: 600 }}>{data.issued ? `Issued ${formatDate(data.issued)}` : ''}</span>
       </div>
-    </div>
+      <Watermark state={cardState} />
+    </CardFace>
   )
 }
 
-export function IdCardBack({ data, className, style }: { data: IdCardData; className?: string; style?: CSSProperties }) {
+export function IdCardBack({ data, className, style, tone = 'dark', state }: IdCardProps) {
+  const palette = PALETTES[tone]
+  const cardState = state ?? cardStateForStatus(data.status)
+  const label = { fontSize: '1.9cqw', letterSpacing: '0.13em', color: palette.muted, fontWeight: 800, textTransform: 'uppercase' as const }
+  const rules = [
+    'Wear this card where it can be seen at all times on site.',
+    'Valid only for the project and dates on the front.',
+    'Follow the site induction, PPE and permit rules.',
+    'Report a lost card to the safety office at once.',
+  ]
   return (
-    <div
-      className={cn('relative flex aspect-[1.586/1] w-full flex-col overflow-hidden rounded-[20px] text-white', className)}
-      style={{ background: 'linear-gradient(150deg, #16233A 0%, #0C131F 52%, #090E17 100%)', boxShadow: '0 26px 55px -28px rgba(0,0,0,.75), 0 0 0 1px rgba(255,255,255,.06)', fontFamily: CARD_FONT, ...style }}
-      aria-label={`Reverse of SENTRAVA ID card for ${data.name}`}
-    >
-      <div className="mt-[6%] h-[13%] w-full" style={{ background: 'linear-gradient(90deg, #05080d, #121b29 50%, #05080d)' }} />
-      <div className="relative flex flex-1 flex-col px-[5.5%] pb-[2.5%] pt-[4.5%]">
-        <div className="flex items-start justify-between gap-3">
-          <div style={{ width: '61%' }}>
-            <div style={{ fontFamily: DISPLAY_FONT, fontSize: 10, fontWeight: 700, letterSpacing: '0.04em', color: ACCENT }}>Conditions of site access</div>
-            <ul className="mt-1.5 space-y-[4px] pl-0 text-[7.4px] leading-[1.45]" style={{ color: '#B7C3D4', listStyle: 'none' }}>
-              <li>• This card remains the property of SENTRAVA and must be worn visibly inside site boundaries.</li>
-              <li>• Access is granted only for the project, trade and validity shown on the front of this card.</li>
-              <li>• Site induction, PPE and permit controls apply at all times. Report loss immediately to the gate operator.</li>
-              <li>• Present this card or its QR code at the gate for entry and exit recording.</li>
-            </ul>
-          </div>
-          <div className="flex flex-col items-center rounded-[12px] border border-white/12 bg-white p-[5px]">
-            <QrCode value={qrPayload(data.code)} size={66} label={`Secondary QR for ${data.code}`} className="rounded-md p-0" />
-            <span className="mt-1 font-mono text-[6px] font-bold text-[#0B111C]">{data.code}</span>
-          </div>
-        </div>
-
-        <div className="mt-auto grid grid-cols-3 gap-2 border-t border-white/10 pt-2">
-          <div>
-            <div style={{ fontSize: 6, letterSpacing: '0.16em', color: '#7F90A8', fontWeight: 800 }}>EMERGENCY</div>
-            <div style={{ fontSize: 7.8, fontWeight: 700, color: '#E5EBF4', marginTop: 2 }}>{data.emergency || 'Site control room · Ext. 100'}</div>
-          </div>
-          <div>
-            <div style={{ fontSize: 6, letterSpacing: '0.16em', color: '#7F90A8', fontWeight: 800 }}>CONTACT</div>
-            <div style={{ fontSize: 7.8, fontWeight: 700, color: '#E5EBF4', marginTop: 2, fontFamily: MONO_FONT }}>{data.phone || '+91 44 0000 0000'}</div>
-          </div>
-          <div>
-            <div style={{ fontSize: 6, letterSpacing: '0.16em', color: '#7F90A8', fontWeight: 800 }}>IF FOUND</div>
-            <div style={{ fontSize: 7.8, fontWeight: 700, color: '#E5EBF4', marginTop: 2 }}>Return to nearest SENTRAVA gate</div>
+    <CardFace className={className} style={style} background={palette.back} label={`Back of the ID card for ${data.name}`}>
+      <div className="absolute inset-x-0 top-0" style={{ height: '0.9cqw', background: `linear-gradient(90deg, rgba(141,185,240,0) 8%, #F5B69E 65%, ${palette.accent})` }} />
+      <div className="relative flex min-h-0 flex-1" style={{ padding: '4.4cqw 5cqw 2cqw', gap: '4cqw' }}>
+        <div className="flex min-w-0 flex-1 flex-col">
+          <div style={{ fontFamily: DISPLAY_FONT, fontSize: '3.1cqw', fontWeight: 700, color: palette.accent, lineHeight: 1.1 }}>Conditions of site access</div>
+          <ul className="m-0 list-none p-0" style={{ marginTop: '1.8cqw', display: 'grid', rowGap: '1.05cqw' }}>
+            {rules.map((rule) => (
+              <li key={rule} className="flex" style={{ fontSize: '2.15cqw', lineHeight: 1.32, color: palette.text, fontWeight: 600, gap: '1.2cqw' }}>
+                <span aria-hidden="true" style={{ color: palette.accent }}>•</span>
+                <span>{rule}</span>
+              </li>
+            ))}
+          </ul>
+          <div className="mt-auto grid" style={{ gridTemplateColumns: '1fr 1fr', gap: '2.4cqw', paddingTop: '2cqw' }}>
+            <div className="min-w-0">
+              <div style={label}>In an emergency</div>
+              <div className="truncate" style={{ fontSize: '2.35cqw', fontWeight: 700, color: palette.ink, marginTop: '0.6cqw' }}>{data.emergency || 'Site control room'}</div>
+            </div>
+            <div className="min-w-0">
+              <div style={label}>If found</div>
+              <div style={{ fontSize: '2.35cqw', fontWeight: 700, color: palette.ink, marginTop: '0.6cqw', lineHeight: 1.2 }}>Return to the site security gate</div>
+            </div>
           </div>
         </div>
-        <div className="mt-2 flex items-center justify-between text-[6px] font-bold uppercase tracking-[0.18em]" style={{ color: '#64748B' }}>
-          <span>© 2026 SENTRAVA · Logesh Kannan</span>
-          <span style={{ display: 'flex', gap: 2, alignItems: 'flex-end', height: 16 }} aria-hidden="true">
-            {[3, 1, 2, 1, 1, 3, 2, 1, 1, 2, 3, 1, 2, 1, 1, 3, 1, 2, 2, 1, 3, 1, 1, 2, 1, 3, 2, 1, 1, 2, 3, 1, 2, 1, 3, 1, 2, 1, 1, 3].map((width, index) => (
-            <span key={index} style={{ width: width * 0.9, height: '100%', background: '#7C8CA4', opacity: 0.75, display: 'block' }} />
-          ))}
-          </span>
+        <div className="flex shrink-0 flex-col items-center" style={{ width: '31cqw' }}>
+          <QrSlot
+            value={data.qrValue}
+            label={`QR code to check the ID card of ${data.name}`}
+            size="28cqw"
+            tone={tone}
+            caption={(
+              <div className="text-center" style={{ marginTop: '0.4cqw' }}>
+                <div className="font-bold" style={{ fontSize: '1.95cqw', lineHeight: 1.25, color: palette.text }}>Scan with any phone camera to check this card</div>
+                <div style={{ fontSize: '2cqw', fontFamily: MONO_FONT, fontWeight: 700, color: palette.muted, marginTop: '0.6cqw' }}>{data.code}{data.issueNo ? ` · card ${data.issueNo}` : ''}</div>
+              </div>
+            )}
+          />
         </div>
       </div>
-    </div>
+      <div className="relative flex items-center justify-between" style={{ padding: '0 5cqw 2.6cqw', fontSize: '1.75cqw', letterSpacing: '0.14em', fontWeight: 800, textTransform: 'uppercase', color: palette.muted }}>
+        <span>© 2026 SENTRAVA · Logesh Kannan</span>
+        <span>Your site · Your team</span>
+      </div>
+      {cardState !== 'valid' && <Watermark state={cardState} />}
+    </CardFace>
   )
 }
 
-export function IdCardPair({ data, className }: { data: IdCardData; className?: string }) {
+export function IdCardPair({ data, className, tone, state }: { data: IdCardData; className?: string; tone?: IdCardTone; state?: IdCardState }) {
   return (
     <div className={cn('grid gap-4 lg:grid-cols-2', className)}>
-      <IdCardFront data={data} />
-      <IdCardBack data={data} />
+      <IdCardFront data={data} tone={tone} state={state} />
+      <IdCardBack data={data} tone={tone} state={state} />
     </div>
   )
 }

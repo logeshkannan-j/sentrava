@@ -133,7 +133,7 @@ export function RecordWorkspacePage({ item }: { item: NavItem }) {
 
   const commonAction = (rows: RecordRow[]) => {
     if (!rows.length) return null
-    const candidates = (rows[0].workflowActions ?? []).filter((action) => action.evidence.length === 0 && !action.reason)
+    const candidates = (rows[0].workflowActions ?? []).filter((action) => action.evidence.length === 0 && !action.reason && !action.needs?.length)
     return candidates.find((action) => rows.every((row) => (row.workflowActions ?? []).some((candidate) => candidate.action === action.action && candidate.to === action.to))) ?? null
   }
 
@@ -207,7 +207,7 @@ export function RecordWorkspacePage({ item }: { item: NavItem }) {
     {
       id: 'actions', header: 'Actions', enableSorting: false, size: 54,
       meta: { align: 'right', label: 'Actions' },
-      cell: ({ row }) => <RowActions record={row.original} onView={() => openRecord({ id: row.original.id, type: row.original.type, module: row.original.module })} onEdit={() => setEditRecord(row.original)} />,
+      cell: ({ row }) => <RowActions record={row.original} onView={() => openRecord({ id: row.original.id, type: row.original.type, module: row.original.module })} onEdit={() => (row.original.type === 'permit' ? openRecord({ id: row.original.id, type: 'permit', module: row.original.module }) : setEditRecord(row.original))} />,
     },
   ], [openRecord, register, registerFields, type])
 
@@ -307,7 +307,7 @@ export function RecordWorkspacePage({ item }: { item: NavItem }) {
       )}
 
       {formOpen && createConfig && (
-        <RecordFormDialog open={formOpen} onClose={() => setFormOpen(false)} mode="create" config={createConfig} />
+        <RecordFormDialog open={formOpen} onClose={() => setFormOpen(false)} mode="create" config={createConfig} onSaved={(record) => { if (record.type === 'permit') openRecord({ id: record.id, type: 'permit', module: record.module }) }} />
       )}
       {editRecord && (
         <RecordFormDialog open={Boolean(editRecord)} onClose={() => setEditRecord(null)} mode="edit" record={editRecord} onSaved={() => setEditRecord(null)} />

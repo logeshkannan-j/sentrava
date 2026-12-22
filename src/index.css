@@ -38,6 +38,10 @@
   --sidebar: #0d1422;
   --sidebar-line: #24314a;
   --hero-glow: radial-gradient(120% 140% at 100% 0%, rgba(141, 185, 240, 0.22) 0%, transparent 50%), radial-gradient(90% 120% at 0% 100%, rgba(245, 182, 158, 0.16) 0%, transparent 55%);
+  /* Page hero band (blue to lavender to peach in light; a dark surface with the same tints in dark). */
+  --hero-band: linear-gradient(118deg, rgba(141, 185, 240, 0.2) 0%, rgba(29, 42, 67, 0.94) 48%, rgba(245, 182, 158, 0.13) 100%);
+  /* Soft light patch used behind hero art; stays subtle in dark. */
+  --hero-sheen: rgba(141, 185, 240, 0.1);
   --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.03) inset, 0 16px 38px -24px rgba(0, 0, 0, 0.75);
   --shadow-pop: 0 24px 60px -18px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.04);
   --chart-grid: #2a3955;
@@ -67,7 +71,8 @@
   --border-soft: #e8e5f3;
   --text: #1f2438;
   --text-2: #525c77;
-  --text-3: #6b7590;
+  /* Hints and meta text: about 5:1 on the canvas. */
+  --text-3: #5a647c;
   --gold: #2f659d;
   --gold-bright: #8db9f0;
   --gold-soft: rgba(141, 185, 240, 0.2);
@@ -91,6 +96,8 @@
   --sidebar: #141c30;
   --sidebar-line: #2a3650;
   --hero-glow: radial-gradient(120% 140% at 100% 0%, rgba(141, 185, 240, 0.32) 0%, transparent 52%), radial-gradient(90% 120% at 0% 100%, rgba(245, 182, 158, 0.24) 0%, transparent 55%);
+  --hero-band: linear-gradient(118deg, rgba(141, 185, 240, 0.34) 0%, rgba(233, 232, 248, 0.92) 48%, rgba(245, 182, 158, 0.3) 100%);
+  --hero-sheen: rgba(233, 232, 248, 0.9);
   --shadow-card: 0 1px 2px rgba(35, 42, 74, 0.04), 0 12px 30px -20px rgba(35, 42, 74, 0.22);
   --shadow-pop: 0 24px 60px -20px rgba(35, 42, 74, 0.24), 0 2px 6px rgba(35, 42, 74, 0.06);
   --chart-grid: #e4e1f2;
@@ -218,7 +225,9 @@
     background: var(--surface); border: 1px solid var(--border); border-radius: 1rem; box-shadow: var(--shadow-card);
   }
   .surface-flat { background: var(--surface); border: 1px solid var(--border); border-radius: 0.9rem; }
-  .eyebrow { font-size: 0.66rem; font-weight: 800; letter-spacing: 0.16em; text-transform: uppercase; color: var(--text-3); }
+  .eyebrow { font-size: 0.7rem; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-2); }
+  /* Hero band behind a page's headline section: follows the colour theme. */
+  .hero-band { background-image: var(--hero-band); }
   .sidebar-item {
     position: relative; display: flex; align-items: center; gap: 0.65rem; width: 100%; min-height: 2.25rem; padding: 0.45rem 0.65rem;
     border-radius: 0.6rem; color: #aab4c9; font-size: 0.82rem; font-weight: 550; text-align: left; transition: background 0.15s ease, color 0.15s ease;

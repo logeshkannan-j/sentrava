@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  BellRing, Building2, CheckCircle2, Globe2, Info, Lock, RotateCcw, Save, ShieldCheck, Sparkles,
+  BellRing, Building2, CheckCircle2, ChevronDown, Globe2, Info, Lock, RotateCcw, Save, ShieldCheck, Sparkles, Wrench,
 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { useApp } from '../lib/app-context'
@@ -11,8 +11,17 @@ import { Badge, Button, PageHeader } from '../components/ui/primitives'
 import { Switch } from '../components/ui/controls'
 import { InlineAlert, ErrorState, Skeleton } from '../components/ui/states'
 import { useToast } from '../components/ui/toast'
+import { ScanAddressSettings } from '../components/idcards/ScanAddressSettings'
 
 const ADMIN_ROLES = ['org_admin', 'project_admin']
+
+/** Plain names for settings, used in the unsaved-changes summary. */
+const FIELD_LABELS: Partial<Record<keyof OrgSettings, string>> = {
+  orgName: 'organization name', orgShort: 'short code', orgTagline: 'tagline', region: 'region', timezone: 'time zone',
+  language: 'language', dateFormat: 'date format', currency: 'currency', retentionYears: 'record retention',
+  sessionTimeout: 'screen lock time', aiLanguage: 'Biggie language', weeklyDigest: 'weekly summary', criticalAlerts: 'critical alerts',
+  mfaRequired: 'two-step sign-in', ssoEnabled: 'single sign-on', ssoProvider: 'sign-on provider',
+}
 
 function TextField({ id, label, value, onChange, disabled, hint, placeholder, type = 'text', min, max, maxLength, mono = false }: {
   id: string
@@ -68,12 +77,25 @@ function SelectField({ id, label, value, onChange, disabled, options, hint }: {
   )
 }
 
+/** A security feature the app does not have yet: shown without a switch so nobody thinks it is on. */
+function UnavailableRow({ label, description }: { label: string; description: string }) {
+  return (
+    <div className="flex items-start justify-between gap-4 rounded-xl border border-dashed border-line bg-surface-2/30 px-3.5 py-3">
+      <div className="min-w-0">
+        <div className="text-[12.5px] font-bold text-ink-2">{label}</div>
+        <p className="mt-0.5 text-[11.5px] leading-relaxed text-ink-3">{description}</p>
+      </div>
+      <Badge tone="neutral" className="shrink-0">Not available yet</Badge>
+    </div>
+  )
+}
+
 function ToggleRow({ id, label, description, checked, onChange, disabled }: { id: string; label: string; description: string; checked: boolean; onChange: (value: boolean) => void; disabled?: boolean }) {
   return (
     <div className="flex items-start justify-between gap-4 rounded-xl border border-line-soft bg-surface-2/40 px-3.5 py-3">
       <div className="min-w-0">
         <label htmlFor={id} className="block cursor-pointer text-[12.5px] font-bold text-ink">{label}</label>
-        <p className="mt-0.5 text-[11px] leading-relaxed text-ink-2">{description}</p>
+        <p className="mt-0.5 text-[11.5px] leading-relaxed text-ink-2">{description}</p>
       </div>
       <Switch id={id} checked={checked} onCheckedChange={onChange} disabled={disabled} aria-label={label} />
     </div>
@@ -105,7 +127,7 @@ export function OrgSettingsPage() {
       setForm(response.settings)
       setDirty(false)
       setSaveError(null)
-      toast.success('Organization settings saved', 'Changes are stored in the local SQLite workspace and applied across the app.')
+      toast.success('Organization settings saved', 'The changes now apply across the app.')
     },
     onError: (error) => {
       const message = (error as Error).message
@@ -151,7 +173,7 @@ export function OrgSettingsPage() {
   if (settingsQuery.isLoading || (!form && !settingsQuery.isError)) {
     return (
       <div className="space-y-5">
-        <PageHeader eyebrow="Administration · Organization Settings" title="Organization Settings" description="Organization profile, regional formats, security and notification preferences." />
+        <PageHeader eyebrow="Administration · Organization Settings" title="Organization Settings" description="Your organization's name, regional formats, security and alert preferences." />
         <div className="grid gap-4 lg:grid-cols-2">
           {Array.from({ length: 4 }).map((_, index) => (
             <div key={index} className="surface p-5">
@@ -167,7 +189,7 @@ export function OrgSettingsPage() {
   if (settingsQuery.isError || !form) {
     return (
       <div className="space-y-5">
-        <PageHeader eyebrow="Administration · Organization Settings" title="Organization Settings" description="Organization profile, regional formats, security and notification preferences." />
+        <PageHeader eyebrow="Administration · Organization Settings" title="Organization Settings" description="Your organization's name, regional formats, security and alert preferences." />
         <ErrorState message={(settingsQuery.error as Error)?.message ?? 'Settings could not be loaded.'} onRetry={() => { void settingsQuery.refetch() }} />
       </div>
     )
@@ -178,7 +200,7 @@ export function OrgSettingsPage() {
       <PageHeader
         eyebrow="Administration · Organization Settings"
         title="Organization Settings"
-        description="Organization profile, regional formats, security and notification preferences stored in the local SQLite workspace."
+        description="Your organization's name, regional formats, security and alert preferences."
         actions={
           <>
             {dirty ? <Badge tone="warning" dot>{changedKeys.length} unsaved change{changedKeys.length === 1 ? '' : 's'}</Badge> : <Badge tone="success" icon={<CheckCircle2 size={11} />}>Saved</Badge>}
@@ -190,7 +212,7 @@ export function OrgSettingsPage() {
 
       {!canEdit && (
         <InlineAlert tone="info" title={`Read-only for your role (${roleLabel(role)})`}>
-          Only Organization Admins and Project Admins can change organization settings. You can review the stored values here. The API enforces this rule and will reject updates from other roles.
+          Only Organization Admins and Project Admins can change these settings. You can still see them here.
         </InlineAlert>
       )}
       {saveError && <InlineAlert tone="critical" title="Could not save settings">{saveError}</InlineAlert>}
@@ -207,15 +229,15 @@ export function OrgSettingsPage() {
           </div>
           <div className="mt-4 grid gap-4 sm:grid-cols-2">
             <div className="sm:col-span-2">
-              <TextField id="orgName" label="Organization name" value={form.orgName} disabled={!canEdit} onChange={(value) => update('orgName', value)} placeholder="e.g. SENTRAVA Infra Projects" />
+              <TextField id="orgName" label="Organization name" value={form.orgName} disabled={!canEdit} onChange={(value) => update('orgName', value)} placeholder="e.g. Casagrand" />
             </div>
-            <TextField id="orgShort" label="Short code" value={form.orgShort} disabled={!canEdit} onChange={(value) => update('orgShort', value.toUpperCase())} maxLength={6} hint="2–6 characters used on branded headers." mono />
+            <TextField id="orgShort" label="Short code" value={form.orgShort} disabled={!canEdit} onChange={(value) => update('orgShort', value.toUpperCase())} maxLength={6} hint="Up to 6 letters, shown on page headers." mono />
             <TextField id="orgTagline" label="Brand tagline" value={form.orgTagline} disabled={!canEdit} onChange={(value) => update('orgTagline', value)} placeholder="YOUR SITE. YOUR TEAM. YOUR INTELLIGENCE." />
             <SelectField id="region" label="Region" value={form.region} disabled={!canEdit} onChange={(value) => update('region', value)} options={[{ value: 'India', label: 'India' }, { value: 'GCC', label: 'GCC / Middle East' }, { value: 'SEA', label: 'Southeast Asia' }, { value: 'UK', label: 'United Kingdom' }, { value: 'EU', label: 'European Union' }]} />
             <SelectField id="timezone" label="Timezone" value={form.timezone} disabled={!canEdit} onChange={(value) => update('timezone', value)} options={[{ value: 'Asia/Kolkata', label: 'Asia/Kolkata (IST · UTC+5:30)' }, { value: 'Asia/Dubai', label: 'Asia/Dubai (GST · UTC+4)' }, { value: 'Asia/Singapore', label: 'Asia/Singapore (SGT · UTC+8)' }, { value: 'Europe/London', label: 'Europe/London (GMT/BST)' }]} />
             <div className="sm:col-span-2 flex items-start gap-2.5 rounded-xl border border-line-soft bg-surface-2/40 px-3.5 py-3">
               <ShieldCheck size={15} className="mt-0.5 shrink-0 text-gold" />
-              <p className="text-[11px] leading-relaxed text-ink-2"><span className="font-bold text-ink">Brand lock:</span> SENTRAVA wordmark, hard-hat “S” logo mark and "Founded &amp; envisioned by Logesh Kannan" attribution are fixed product identity. Organization name and tagline are printed on report covers and headers.</p>
+              <p className="text-[11.5px] leading-relaxed text-ink-2">The organization name and tagline are printed on report covers and page headers.</p>
             </div>
           </div>
         </section>
@@ -233,11 +255,11 @@ export function OrgSettingsPage() {
             <SelectField id="language" label="Workspace language" value={form.language} disabled={!canEdit} onChange={(value) => update('language', value)} options={[{ value: 'en', label: 'English' }, { value: 'ta', label: 'தமிழ் · Tamil' }, { value: 'hi', label: 'हिन्दी · Hindi' }]} hint="Assistant replies can still be requested in Tamil or Tanglish." />
             <SelectField id="dateFormat" label="Date format" value={form.dateFormat} disabled={!canEdit} onChange={(value) => update('dateFormat', value)} options={[{ value: 'DD MMM YYYY', label: 'DD MMM YYYY (16 Dec 2026)' }, { value: 'DD/MM/YYYY', label: 'DD/MM/YYYY (16/12/2026)' }, { value: 'YYYY-MM-DD', label: 'YYYY-MM-DD (2026-12-16)' }]} />
             <SelectField id="currency" label="Currency" value={form.currency} disabled={!canEdit} onChange={(value) => update('currency', value)} options={[{ value: 'INR', label: 'INR · Indian Rupee (₹)' }, { value: 'AED', label: 'AED · UAE Dirham' }, { value: 'USD', label: 'USD · US Dollar' }, { value: 'GBP', label: 'GBP · Pound Sterling' }]} />
-            <TextField id="retentionYears" label="Record retention (years)" type="number" min={1} max={20} value={String(form.retentionYears)} disabled={!canEdit} onChange={(value) => update('retentionYears', Number(value) || 0)} hint="Retention policy target for audits and incident records." />
+            <TextField id="retentionYears" label="Record retention (years)" type="number" min={1} max={20} value={String(form.retentionYears)} disabled={!canEdit} onChange={(value) => update('retentionYears', Number(value) || 0)} hint="How long audit and incident records should be kept." />
           </div>
           <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-line-soft bg-surface-2/40 px-3.5 py-3">
             <Info size={15} className="mt-0.5 shrink-0 text-info" />
-            <p className="text-[11px] leading-relaxed text-ink-2">Regional formats are stored as organization preferences. Some screens use the browser locale for number and time formatting; reports use this organization profile on the cover.</p>
+            <p className="text-[11.5px] leading-relaxed text-ink-2">Report covers use these formats. Some screens still show numbers and times the way this device is set up.</p>
           </div>
         </section>
 
@@ -251,20 +273,15 @@ export function OrgSettingsPage() {
             </div>
           </div>
           <div className="mt-4 space-y-2.5">
-            <ToggleRow id="mfaRequired" label="Require multi-factor authentication" description="Policy flag for enterprise identity providers. This local workspace does not enforce sign-in." checked={form.mfaRequired} onChange={(value) => update('mfaRequired', value)} disabled={!canEdit} />
-            <ToggleRow id="ssoEnabled" label="Single sign-on (SSO)" description="Marks the organization as intending to use SAML / OIDC federation." checked={form.ssoEnabled} onChange={(value) => update('ssoEnabled', value)} disabled={!canEdit} />
-            {form.ssoEnabled && (
-              <div className="animate-fade-in">
-                <TextField id="ssoProvider" label="SSO identity provider" value={form.ssoProvider} disabled={!canEdit} onChange={(value) => update('ssoProvider', value)} placeholder="e.g. Microsoft Entra ID" hint="Recorded as policy metadata only — no federation is configured in this local build." />
-              </div>
-            )}
+            <UnavailableRow label="Two-step sign-in" description="Asking for a code as well as the password isn't available yet. People sign in with their username and password." />
+            <UnavailableRow label="Single sign-on" description="Signing in with a company Microsoft or Google account isn't available yet." />
             <div className="grid gap-4 sm:grid-cols-2">
-              <TextField id="sessionTimeout" label="Session timeout (minutes)" type="number" min={5} max={240} value={String(form.sessionTimeout)} disabled={!canEdit} onChange={(value) => update('sessionTimeout', Number(value) || 0)} hint="Used as the auto-lock guidance for the workspace lock screen." />
+              <TextField id="sessionTimeout" label="Screen lock time (minutes)" type="number" min={5} max={240} value={String(form.sessionTimeout)} disabled={!canEdit} onChange={(value) => update('sessionTimeout', Number(value) || 0)} hint="Saved for later: the screen doesn't lock by itself yet." />
             </div>
           </div>
-          <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-warning/25 bg-warning-soft/60 px-3.5 py-3">
-            <Lock size={15} className="mt-0.5 shrink-0 text-warning" />
-            <p className="text-[11px] leading-relaxed text-ink-2"><span className="font-bold text-ink">Local build notice:</span> SENTRAVA runs on 127.0.0.1 with a single configured local actor. MFA, SSO and session policies are saved preferences and do not provide authentication in this workspace. Use “Lock workspace” in the profile menu to lock the screen on this device.</p>
+          <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-line-soft bg-surface-2/40 px-3.5 py-3">
+            <Lock size={15} className="mt-0.5 shrink-0 text-gold" />
+            <p className="text-[11.5px] leading-relaxed text-ink-2">Stepping away? Use <span className="font-bold text-ink">Lock workspace</span> in the profile menu to lock this screen.</p>
           </div>
         </section>
 
@@ -279,24 +296,40 @@ export function OrgSettingsPage() {
           </div>
           <div className="mt-4 space-y-2.5">
             <SelectField id="aiLanguage" label="Default Biggie language" value={form.aiLanguage} disabled={!canEdit} onChange={(value) => update('aiLanguage', value)} options={[{ value: 'auto', label: 'Auto detect from message' }, { value: 'en', label: 'English' }, { value: 'ta', label: 'தமிழ் · Tamil' }, { value: 'tanglish', label: 'Tanglish' }]} hint="The assistant follows each message’s language when set to auto." />
-            <ToggleRow id="weeklyDigest" label="Weekly leadership digest" description="Preference flag for a weekly safety and operations summary. Digests are generated on demand from Reports in this local build." checked={form.weeklyDigest} onChange={(value) => update('weeklyDigest', value)} disabled={!canEdit} />
+            <ToggleRow id="weeklyDigest" label="Weekly leadership digest" description="Not sent automatically yet. You can make a summary at any time from Reports." checked={form.weeklyDigest} onChange={(value) => update('weeklyDigest', value)} disabled={!canEdit} />
             <ToggleRow id="criticalAlerts" label="Critical alert escalation" description="Highlight critical alerts prominently in the notification centre and command centre." checked={form.criticalAlerts} onChange={(value) => update('criticalAlerts', value)} disabled={!canEdit} />
           </div>
           <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-line-soft bg-surface-2/40 px-3.5 py-3">
             <Sparkles size={15} className="mt-0.5 shrink-0 text-gold" />
-            <p className="text-[11px] leading-relaxed text-ink-2"><span className="font-bold text-ink">How Biggie answers:</span> by default answers come from the local deterministic engine grounded in live project records; no project data leaves this server. If <code className="rounded bg-surface-2 px-1 py-0.5 font-mono text-[10px] text-gold">DEEPSEEK_API_KEY</code> is set on the server, Biggie uses a secure server-side DeepSeek proxy to phrase the same verified context. The key is never sent to the browser.</p>
+            <p className="text-[11.5px] leading-relaxed text-ink-2"><span className="font-bold text-ink">How Biggie answers:</span> from your live project records. If an online AI service has been set up for your site, it only helps word the answer, and its access key stays on the server.</p>
           </div>
         </section>
+
+        {/* Worker ID cards: the address printed in QR codes (saved on its own) */}
+        <ScanAddressSettings />
       </div>
 
       <div className="surface flex flex-wrap items-center gap-3 px-4 py-3.5 sm:px-5">
         <div className="min-w-0 flex-1">
           <div className="text-[12px] font-bold text-ink">{dirty ? 'You have unsaved changes' : 'All settings are saved'}</div>
-          <div className="mt-0.5 text-[10.5px] text-ink-3">Stored in the local SQLite workspace · Last loaded {serverSettings ? 'from the live API' : '—'}{changedKeys.length > 0 ? ` · Pending: ${changedKeys.join(', ')}` : ''}</div>
+          <div className="mt-0.5 text-[11px] text-ink-3">{changedKeys.length > 0 ? `Changed: ${changedKeys.map((key) => FIELD_LABELS[key as keyof OrgSettings] ?? key).join(', ')}` : 'Saved settings apply to everyone in your organization.'}</div>
         </div>
         <Button variant="secondary" size="sm" icon={<RotateCcw size={13} />} onClick={reset} disabled={!dirty || saveMutation.isPending}>Reset</Button>
         <Button variant="primary" size="sm" icon={<Save size={14} />} loading={saveMutation.isPending} disabled={!dirty || !canEdit} onClick={save}>Save changes</Button>
       </div>
+
+      <details className="group surface overflow-hidden">
+        <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-3 text-[12.5px] font-bold text-ink-2 hover:text-ink [&::-webkit-details-marker]:hidden">
+          <Wrench size={14} className="text-ink-3" />
+          Technical details (for IT)
+          <ChevronDown size={14} className="ml-auto text-ink-3 transition-transform group-open:rotate-180" />
+        </summary>
+        <div className="space-y-2 border-t border-line-soft px-4 py-3.5 text-[11.5px] leading-relaxed text-ink-2">
+          <p>These settings are saved in the workspace database on the server. The two-step sign-in, single sign-on and screen lock values are stored but not enforced; whether people must sign in is set on the server with <span className="font-mono text-[11px]">SENTRAVA_AUTH_REQUIRED</span>.</p>
+          <p>Biggie answers from live records with its built-in engine. Setting <span className="font-mono text-[11px]">DEEPSEEK_API_KEY</span> on the server lets DeepSeek word the same checked answer through the server; the key never reaches the browser.</p>
+          <p>The SENTRAVA name, logo and founder credit are part of the product and can't be changed here.</p>
+        </div>
+      </details>
     </div>
   )
 }

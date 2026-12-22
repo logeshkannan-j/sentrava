@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { validateTransition } from './workflows.mjs'
+import { independenceConflict, prepareStepTransition } from './document-workflows.mjs'
 import { nextReference } from './registers.mjs'
 import { DEMO_PASSWORD, DEMO_USERS, hashPassword, hashToken, normalizePhoneNumber, verifyPassword } from './identity.mjs'
 import {
@@ -8,6 +9,9 @@ import {
   sampleGateLocations, sampleNotifications, sampleProjects, sampleRecords, sampleZones, trendForProject,
 } from './seed.mjs'
 import { applyWorkspaceToDatabase, readWorkspaceInfo } from './workspace.mjs'
+import { createAccountStore } from './account-store.mjs'
+import { createIdCardStore } from './id-cards.mjs'
+import { createPermitStore } from './permit-document.mjs'
 
 const inClause = (items) => items.map(() => '?').join(', ')
 const parseJson = (value, fallback) => {
@@ -160,7 +164,8 @@ export function createStore(path = ':memory:', { seed = false, workspace = null,
       id TEXT PRIMARY KEY, project_id TEXT NOT NULL, entity_type TEXT NOT NULL, entity_id TEXT NOT NULL,
       file_name TEXT NOT NULL, mime_type TEXT NOT NULL DEFAULT 'application/octet-stream', size_bytes INTEGER NOT NULL,
       content BLOB NOT NULL, label TEXT NOT NULL DEFAULT '', uploaded_by TEXT NOT NULL DEFAULT '', uploader_name TEXT NOT NULL DEFAULT '',
-      uploader_role TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
+      uploader_role TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL,
+      storage_driver TEXT NOT NULL DEFAULT 'sqlite', storage_key TEXT NOT NULL DEFAULT ''
     );
     CREATE INDEX IF NOT EXISTS idx_attachments_entity ON attachments(entity_type, entity_id);
     CREATE TABLE IF NOT EXISTS induction_documents (
@@ -193,8 +198,15 @@ export function createStore(path = ':memory:', { seed = false, workspace = null,
   ensureColumns('safety_metrics', [['project_id', "TEXT NOT NULL DEFAULT 'PR-2026-001'"]])
   ensureColumns('conversations', [['actor_id', "TEXT NOT NULL DEFAULT ''"]])
   ensureColumns('whatsapp_messages', [['actor_id', "TEXT NOT NULL DEFAULT ''"]])
+  // Values filled in during a workflow step (root cause, readings, who will fix it), kept with the history entry.
+  db.exec('CREATE TABLE IF NOT EXISTS workflow_step_details (event_id TEXT PRIMARY KEY, record_id TEXT NOT NULL, details_json TEXT NOT NULL, created_at TEXT NOT NULL)')
   ensureColumns('whatsapp_sessions', [['pending_json', "TEXT NOT NULL DEFAULT ''"]])
   ensureColumns('attendance_metrics', [['project_id', "TEXT NOT NULL DEFAULT 'PR-2026-001'"]])
+  ensureColumns('attachments', [
+    ['storage_driver', "TEXT NOT NULL DEFAULT 'sqlite'"], ['storage_key', "TEXT NOT NULL DEFAULT ''"],
+  ])
+  // Sign-in by email, password reset codes, site access codes and the first-time guide (server/account-store.mjs).
+  const accounts = createAccountStore(db, { getUser: (id) => getUser(id), createUser: (input) => createUser(input), updateUser: (id, patch) => updateUser(id, patch) })
   db.exec('PRAGMA foreign_keys = ON;')
 
   const insertProjectStmt = db.prepare(`
@@ -511,7 +523,16 @@ export function createStore(path = ':memory:', { seed = false, workspace = null,
     `).all(id, ...ids).map((event) => ({ ...event, evidence: parseJson(event.evidenceJson, {}), evidenceJson: undefined }))
   }
 
+  const lastStepActor = (id, action) => db.prepare('SELECT actor_id FROM workflow_events WHERE record_id = ? AND action = ? ORDER BY rowid DESC LIMIT 1').get(id, action)?.actor_id
+
+  /** Values entered during workflow steps, keyed by history entry. */
+  function getWorkflowStepDetails(recordId) {
+    return Object.fromEntries(db.prepare('SELECT event_id, details_json FROM workflow_step_details WHERE record_id = ?').all(recordId).map((row) => [row.event_id, parseJson(row.details_json, {})]))
+  }
+
   function canPerformWorkflowAction(id, action, actorId) {
+    const stepType = db.prepare('SELECT record_type FROM records WHERE id = ?').get(id)?.record_type
+    if (stepType && independenceConflict(stepType, action, actorId, (name) => lastStepActor(id, name))) return false
     const sourceAction = { verify_worker: 'submit_for_verification', approve_permit: 'submit_for_approval', close_incident: 'start_incident_review' }[action]
     if (!sourceAction) return true
     const sourceEvent = db.prepare('SELECT actor_id FROM workflow_events WHERE record_id = ? AND action = ? ORDER BY rowid DESC LIMIT 1').get(id, sourceAction)
@@ -523,7 +544,9 @@ export function createStore(path = ':memory:', { seed = false, workspace = null,
     const existing = db.prepare(`SELECT * FROM records WHERE id = ? AND project_id IN (${inClause(ids)})`).get(id, ...ids)
     if (!existing) return { error: 'Record not found in the selected project scope.', status: 404 }
     const record = toRecord(existing)
-    const validation = validateTransition(record, input, context.role)
+    const step = prepareStepTransition(record, input, context, (name) => lastStepActor(id, name))
+    if (step.error) return step
+    const validation = validateTransition(record, step.input, context.role)
     if (validation.error) return validation
     const approvalSourceAction = { verify_worker: 'submit_for_verification', approve_permit: 'submit_for_approval', close_incident: 'start_incident_review' }[input.action]
     if (approvalSourceAction) {
@@ -545,10 +568,12 @@ export function createStore(path = ':memory:', { seed = false, workspace = null,
       if (result.changes !== 1) { db.exec('ROLLBACK'); return { error: 'This record changed since it was loaded. Refresh it before trying again.', status: 409 } }
       db.prepare(`INSERT INTO workflow_events (id, project_id, record_id, actor_id, actor_role, action, from_status, to_status, reason, evidence_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
         .run(eventId, existing.project_id, id, context.actorId, context.role, validation.transition.action, existing.status, validation.transition.to, input.reason?.trim() ?? '', JSON.stringify(evidence), now)
+      if (step.patch) db.prepare('UPDATE records SET meta_json = ?, owner = ?, due_date = ?, location = ? WHERE id = ?').run(JSON.stringify(step.patch.meta), step.patch.owner, step.patch.date, step.patch.location, id)
+      if (step.details) db.prepare('INSERT INTO workflow_step_details (event_id, record_id, details_json, created_at) VALUES (?, ?, ?, ?)').run(eventId, id, JSON.stringify(step.details), now)
       db.exec('COMMIT')
     } catch (error) { db.exec('ROLLBACK'); throw error }
     return {
-      record: { ...record, status: validation.transition.to, version: existing.version + 1, updatedAt: now },
+      record: { ...record, ...(step.patch ?? {}), status: validation.transition.to, version: existing.version + 1, updatedAt: now },
       event: { id: eventId, action: validation.transition.action, fromStatus: record.status, toStatus: validation.transition.to, createdAt: now },
     }
   }
@@ -570,26 +595,26 @@ export function createStore(path = ':memory:', { seed = false, workspace = null,
     const complianceScore = safetyTrend.length ? Number((safetyTrend.reduce((sum, item) => sum + Number(item.score), 0) / safetyTrend.length).toFixed(1)) : 0
     const lastTwo = safetyTrend.slice(-2)
     const complianceDelta = lastTwo.length === 2 ? Number((Number(lastTwo[1].score) - Number(lastTwo[0].score)).toFixed(1)) : 0
-    const alertStatuses = ['Expiring', 'Open', 'Due inspection', 'Low stock', 'Action required', 'Review due', 'Overdue']
+    const alertStatuses = ['Expiring', 'Open', 'Due inspection', 'Low stock', 'Action required', 'Review due', 'Overdue', 'Tagged unsafe', 'Due for review']
     const alerts = db.prepare(`${recordSelect} WHERE status IN (${inClause(alertStatuses)}) AND ${scope} ORDER BY CASE priority WHEN 'Critical' THEN 0 WHEN 'High' THEN 1 WHEN 'Medium' THEN 2 ELSE 3 END, due_date ASC LIMIT 8`).all(...alertStatuses, ...ids).map(toRecord)
-    const approvalStatuses = ['Pending', 'Draft', 'Pending approval', 'Pending verification', 'Pending induction', 'In review', 'Pending review']
+    const approvalStatuses = ['Pending', 'Draft', 'Pending approval', 'Pending verification', 'Pending induction', 'In review', 'Pending review', 'Under review', 'Action taken']
     const approvals = db.prepare(`${recordSelect} WHERE status IN (${inClause(approvalStatuses)}) AND ${scope} ORDER BY updated_at DESC LIMIT 8`).all(...approvalStatuses, ...ids).map(toRecord)
     const recentRecords = listRecords({ projectIds: ids, limit: 7 }).records
     const projects = listProjects(ids)
     const inspectionTotal = count("SELECT COUNT(*) AS count FROM records WHERE record_type = 'inspection' AND " + scope)
-    const inspectionDone = count("SELECT COUNT(*) AS count FROM records WHERE record_type = 'inspection' AND status IN ('Completed', 'Closed') AND " + scope)
+    const inspectionDone = count("SELECT COUNT(*) AS count FROM records WHERE record_type = 'inspection' AND status IN ('Completed', 'Closed', 'Findings closed') AND " + scope)
     const incidentTotal = count("SELECT COUNT(*) AS count FROM records WHERE record_type = 'incident' AND " + scope)
     const incidentOpen = count("SELECT COUNT(*) AS count FROM records WHERE record_type = 'incident' AND status != 'Closed' AND " + scope)
     const lostTime = safetyTrend.reduce((sum, item) => sum + Number(item.lostTime), 0)
     const nearMiss = count("SELECT COUNT(*) AS count FROM records WHERE record_type = 'incident' AND lower(name) LIKE '%near miss%' AND " + scope)
     const openObs = count("SELECT COUNT(*) AS count FROM records WHERE record_type = 'observation' AND status != 'Closed' AND " + scope)
     const openNcr = count("SELECT COUNT(*) AS count FROM records WHERE record_type = 'ncr' AND status != 'Closed' AND " + scope)
-    const pendingNcr = count("SELECT COUNT(*) AS count FROM records WHERE record_type = 'ncr' AND status = 'In progress' AND " + scope)
+    const pendingNcr = count("SELECT COUNT(*) AS count FROM records WHERE record_type = 'ncr' AND status NOT IN ('Open', 'Closed') AND " + scope)
     const closedNcr = count("SELECT COUNT(*) AS count FROM records WHERE record_type = 'ncr' AND status = 'Closed' AND " + scope)
     const riskDistribution = ['Critical', 'High', 'Medium', 'Low'].map((priority) => ({
       name: priority, value: count('SELECT COUNT(*) AS count FROM records WHERE priority = ? AND ' + scope, priority),
     }))
-    const permitStatuses = ['Draft', 'Pending approval', 'Approved', 'Active', 'Expiring', 'Closed']
+    const permitStatuses = ['Draft', 'Submitted', 'Pending approval', 'Safety checked', 'Approved', 'Active', 'Expiring', 'Suspended', 'Expired', 'Closed']
     const permitActivity = permitStatuses.map((status) => ({ name: status, count: count('SELECT COUNT(*) AS count FROM records WHERE record_type = ? AND status = ? AND ' + scope, 'permit', status) })).filter((item) => item.count > 0)
     const contractors = listRecords({ projectIds: ids, type: 'contractor', limit: 20 }).records.map((record) => ({
       name: record.name, workers: Number(record.meta.workers ?? 0), compliance: Number(record.meta.compliance ?? 0), status: record.status,
@@ -599,8 +624,8 @@ export function createStore(path = ':memory:', { seed = false, workspace = null,
     const activePermits = count("SELECT COUNT(*) AS count FROM records WHERE record_type = 'permit' AND status IN ('Active', 'Approved', 'Expiring') AND " + scope)
     const pendingVisitors = count("SELECT COUNT(*) AS count FROM records WHERE record_type = 'visitor' AND status IN ('Pending', 'Approved') AND " + scope)
     const expiringCertificates = db.prepare(`${recordSelect} WHERE record_type = 'equipment' AND status IN ('Due inspection', 'Expiring') AND ${scope} ORDER BY due_date ASC LIMIT 5`).all(...ids).map(toRecord)
-    const upcomingInspections = db.prepare(`${recordSelect} WHERE record_type = 'inspection' AND status NOT IN ('Completed', 'Closed') AND ${scope} ORDER BY due_date ASC LIMIT 5`).all(...ids).map(toRecord)
-    const upcomingInductions = db.prepare(`${recordSelect} WHERE record_type = 'induction' AND status NOT IN ('Completed', 'Closed', 'Cancelled') AND ${scope} ORDER BY due_date ASC LIMIT 5`).all(...ids).map(toRecord)
+    const upcomingInspections = db.prepare(`${recordSelect} WHERE record_type = 'inspection' AND status NOT IN ('Completed', 'Closed', 'Findings closed') AND ${scope} ORDER BY due_date ASC LIMIT 5`).all(...ids).map(toRecord)
+    const upcomingInductions = db.prepare(`${recordSelect} WHERE record_type = 'induction' AND status NOT IN ('Completed', 'Closed', 'Cancelled', 'Verified') AND ${scope} ORDER BY due_date ASC LIMIT 5`).all(...ids).map(toRecord)
     const activityFeed = listAuditEvents(ids, 8)
     return {
       dataset,
@@ -614,7 +639,7 @@ export function createStore(path = ':memory:', { seed = false, workspace = null,
       stats: {
         compliance: complianceScore, complianceDelta, complianceTarget: 95,
         totalWorkforce, workforceInside: gateInside,
-        activePermits, pendingPermitApprovals: count("SELECT COUNT(*) AS count FROM records WHERE record_type = 'permit' AND status = 'Pending approval' AND " + scope),
+        activePermits, pendingPermitApprovals: count("SELECT COUNT(*) AS count FROM records WHERE record_type = 'permit' AND status IN ('Submitted', 'Pending approval', 'Safety checked') AND " + scope),
         expiringPermits: count("SELECT COUNT(*) AS count FROM records WHERE record_type = 'permit' AND status = 'Expiring' AND " + scope),
         openObservations: openObs, openObservationsOverdue: count("SELECT COUNT(*) AS count FROM records WHERE record_type = 'observation' AND status != 'Closed' AND due_date < date('now') AND " + scope),
         openNcr, pendingNcr, closedNcr,
@@ -693,16 +718,20 @@ export function createStore(path = ':memory:', { seed = false, workspace = null,
   }
 
   function getGateScan(codeInput, projectIds = ALL_PROJECT_IDS) {
-    const code = String(codeInput ?? '').trim().toUpperCase()
+    // A scanned ID card address ("…/verify/<card code>") or an older card's QR resolves to the worker it belongs to.
+    const scanned = idCards.resolveScanInput(codeInput)
+    if (scanned.result) return scanned.result
+    const code = String(scanned.code ?? '').trim().toUpperCase()
     const ids = scopeOf(projectIds)
     if (!code) return { found: false, code, message: 'Enter or scan a pass, worker ID or visitor pass.' }
     const findRecord = (types, matcher) => db.prepare(`${recordSelect} WHERE record_type IN (${inClause(types)}) AND project_id IN (${inClause(ids)})`).all(...types, ...ids).map(toRecord).find(matcher)
-    const worker = findRecord(['worker'], (r) => r.code.toUpperCase() === code)
+    const worker = findRecord(['worker'], (r) => (scanned.workerId ? r.id === scanned.workerId : r.code.toUpperCase() === code))
     if (worker) {
       const control = db.prepare('SELECT status, reason, decided_by_name, decided_at FROM id_card_controls WHERE worker_id = ?').get(worker.id)
       const cardRejected = control?.status === 'rejected'
       const statusEligible = ['Active', 'Inside', 'Outside'].includes(worker.status)
-      const eligible = statusEligible && !cardRejected
+      const cardProblem = idCards.cardProblem({ card: scanned.card ?? idCards.activeCard(worker.id) })
+      const eligible = statusEligible && !cardRejected && !cardProblem
       const state = worker.status === 'Inside' ? 'Inside' : 'Outside'
       const inductionValid = !['Draft', 'Pending verification', 'Pending induction', 'Suspended'].includes(worker.status)
       const idCardState = cardStateFor(worker, control)
@@ -713,10 +742,11 @@ export function createStore(path = ':memory:', { seed = false, workspace = null,
         idCard: { state: idCardState, rejected: cardRejected, reason: rejectionReason, decidedBy: control?.decided_by_name ?? '', decidedAt: control?.decided_at ?? null },
         identification: { label: 'Worker ID', value: cardRejected ? `${worker.code} — ID card rejected` : worker.code, verified: eligible },
         induction: { label: 'Induction & eligibility', value: inductionValid ? 'Valid — induction current' : `Not cleared — ${worker.status}`, verified: inductionValid },
-        authorization: { label: 'Project authorization', value: cardRejected ? `ID card rejected — ${rejectionReason}` : eligible ? 'Authorised for this project' : 'Not authorised for gate entry', verified: eligible },
+        authorization: { label: 'Project authorization', value: cardRejected ? `ID card rejected — ${rejectionReason}` : cardProblem && statusEligible ? 'ID card expired' : eligible ? 'Authorised for this project' : 'Not authorised for gate entry', verified: eligible },
+        photoTag: idCards.photoTag('worker', worker.id),
         message: cardRejected
           ? `Access denied — ID card rejected: ${rejectionReason}. Contact the safety ID card controller.`
-          : eligible
+          : cardProblem && statusEligible ? cardProblem : eligible
             ? (state === 'Inside' ? 'Worker is currently inside. Ready to record exit.' : 'Worker is eligible. Ready to admit.')
             : `Access denied — worker status is ${worker.status}.`,
         worker: { ...worker, idCardState, idCardRejected: cardRejected, idCardReason: rejectionReason }, record: worker,
@@ -788,7 +818,7 @@ export function createStore(path = ':memory:', { seed = false, workspace = null,
     const ids = scopeOf(context.projectIds)
     const scan = getGateScan(code, ids)
     if (!scan.found) {
-      if (input.logDenied) gateScanLog(code.toUpperCase(), 'Invalid ID — not registered', ids, gate, direction)
+      if (input.logDenied) gateScanLog(String(scan.code || code).toUpperCase(), scan.logReason || 'Invalid ID — not registered', ids, gate, direction)
       return { error: scan.message, status: 404, scan }
     }
     if (!scan.eligible) {
@@ -936,6 +966,7 @@ export function createStore(path = ':memory:', { seed = false, workspace = null,
     id: row.id, username: row.username, displayName: row.display_name, department: row.department, role: row.role,
     phone: row.phone ?? '', projectIds: parseJson(row.project_ids || '"*"', '*'), active: Boolean(row.active),
     createdAt: row.created_at, lastLoginAt: row.last_login_at ?? null,
+    email: row.email ?? '', tourCompletedAt: row.tour_completed_at ?? null,
   })
   const parseProjects = (value) => {
     if (value === '*' || value === undefined || value === null) return '*'
@@ -1403,11 +1434,16 @@ export function createStore(path = ':memory:', { seed = false, workspace = null,
       .all(entityType, ...ids).map(toAttachment)
   }
 
-  function insertAttachment({ projectId, entityType, entityId, fileName, mimeType, sizeBytes, data, label = '' }, context = {}) {
-    const id = randomUUID()
-    db.prepare(`INSERT INTO attachments (id, project_id, entity_type, entity_id, file_name, mime_type, size_bytes, content, label, uploaded_by, uploader_name, uploader_role, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(id, projectId, entityType, entityId, fileName, mimeType || 'application/octet-stream', sizeBytes, data, clean(label, 120), context.actorId ?? '', context.name ?? '', context.actorRole ?? context.role ?? '', nowIso())
+  // `storage_driver` is 'sqlite' when the bytes live in `content`, or 's3' when they live in cloud
+  // object storage under `storage_key` (`content` then holds an empty placeholder BLOB).
+  function insertAttachment({
+    id: providedId, projectId, entityType, entityId, fileName, mimeType, sizeBytes, data, label = '', storageDriver = 'sqlite', storageKey = '',
+  }, context = {}) {
+    const id = providedId || randomUUID()
+    const inCloud = storageDriver === 's3' && storageKey
+    db.prepare(`INSERT INTO attachments (id, project_id, entity_type, entity_id, file_name, mime_type, size_bytes, content, label, uploaded_by, uploader_name, uploader_role, created_at, storage_driver, storage_key)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(id, projectId, entityType, entityId, fileName, mimeType || 'application/octet-stream', sizeBytes, inCloud ? Buffer.alloc(0) : data, clean(label, 120), context.actorId ?? '', context.name ?? '', context.actorRole ?? context.role ?? '', nowIso(), inCloud ? 's3' : 'sqlite', inCloud ? storageKey : '')
     return id
   }
 
@@ -1415,7 +1451,14 @@ export function createStore(path = ':memory:', { seed = false, workspace = null,
     const ids = scopeOf(projectIds)
     const row = db.prepare(`SELECT * FROM attachments WHERE id = ? AND project_id IN (${inClause(ids)})`).get(id, ...ids)
     if (!row) return null
-    return { ...toAttachment(row), content: Buffer.from(row.content) }
+    return { ...toAttachment(row), content: Buffer.from(row.content), storageDriver: row.storage_driver ?? 'sqlite', storageKey: row.storage_key ?? '' }
+  }
+
+  /** Cloud object references attached to one legal document or induction document (used for cleanup). */
+  function listAttachmentStorage(entityType, entityId) {
+    return db.prepare("SELECT id, storage_driver, storage_key FROM attachments WHERE entity_type = ? AND entity_id = ? AND storage_driver = 's3' AND storage_key <> ''")
+      .all(entityType, entityId)
+      .map((row) => ({ id: row.id, storageDriver: 's3', storageKey: row.storage_key }))
   }
 
   function deleteAttachment(id, { entityType, entityId, projectIds = ALL_PROJECT_IDS }) {
@@ -1423,15 +1466,41 @@ export function createStore(path = ':memory:', { seed = false, workspace = null,
     return db.prepare(`DELETE FROM attachments WHERE id = ? AND entity_type = ? AND entity_id = ? AND project_id IN (${inClause(ids)})`).run(id, entityType, entityId, ...ids).changes > 0
   }
 
-  function copyAttachment(sourceId, { entityType, entityId, projectId, label = '' }, context = {}) {
+  function copyAttachment(sourceId, {
+    id: providedId, entityType, entityId, projectId, label = '', sourceData = null, storageDriver = 'sqlite', storageKey = '',
+  }, context = {}) {
     const ids = scopeOf(context.projectIds)
     const source = db.prepare(`SELECT * FROM attachments WHERE id = ? AND project_id IN (${inClause(ids)})`).get(sourceId, ...ids)
     if (!source) return { error: 'Source attachment not found in the selected project scope.', status: 404 }
     const id = insertAttachment({
-      projectId, entityType, entityId, fileName: source.file_name, mimeType: source.mime_type, sizeBytes: source.size_bytes,
-      data: Buffer.from(source.content), label: clean(label, 120) || `Copy of ${source.label || source.file_name}`,
+      id: providedId, projectId, entityType, entityId, fileName: source.file_name, mimeType: source.mime_type, sizeBytes: source.size_bytes,
+      data: sourceData ?? Buffer.from(source.content), label: clean(label, 120) || `Copy of ${source.label || source.file_name}`,
+      storageDriver, storageKey,
     }, context)
     return { attachment: toAttachment(db.prepare('SELECT id, project_id, entity_type, entity_id, file_name, mime_type, size_bytes, label, uploaded_by, uploader_name, uploader_role, created_at FROM attachments WHERE id = ?').get(id)) }
+  }
+
+  // ---------- Attachment storage migration + database backup helpers ----------
+
+  function listSqliteAttachments() {
+    return db.prepare("SELECT id, project_id, entity_type, entity_id, file_name, mime_type, size_bytes, content FROM attachments WHERE storage_driver = 'sqlite' ORDER BY created_at ASC")
+      .all()
+      .map((row) => ({ ...row, content: Buffer.from(row.content) }))
+  }
+
+  function markAttachmentMoved(id, storageKey) {
+    return db.prepare("UPDATE attachments SET storage_driver = 's3', storage_key = ?, content = ? WHERE id = ? AND storage_driver = 'sqlite'").run(storageKey, Buffer.alloc(0), id).changes > 0
+  }
+
+  function getAttachmentStorageStats() {
+    const rows = db.prepare("SELECT COALESCE(storage_driver, 'sqlite') AS driver, COUNT(*) AS count, COALESCE(SUM(size_bytes), 0) AS bytes FROM attachments GROUP BY COALESCE(storage_driver, 'sqlite')").all()
+    const byDriver = Object.fromEntries(rows.map((row) => [row.driver, { count: row.count, bytes: row.bytes }]))
+    return { local: byDriver.sqlite ?? { count: 0, bytes: 0 }, cloud: byDriver.s3 ?? { count: 0, bytes: 0 } }
+  }
+
+  /** Write a consistent snapshot of the live database to `targetPath` using SQLite VACUUM INTO. */
+  function backupTo(targetPath) {
+    db.exec(`VACUUM INTO '${String(targetPath).replace(/'/g, "''")}'`)
   }
 
   // ---------- Legal document vault ----------
@@ -1630,8 +1699,9 @@ export function createStore(path = ':memory:', { seed = false, workspace = null,
           clean(input.title, 160) || `${clean(input.documentType, 80) || 'Induction'} — ${worker.name}`, clean(input.notes, 600),
           context.actorId ?? '', context.name ?? '', context.actorRole ?? context.role ?? '', now, now)
       insertAttachment({
-        projectId: worker.projectId, entityType: 'induction_document', entityId: id, fileName: attachment.fileName,
+        id: attachment.id, projectId: worker.projectId, entityType: 'induction_document', entityId: id, fileName: attachment.fileName,
         mimeType: attachment.mimeType, sizeBytes: attachment.sizeBytes, data: attachment.data, label: clean(attachment.label, 120) || clean(input.documentType, 80) || 'Induction document',
+        storageDriver: attachment.storageDriver, storageKey: attachment.storageKey,
       }, context)
       db.exec('COMMIT')
     } catch (error) { db.exec('ROLLBACK'); throw error }
@@ -1668,6 +1738,9 @@ export function createStore(path = ':memory:', { seed = false, workspace = null,
     return true
   }
 
+  // Worker photos and QR ID cards (server/id-cards.mjs).
+  const idCards = createIdCardStore(db)
+
   function getStats() {
     const count = (table) => db.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get().count
     return {
@@ -1677,9 +1750,13 @@ export function createStore(path = ':memory:', { seed = false, workspace = null,
     }
   }
 
+  // Permit to Work documents: checklist, e-signatures and the permit lifecycle (server/permit-document.mjs).
+  const permits = createPermitStore(db, { getRecord, getProject, getSettings, getWorkflowHistory, logActivity })
+
   return {
+    permits,
     close: () => db.close(), createRecord, canPerformWorkflowAction, getDashboard, getGateData, getGateScan, gateAction, gateScanLog,
-    getRecord, getWorkflowHistory, listRecords, listProjects, getProject, transitionRecord, updateRecord, listAuditEvents,
+    getRecord, getWorkflowHistory, getWorkflowStepDetails, listRecords, listProjects, getProject, transitionRecord, updateRecord, listAuditEvents,
     listConversations, getConversation, createConversation, addMessage, deleteConversation,
     listNotifications, markNotificationRead, markAllNotificationsRead, getSettings, setSetting, getStats,
     hasWhatsAppMessage, logWhatsAppMessage, listWhatsAppMessages, countWhatsAppOutbound, setWhatsAppMessageProject,
@@ -1688,12 +1765,14 @@ export function createStore(path = ':memory:', { seed = false, workspace = null,
     setWhatsAppPending, addWhatsAppTurn, listWhatsAppTurns, clearWhatsAppTurns,
     listStaff, getStaff, createStaff, updateStaff, recordStaffMovement, deleteStaff,
     listSecurityTeam, getSecurityMember, createSecurityTeamMember, updateSecurityTeamMember, deleteSecurityTeamMember,
-    listIdCardControl, setIdCardControl,
+    listIdCardControl, setIdCardControl, idCards,
     listLegalDocuments, getLegalDocument, createLegalDocument, updateLegalDocument, deleteLegalDocument,
-    listAttachments, getAttachment, insertAttachment, deleteAttachment, copyAttachment,
+    listAttachments, getAttachment, insertAttachment, deleteAttachment, copyAttachment, listAttachmentStorage,
+    listSqliteAttachments, markAttachmentMoved, getAttachmentStorageStats, backupTo,
     listInductionDocuments, getInductionDocument, listInductionWorkers, createInductionDocument, reviewInductionDocument, deleteInductionDocument,
     INDUCTION_DOCUMENT_TYPES,
     listMonthlyReports, getWorkspaceInfo, workspaceResult,
+    ...accounts,
     sampleGateLocations: siteLayout.gateLocations, sampleZones: siteLayout.zones,
     sampleEmergencyPoints: siteLayout.emergencyPoints, sampleFireEquipment: siteLayout.fireEquipment,
   }

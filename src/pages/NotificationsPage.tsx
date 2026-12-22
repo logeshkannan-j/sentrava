@@ -79,7 +79,7 @@ export function NotificationsPage() {
       <PageHeader
         eyebrow="Communication · Notifications"
         title="Notification Centre"
-        description="Operational alerts, approval requests and system signals derived from live records and gate activity in the active scope."
+        description="Alerts and approval requests from this project's records and the gate."
         actions={
           <>
             <Button variant="secondary" size="sm" icon={<RefreshCw size={13} className={notificationsQuery.isFetching ? 'animate-spin' : undefined} />} onClick={() => { void notificationsQuery.refetch() }} disabled={notificationsQuery.isFetching}>Refresh</Button>
@@ -88,11 +88,11 @@ export function NotificationsPage() {
         }
       />
 
-      <section className="grid gap-3 sm:grid-cols-3">
+      <section className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         {[
-          { label: 'Unread', value: unread, hint: `${notifications.length} total in scope`, icon: Bell, tone: unread > 0 ? 'border-gold-bright/25 bg-gold-soft text-gold' : 'border-line bg-surface-2 text-ink-2' },
-          { label: 'Alerts & warnings', value: alertCount, hint: 'Require attention or escalation', icon: AlertTriangle, tone: alertCount > 0 ? 'border-warning/25 bg-warning-soft text-warning' : 'border-line bg-surface-2 text-ink-2' },
-          { label: 'Approvals waiting', value: approvalCount, hint: 'Decisions needed from authorised roles', icon: ClipboardCheck, tone: approvalCount > 0 ? 'border-info/25 bg-info-soft text-info' : 'border-line bg-surface-2 text-ink-2' },
+          { label: 'Unread', value: unread, hint: `${notifications.length} in total`, icon: Bell, tone: unread > 0 ? 'border-gold-bright/25 bg-gold-soft text-gold' : 'border-line bg-surface-2 text-ink-2' },
+          { label: 'Alerts & warnings', value: alertCount, hint: 'Need attention soon', icon: AlertTriangle, tone: alertCount > 0 ? 'border-warning/25 bg-warning-soft text-warning' : 'border-line bg-surface-2 text-ink-2' },
+          { label: 'Approvals waiting', value: approvalCount, hint: 'Waiting for someone to approve', icon: ClipboardCheck, tone: approvalCount > 0 ? 'border-info/25 bg-info-soft text-info' : 'border-line bg-surface-2 text-ink-2' },
         ].map((item) => {
           const Icon = item.icon
           return (
@@ -167,10 +167,13 @@ export function NotificationsPage() {
           <div className="p-4"><ErrorState compact message={(notificationsQuery.error as Error).message} onRetry={() => { void notificationsQuery.refetch() }} /></div>
         ) : filtered.length === 0 ? (
           <EmptyState
-            icon={filter === 'unread' ? <CheckCheck size={21} /> : <Bell size={21} />}
-            title={notifications.length === 0 ? 'No notifications in this scope' : filter === 'unread' ? 'You are all caught up' : 'No notifications match these filters'}
-            description={notifications.length === 0 ? 'Alerts and approval requests from live project records will appear here.' : 'Try a different filter or clear the search.'}
-            action={notifications.length > 0 && (search || filter !== 'all' || projectFilter !== 'all') ? <Button variant="secondary" size="sm" onClick={() => { setFilter('all'); setSearch(''); setProjectFilter('all') }}>Clear filters</Button> : undefined}
+            icon={notifications.length === 0 || filter === 'unread' ? <CheckCheck size={21} /> : <Bell size={21} />}
+            title={notifications.length === 0 ? 'You are all caught up' : filter === 'unread' ? 'Nothing unread' : 'No notifications match these filters'}
+            description={notifications.length === 0 ? 'Nothing needs your attention right now. Expiring permits, overdue items and approval requests will show up here.' : filter === 'unread' ? 'You have read every notification.' : 'Try a different filter or clear the search.'}
+            action={notifications.length > 0 && (search || filter !== 'all' || projectFilter !== 'all')
+              ? <Button variant="secondary" size="sm" onClick={() => { setFilter('all'); setSearch(''); setProjectFilter('all') }}>Clear filters</Button>
+              : notifications.length === 0 ? <Button variant="secondary" size="sm" icon={<ArrowRight size={12} />} onClick={() => navigate('dashboard')}>Back to dashboard</Button> : undefined}
+            className="py-14"
           />
         ) : (
           <ul className="divide-y divide-line-soft">
@@ -180,7 +183,7 @@ export function NotificationsPage() {
       </section>
 
       <p className="px-1 text-[10.5px] leading-relaxed text-ink-3">
-        Notifications are generated from live records for the selected scope. Marking a notification as read is stored in the local SQLite workspace and shared with the top bar bell.
+        Notifications come from this project's live records. Marking one as read also clears it from the bell in the top bar.
       </p>
     </div>
   )

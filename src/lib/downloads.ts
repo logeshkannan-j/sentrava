@@ -16,6 +16,8 @@ export interface DownloadFileEntry {
   /** Exact size in bytes, or null when the source file has not been supplied yet. */
   sizeBytes: number | null
   available: boolean
+  /** Short name for this file when a card carries more than one (e.g. "Excel working file"). */
+  label?: string
   /** Optional note shown next to the badge (e.g. macro-enabled guidance). */
   note?: string
   /** Public URL under /downloads/... — null when the file is not available. */
@@ -58,12 +60,13 @@ const form = (
   fileName: string,
   type: DownloadFileType,
   sizeBytes: number | null,
-  options: { note?: string } = {},
+  options: { note?: string; label?: string } = {},
 ): DownloadFileEntry => ({
   fileName,
   type,
   sizeBytes,
   available: sizeBytes !== null,
+  label: options.label,
   note: options.note,
   url: sizeBytes === null ? null : `/downloads/${section}/${fileName}`,
 })
@@ -79,7 +82,7 @@ const workPermits: DownloadSection = {
   folder: 'work-permits',
   navKey: 'downloads-work-permits',
   eyebrow: 'Downloads · Work Permits',
-  description: 'Permit-to-work soft copies for general, lifting, height, excavation, electrical, night and confined-space work. (No P-06 exists yet — the numbering leaves room for it when issued.)',
+  description: 'Permit-to-work forms for general, lifting, height, excavation, electrical, night and confined-space work. View on screen or print.',
   groups: [
     {
       id: 'all',
@@ -144,7 +147,7 @@ const checklists: DownloadSection = {
   folder: 'checklists',
   navKey: 'downloads-checklists',
   eyebrow: 'Downloads · Site Inspection Checklists',
-  description: 'Field inspection checklists and test sheets for gondolas, MIVAN working platforms, RCCB / ELCB devices, earth pits and labour camps. Numbered forms are listed first in form-number order.',
+  description: 'Inspection checklists and test sheets for gondolas, MIVAN working platforms, RCCB / ELCB tests, earth pits and labour camps.',
   groups: [
     {
       id: 'all',
@@ -191,7 +194,7 @@ const audits: DownloadSection = {
   folder: 'audits',
   navKey: 'downloads-audits',
   eyebrow: 'Downloads · Rapid Safety Audit Reports',
-  description: 'Rapid safety audit templates for housekeeping and electrical inspections. The housekeeping audit is a single card carrying both the Excel working file and the printable PDF checklist.',
+  description: 'Rapid safety audit forms for housekeeping and electrical checks.',
   groups: [
     {
       id: 'all',
@@ -200,10 +203,10 @@ const audits: DownloadSection = {
           id: 'aud-f29',
           title: 'Rapid Safety Audit – Housekeeping',
           formNumber: 'F-29-00',
-          description: 'Rapid safety audit for housekeeping, with the Excel working file and printable PDF checklist on one card.',
+          description: 'Rapid safety audit for housekeeping. Fill in the Excel file, or print the checklist and fill it in by hand.',
           files: [
-            form('audits', 'CG-ORG-SFT-F-29-00_Rapid_Safety_Audit_Report_-_Housekeeping_1.xlsx', 'xlsx', 30725),
-            form('audits', 'Housekeeping_checklist.pdf', 'pdf', 577289),
+            form('audits', 'CG-ORG-SFT-F-29-00_Rapid_Safety_Audit_Report_-_Housekeeping_1.xlsx', 'xlsx', 30725, { label: 'Working file' }),
+            form('audits', 'Housekeeping_checklist.pdf', 'pdf', 577289, { label: 'Printable checklist' }),
           ],
         },
         {
@@ -269,12 +272,12 @@ const monthly: DownloadSection = {
   folder: 'monthly',
   navKey: 'downloads-monthly',
   eyebrow: 'Downloads · Monthly Reporting',
-  description: 'Monthly reporting is split into the working forms and score card, and the archive of monthly safety performance reports grouped by year and month (newest first).',
+  description: 'The monthly forms and score card, and past monthly safety performance reports.',
   groups: [
     {
       id: 'monthly-forms',
       title: 'Monthly Forms & Score Card',
-      description: 'The working files completed each month by the project safety team.',
+      description: 'Files the safety team fills in every month.',
       cards: [
         {
           id: 'mon-f42',
@@ -298,7 +301,7 @@ const monthly: DownloadSection = {
     {
       id: 'monthly-archive',
       title: 'Monthly Safety Performance Reports',
-      description: 'Archive of monthly performance reports, grouped by year then month, newest first. Each new month is added as one more card.',
+      description: 'Past monthly reports, newest first.',
       archive: true,
       cards: [
         {
@@ -306,15 +309,13 @@ const monthly: DownloadSection = {
           title: 'Aria Monthly Safety Performance Report – November 2026',
           description: 'Monthly safety performance report deck for Aria, November 2026.',
           archive: { year: 2026, month: 11 },
-          // The source deck (≈ 9 MB) was not present in the supplied Downloads folder. No placeholder file is
-          // published; the card stays visible and honestly reports that the file has not been supplied yet.
+          // The source deck has not been supplied yet, so no file is published: the card shows "Coming soon".
           files: [
             {
               fileName: 'Aria_Monthly_Safety_Performance_Report_-_Nov_26.pptx',
               type: 'pptx',
               sizeBytes: null,
               available: false,
-              note: 'Expected ≈ 9 MB · file not yet supplied',
               url: null,
             },
           ],
@@ -356,10 +357,10 @@ export function fileTypeMeta(type: DownloadFileType): TypeMeta {
   return FILE_TYPE_META[type]
 }
 
-/** Human-readable size from exact bytes. Pending files show their expected size note instead. */
+/** Human-readable size from exact bytes, e.g. "108 KB" or "1.2 MB"; empty for a file not supplied yet. */
 export function formatFileSize(bytes: number | null): string {
-  if (bytes === null) return 'Size pending'
-  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
+  if (bytes === null) return ''
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
   if (bytes >= 1024) return `${Math.round(bytes / 1024).toLocaleString('en-IN')} KB`
   return `${bytes} B`
 }

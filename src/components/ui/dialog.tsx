@@ -46,7 +46,7 @@ export const DialogContent = forwardRef<ElementRef<typeof DialogPrimitive.Conten
 })
 
 export function DialogHeader({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
-  return <div className={cn('flex flex-col gap-1.5 border-b border-line-soft px-5 py-4 pr-12 sm:px-6', className)} {...props} />
+  return <div className={cn('flex flex-col gap-1.5 border-b border-line-soft px-5 py-4 pr-12 sm:pl-6 sm:pr-12', className)} {...props} />
 }
 
 export const DialogTitle = forwardRef<ElementRef<typeof DialogPrimitive.Title>, ComponentPropsWithoutRef<typeof DialogPrimitive.Title>>(function DialogTitle({ className, ...props }, ref) {

@@ -11,11 +11,11 @@ export const savedPrompts: Array<{ label: string; prompt: string; category: stri
   { label: 'Today’s safety briefing', prompt: 'Give me today’s safety briefing', category: 'Briefing' },
   { label: 'Permit status', prompt: 'Show permit status', category: 'Permits' },
   { label: 'Who is on site?', prompt: 'Who is on site?', category: 'Workforce' },
-  { label: 'Open observations & NCR', prompt: 'Summarise open observations and NCRs', category: 'Actions' },
+  { label: 'Open observations & NCRs', prompt: 'Summarise open observations and NCRs', category: 'Actions' },
+  { label: 'Log an observation', prompt: 'Log an observation', category: 'Create' },
+  { label: 'இன்றைய பாதுகாப்பு சுருக்கம்', prompt: 'இன்றைய பாதுகாப்பு சுருக்கத்தை கொடு', category: 'தமிழ் · Tamil' },
+  { label: 'Draft a hot work permit', prompt: 'Draft a permit for hot work', category: 'Create' },
   { label: 'PPE stock check', prompt: 'Check PPE stock levels', category: 'Equipment' },
-  { label: 'Draft a permit (Deck 4)', prompt: 'Draft a permit for hot work at Deck 4', category: 'Create' },
-  { label: 'Log an observation', prompt: 'Create an observation: loose cable at Zone B laydown', category: 'Create' },
-  { label: 'இன்றைய பாதுகாப்பு சுருக்கம்', prompt: 'இன்றைய பாதுகாப்பு சுருக்கத்தை கொடு', category: 'தமிழ்' },
 ]
 
 export const aiCapabilities = [

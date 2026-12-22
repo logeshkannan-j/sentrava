@@ -9,6 +9,8 @@ import { Controller, useForm, type FieldPath } from 'react-hook-form'
 import { z } from 'zod'
 import { useApp } from '../lib/app-context'
 import { createRecord, transitionRecord } from '../lib/api'
+import { uploadPhoto } from '../lib/id-cards'
+import { PhotoCaptureDialog } from '../components/idcards/PhotoCapture'
 import type { RecordRow } from '../lib/types'
 import { cn, formatDate, formatDateTime, generateCode, todayISO } from '../lib/utils'
 import { IdCardBack, IdCardFront, type IdCardData } from '../components/brand/IdCard'
@@ -131,30 +133,6 @@ function loadDraft(): Partial<FormInput> | null {
   } catch { return null }
 }
 
-async function compressPhoto(file: File): Promise<string> {
-  const dataUrl = await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => resolve(String(reader.result))
-    reader.onerror = () => reject(new Error('Could not read the image file.'))
-    reader.readAsDataURL(file)
-  })
-  const image = await new Promise<HTMLImageElement>((resolve, reject) => {
-    const img = new Image()
-    img.onload = () => resolve(img)
-    img.onerror = () => reject(new Error('This image format is not supported by the browser.'))
-    img.src = dataUrl
-  })
-  const max = 420
-  const scale = Math.min(1, max / Math.max(image.width, image.height))
-  const canvas = document.createElement('canvas')
-  canvas.width = Math.max(1, Math.round(image.width * scale))
-  canvas.height = Math.max(1, Math.round(image.height * scale))
-  const context = canvas.getContext('2d')
-  if (!context) return dataUrl
-  context.drawImage(image, 0, 0, canvas.width, canvas.height)
-  return canvas.toDataURL('image/jpeg', 0.82)
-}
-
 function buildMeta(values: FormOutput): Record<string, unknown> {
   return {
     bloodGroup: values.bloodGroup,
@@ -167,7 +145,6 @@ function buildMeta(values: FormOutput): Record<string, unknown> {
     validUntil: values.idValidUntil,
     skillLevel: values.skillLevel,
     joiningDate: values.joiningDate,
-    ...(values.photoDataUrl ? { photoDataUrl: values.photoDataUrl } : {}),
     documents: { idOriginalChecked: values.docOriginal, idCopyCollected: values.docCopy, addressProof: values.docAddress, policeVerification: values.docPolice, medicalFitness: values.docMedical, notes: values.docNotes },
     eligibility: { ageConfirmed: values.eligAge, medicalConfirmed: values.eligMedical, rightToWorkConfirmed: values.eligRightToWork, noDuplicateConfirmed: values.eligNoDuplicate, consentRecorded: values.eligConsent },
     induction: {
@@ -199,7 +176,7 @@ export function WorkerRegistrationPage() {
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [createdDraft, setCreatedDraft] = useState<{ id: string; code: string; version: number } | null>(null)
   const [showDraftBanner, setShowDraftBanner] = useState(Boolean(draft))
-  const photoInput = useRef<HTMLInputElement>(null)
+  const [photoOpen, setPhotoOpen] = useState(false)
   const stepTop = useRef<HTMLDivElement>(null)
   const hydrated = useRef(false)
 
@@ -286,18 +263,9 @@ export function WorkerRegistrationPage() {
     toast.toast({ title: 'Draft discarded', description: 'The onboarding form has been reset.', variant: 'info' })
   }
 
-  const onPhoto = async (file: File | undefined) => {
-    if (!file) return
-    if (!file.type.startsWith('image/')) { toast.toast({ title: 'Choose an image file', description: 'JPG, PNG or WebP photographs are supported.', variant: 'warning' }); return }
-    if (file.size > 6 * 1024 * 1024) { toast.toast({ title: 'Image is too large', description: 'Choose a photograph under 6 MB.', variant: 'warning' }); return }
-    try {
-      const dataUrl = await compressPhoto(file)
-      setValue('photoDataUrl', dataUrl, { shouldDirty: true })
-      toast.success('Photograph attached', 'Stored with the worker profile for the digital ID card.')
-    } catch (caught) {
-      toast.error('Could not attach photograph', (caught as Error).message)
-    }
-    if (photoInput.current) photoInput.current.value = ''
+  const onPhoto = (dataUrl: string) => {
+    setValue('photoDataUrl', dataUrl, { shouldDirty: true })
+    toast.success('Photo added', 'It is saved when you submit the worker, and printed on the ID card.')
   }
 
   const openConfirm = async () => {
@@ -344,6 +312,14 @@ export function WorkerRegistrationPage() {
         })
         draftRecord = { id: created.record.id, code: created.record.code, version: created.record.version }
         setCreatedDraft(draftRecord)
+      }
+      // The photo is stored on its own (not inside the worker record); saving it does not change the record version.
+      if (data.photoDataUrl) {
+        try {
+          await uploadPhoto('worker', draftRecord.id, data.photoDataUrl, project.id)
+        } catch (photoError) {
+          toast.toast({ title: 'Photo not saved', description: `${(photoError as Error).message} Add it later from Digital ID Cards.`, variant: 'warning' })
+        }
       }
       const response = await transitionRecord(draftRecord.id, {
         action: 'submit_for_verification',
@@ -440,14 +416,9 @@ export function WorkerRegistrationPage() {
               <div className="eyebrow">Digital ID preview · provisional</div>
               <span className="inline-flex items-center gap-1.5 rounded-full border border-warning/30 bg-warning-soft px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-[0.1em] text-warning"><Lock size={11} />Locked after submission</span>
             </div>
-            <div className="relative">
-              <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center">
-                <span className="-rotate-6 rounded-xl border-2 border-warning/70 bg-[#0b111c]/70 px-4 py-1.5 text-[12px] font-extrabold uppercase tracking-[0.22em] text-warning backdrop-blur-[1px]">Provisional · pending verification</span>
-              </div>
-              <div className="opacity-85"><IdCardFront data={{ ...cardData, status: submitted.record.status }} /></div>
-            </div>
+            <IdCardFront data={{ ...cardData, status: submitted.record.status }} />
             <div className="mt-4"><IdCardBack data={{ ...cardData, status: submitted.record.status }} /></div>
-            <p className="mt-3 text-[10.5px] leading-relaxed text-ink-3">The QR payload is <span className="font-mono">SENTRAVA:WORKER:{submitted.code}</span>. Scanning at the gate will deny access until the worker is Active.</p>
+            <p className="mt-3 text-[10.5px] leading-relaxed text-ink-3">The card’s QR code is created in Digital ID Cards. Until {submitted.code} is verified and inducted, the gate refuses the card and a phone scan shows “Not cleared yet”.</p>
           </section>
         </div>
       </div>
@@ -588,9 +559,9 @@ export function WorkerRegistrationPage() {
                           <button type="button" onClick={() => setValue('photoDataUrl', '', { shouldDirty: true })} className="absolute right-1.5 top-1.5 grid size-7 place-items-center rounded-lg bg-black/60 text-white backdrop-blur hover:bg-critical" aria-label="Remove photograph"><X size={13} /></button>
                         )}
                       </div>
-                      <input ref={photoInput} type="file" accept="image/*" className="hidden" onChange={(event) => void onPhoto(event.target.files?.[0])} />
-                      <Button variant="secondary" size="sm" className="mt-2 w-full" icon={<Camera size={13} />} onClick={() => photoInput.current?.click()}>{photo ? 'Replace photo' : 'Add photo'}</Button>
-                      <p className="mt-1.5 text-center text-[10px] leading-snug text-ink-3">Optional. Used on the digital ID card.</p>
+                      <Button variant={photo ? 'secondary' : 'primary'} size="sm" className="mt-2 w-full" icon={<Camera size={13} />} onClick={() => setPhotoOpen(true)}>{photo ? 'Retake photo' : 'Take or upload photo'}</Button>
+                      <p className="mt-1.5 text-center text-[10px] leading-snug text-ink-3">Face photo for the ID card and the gate check.</p>
+                      <PhotoCaptureDialog open={photoOpen} onOpenChange={setPhotoOpen} personName={(values.fullName as string) || undefined} onConfirm={onPhoto} />
                     </div>
                     <div className="grid min-w-0 flex-1 gap-4 sm:grid-cols-2">
                       <div className="sm:col-span-2">

@@ -14,13 +14,16 @@ import { closedPercent, formatCount, latestScore, longMonth, reportHas, unscored
 
 type StatKey = keyof NonNullable<MonthlyReportData['statistics']>
 
+/** Shown in "Injuries and near hits", so the work-hours and training table leaves them out. */
+const INJURY_KEYS: StatKey[] = ['firstAid', 'medicalTreatment', 'nearHits', 'highPotential', 'permanentDisability', 'fatality']
+
 const STATISTIC_ROWS: Array<[StatKey, string]> = [
   ['manDays', 'Man-days'], ['manHours', 'Man-hours'], ['safeManHours', 'Safe man-hours'],
   ['inductionSessions', 'Induction sessions'], ['inductionAttendees', 'Workers inducted'],
   ['tbtSessions', 'Toolbox talks'], ['tbtAttendees', 'Toolbox talk attendees'],
   ['trainingSessions', 'Training sessions'], ['trainingAttendees', 'Training attendees'],
   ['nearHits', 'Near hits'], ['firstAid', 'First-aid injuries'], ['medicalTreatment', 'Medical treatment cases'],
-  ['highPotential', 'High-potential incidents'], ['permanentDisability', 'Permanent disability'], ['fatality', 'Fatalities'],
+  ['highPotential', 'High-potential near hits'], ['permanentDisability', 'Permanent disability'], ['fatality', 'Fatalities'],
 ]
 
 export function MonthlyReportPage() {
@@ -50,7 +53,7 @@ export function MonthlyReportPage() {
           <EmptyState
             icon={<FileText size={22} />}
             title="No monthly report in this scope"
-            description="Monthly safety reports come from the workspace file (data/workspace.json). Add a report for this project there and restart SENTRAVA."
+            description="The month's safety report appears here once your administrator adds it for this project."
           />
         </div>
       </div>
@@ -61,7 +64,7 @@ export function MonthlyReportPage() {
   const data = report.data
   const obs = data.observations
   const stats = data.statistics ?? {}
-  const statisticRows = STATISTIC_ROWS.filter(([key]) => stats[key])
+  const statisticRows = STATISTIC_ROWS.filter(([key]) => stats[key] && !INJURY_KEYS.includes(key))
   const score = latestScore(data)
   const missingScores = unscoredMonths(data)
   const walkMissing = (data.walkThroughs ?? []).filter((walk) => !walk.date).length
@@ -86,7 +89,7 @@ export function MonthlyReportPage() {
                 </select>
               </label>
             )}
-            <Button variant="secondary" size="sm" icon={<RefreshCw size={13} className={query.isFetching ? 'animate-spin' : undefined} />} onClick={() => { void query.refetch() }}>Refresh</Button>
+            <Button variant="secondary" size="sm" icon={<RefreshCw size={13} className={query.isFetching ? 'animate-spin' : undefined} />} onClick={() => { void query.refetch() }} title="Load the latest copy of this report again">Reload report</Button>
             <Button variant="secondary" size="sm" icon={<Printer size={13} />} onClick={() => window.print()}>Print or save PDF</Button>
           </>
         )}
@@ -100,9 +103,9 @@ export function MonthlyReportPage() {
 
       <ReportKpiRow report={report} />
 
-      <div className="grid gap-4 xl:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
         {statisticRows.length > 0 && (
-          <ChartCard title="Safety statistics" subtitle="This month and since the project started" bodyClassName="px-0 pb-1 pt-1 sm:px-0" className="xl:row-span-2">
+          <ChartCard title="Work hours and training" subtitle="This month and since the project started" bodyClassName="px-0 pb-1 pt-1 sm:px-0" className="xl:row-span-2">
             <DataTable
               table={{
                 columns: ['Measure', longMonth(report.month), 'Since start'],
@@ -121,7 +124,7 @@ export function MonthlyReportPage() {
       {obs && (
         <section aria-label="Observations" className="space-y-4">
           <h2 className="eyebrow">Observations</h2>
-          <div className="grid gap-3.5 md:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3.5 md:grid-cols-3">
             <TallyTile title={longMonth(report.month)} tally={obs.month} />
             <TallyTile title="Since start" tally={obs.tillDate} />
             <div className="surface p-4">
@@ -137,22 +140,19 @@ export function MonthlyReportPage() {
               </ul>
             </div>
           </div>
-          <div className="grid gap-4 xl:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
             {reportHas.hazards(report) && <HazardCard report={report} />}
-            <div className="grid gap-4">
+            <div className="grid min-w-0 grid-cols-1 gap-4">
               {reportHas.staff(report) && <StaffCard report={report} />}
               {reportHas.causes(report) && <CauseCard report={report} />}
             </div>
           </div>
-          <div className="grid gap-4 xl:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
             {Boolean(obs.byContractor?.length) && (
               <ChartCard title="By contractor" subtitle="Observations raised against each contractor" bodyClassName="px-0 pb-1 pt-1 sm:px-0">
-                <DataTable
-                  table={{
-                    columns: ['Contractor', 'Raised', 'Closed', 'Open', 'Closed %'],
-                    numeric: [1, 2, 3, 4],
-                    rows: (obs.byContractor ?? []).map((row) => [row.name, formatCount(row.total), formatCount(row.closed), formatCount(row.open), `${closedPercent(row.closed, row.total)}%`]),
-                  }}
+                <StickyTable
+                  columns={['Contractor', 'Raised', 'Closed', 'Open', 'Closed %']}
+                  rows={(obs.byContractor ?? []).map((row) => [row.name, formatCount(row.total), formatCount(row.closed), formatCount(row.open), `${closedPercent(row.closed, row.total)}%`])}
                 />
               </ChartCard>
             )}
@@ -173,7 +173,7 @@ export function MonthlyReportPage() {
 
       <section aria-label="Injuries, NCRs and site checks" className="space-y-4">
         <h2 className="eyebrow">Injuries, NCRs and site checks</h2>
-        <div className="grid gap-4 lg:grid-cols-2 xl:grid-cols-3">
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 xl:grid-cols-3">
           <ChartCard title="Injuries and near hits" subtitle={`${longMonth(report.month)} · since start`} action={<HeartPulse size={14} className="text-ink-3" />}>
             <ul className="space-y-1.5 px-2 pb-1">
               {(['firstAid', 'medicalTreatment', 'nearHits', 'highPotential', 'permanentDisability', 'fatality'] as StatKey[]).filter((key) => stats[key]).map((key) => (
@@ -264,9 +264,37 @@ export function MonthlyReportPage() {
 
       <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[10.5px] text-ink-3">
         <CheckCircle2 size={12} className="text-success" />
-        {report.source ? <>Source: <span className="font-mono">{report.source}</span></> : 'Source: workspace file'}
+        {report.source ? <>Source: <span className="font-mono">{report.source}</span></> : 'Source: monthly safety report'}
         <span>·</span>Loaded {formatDateTime(report.updatedAt)}
       </p>
+    </div>
+  )
+}
+
+/** A table whose first column stays in view while the figures scroll sideways on a narrow screen. */
+function StickyTable({ columns, rows }: { columns: string[]; rows: Array<Array<string | number>> }) {
+  return (
+    <div className="muted-scroll overflow-x-auto">
+      <table className="w-full border-collapse text-[11.5px]">
+        <thead>
+          <tr className="border-b border-line">
+            {columns.map((column, index) => (
+              <th key={column} scope="col" className={cn('whitespace-nowrap py-2 text-[10px] font-extrabold uppercase tracking-[0.04em] text-ink-3 sm:px-5 sm:tracking-[0.1em]', index === 0 ? 'sticky left-0 z-[1] bg-surface pl-4 pr-2 text-left' : 'px-2 text-right last:pr-4 sm:last:pr-5')}>{column}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-line-soft">
+          {rows.map((row, rowIndex) => (
+            <tr key={rowIndex} className="group">
+              {row.map((cell, index) => (
+                index === 0
+                  ? <th key={index} scope="row" className="sticky left-0 z-[1] max-w-[40vw] bg-surface py-1.5 pl-4 pr-2 text-left font-semibold text-ink-2 group-hover:bg-surface-2 sm:max-w-none sm:px-5">{cell}</th>
+                  : <td key={index} className="whitespace-nowrap px-2 py-1.5 text-right font-mono tabular-nums text-ink group-hover:bg-surface-2/60 last:pr-4 sm:px-5">{cell}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   )
 }

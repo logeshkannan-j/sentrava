@@ -62,14 +62,15 @@ export function EmptyState({ icon, title, description, action, className }: { ic
 
 export function ErrorState({ message, onRetry, compact = false }: { message: string; onRetry?: () => void; compact?: boolean }) {
   const offline = /unavailable|fetch|network|ECONN|running/i.test(message)
+  // The API's own "server is down" messages name developer commands; staff get a plain sentence instead.
+  const serverDown = /npm run|dev:full|did not respond|failed to fetch|networkerror|ECONN/i.test(message)
   return (
     <div className={cn('flex flex-col items-center justify-center rounded-2xl border border-critical/25 bg-critical-soft/50 px-6 text-center', compact ? 'py-6' : 'py-12')} role="alert">
       <div className="mb-3 grid size-11 place-items-center rounded-2xl border border-critical/25 bg-surface text-critical">
         {offline ? <WifiOff size={20} /> : <AlertCircle size={20} />}
       </div>
-      <h3 className="font-display text-sm font-semibold text-ink">{offline ? 'Workspace service is offline' : 'Something went wrong'}</h3>
-      <p className="mt-1 max-w-md text-xs leading-relaxed text-ink-2">{message}</p>
-      {offline && <p className="mt-2 rounded-lg border border-line bg-surface px-3 py-1.5 font-mono text-[11px] text-ink-2">npm run dev:full</p>}
+      <h3 className="font-display text-sm font-semibold text-ink">{offline ? 'Can’t reach SENTRAVA' : 'Something went wrong'}</h3>
+      <p className="mt-1 max-w-md text-xs leading-relaxed text-ink-2">{serverDown ? 'SENTRAVA’s server isn’t running. Ask your administrator to start it, then try again.' : message}</p>
       {onRetry && <Button size="sm" variant="secondary" className="mt-4" icon={<RefreshCw size={13} />} onClick={onRetry}>Try again</Button>}
     </div>
   )

@@ -1,15 +1,14 @@
 import { useQuery } from '@tanstack/react-query'
 import {
-  ArrowRight, Bookmark, Check, Clock3, Cpu, FileBarChart, History, Layers, MessageSquarePlus, Plus, ShieldCheck, Sparkles, Trash2,
+  ArrowRight, Check, Clock3, FileBarChart, History, Layers, MessageSquarePlus, Plus, ShieldCheck, Sparkles, Trash2,
 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useApp } from '../lib/app-context'
 import { getAiStatus, getDashboard } from '../lib/api'
-import { aiCapabilities, savedPrompts } from '../lib/ai-presets'
+import { aiCapabilities } from '../lib/ai-presets'
 import { cn, formatRelative, roleLabel } from '../lib/utils'
 import { AiChatPanel } from '../components/ai/AiChatPanel'
-import { Biggie3D, type Biggie3DModelStatus } from '../components/ai/Biggie3D'
-import { BIGGIE_TOPICS } from '../components/ai/biggie-tips'
+import { Biggie3D } from '../components/ai/Biggie3D'
 import type { useAiChat } from '../components/ai/use-ai-chat'
 import { Badge, Button } from '../components/ui/primitives'
 import { useToast } from '../components/ui/toast'
@@ -20,12 +19,11 @@ export function BiggiePage({ chat }: { chat: Chat }) {
   const { projectId, projects, context, navigate, openAI, aiFocus } = useApp()
   const toast = useToast()
   const [deletingId, setDeletingId] = useState<string | null>(null)
-  const [modelStatus, setModelStatus] = useState<Biggie3DModelStatus>('procedural')
   const biggieModelUrl = (import.meta.env.VITE_BIGGIE_MODEL_URL as string | undefined)?.trim() || null
   const activeProject = projects.find((project) => project.id === projectId)
   const scopeName = projectId === 'all' ? 'All authorised projects' : activeProject?.name ?? 'Active project'
   const role = context?.role ?? 'worker'
-  const actorId = context?.actorId ?? 'local-actor'
+  const userName = context?.authMode === 'session' ? context.name?.trim() : ''
 
   const dashboardQuery = useQuery({ queryKey: ['dashboard', projectId], queryFn: ({ signal }) => getDashboard(signal) })
   const aiStatusQuery = useQuery({ queryKey: ['ai-status'], queryFn: ({ signal }) => getAiStatus(signal), staleTime: 60_000 })
@@ -62,10 +60,10 @@ export function BiggiePage({ chat }: { chat: Chat }) {
   ]
 
   const providerBadge = !aiStatus
-    ? 'Checking assistant provider…'
+    ? 'Checking…'
     : providerConfigured
-      ? `DeepSeek · ${aiStatus.model} via server proxy`
-      : 'Local deterministic engine'
+      ? 'AI answers · DeepSeek'
+      : 'Answers from your site records'
 
   return (
     <div className="space-y-4">
@@ -87,8 +85,8 @@ export function BiggiePage({ chat }: { chat: Chat }) {
       <details className="surface overflow-hidden lg:hidden">
         <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-3 text-[12.5px] font-bold text-ink">
           <History size={14} className="text-gold" />
-          Previous conversations &amp; saved prompts
-          <span className="ml-auto font-mono text-[10.5px] font-semibold text-ink-3">{conversations.length} threads</span>
+          Previous conversations
+          <span className="ml-auto text-[10.5px] font-semibold text-ink-3">{conversations.length}</span>
         </summary>
         <div className="border-t border-line-soft p-3">
           <div className="flex gap-2 overflow-x-auto pb-1 no-scrollbar">
@@ -104,11 +102,6 @@ export function BiggiePage({ chat }: { chat: Chat }) {
                 <span className="block max-w-[180px] truncate text-[11.5px] font-bold">{conversation.title}</span>
                 <span className="mt-0.5 block text-[9.5px] text-ink-3">{formatRelative(conversation.updatedAt)}</span>
               </button>
-            ))}
-          </div>
-          <div className="mt-2.5 flex flex-wrap gap-1.5">
-            {savedPrompts.slice(0, 5).map((item) => (
-              <button key={item.label} type="button" disabled={chat.sending} onClick={() => void chat.send(item.prompt)} className="rounded-full border border-line bg-surface-2 px-2.5 py-1 text-[10.5px] font-semibold text-ink-2 disabled:opacity-50">{item.label}</button>
             ))}
           </div>
         </div>
@@ -128,7 +121,7 @@ export function BiggiePage({ chat }: { chat: Chat }) {
             {chat.conversationsLoading ? (
               <div className="space-y-1.5 p-1">{[...Array(4)].map((_, index) => <div key={index} className="skeleton h-12 rounded-xl" />)}</div>
             ) : conversations.length === 0 ? (
-              <div className="px-2 py-6 text-center text-[11.5px] leading-relaxed text-ink-2">No conversations yet. Your threads are saved automatically when you ask Biggie a question.</div>
+              <div className="px-2 py-6 text-center text-[11.5px] leading-relaxed text-ink-2">No conversations yet. Each conversation is saved automatically when you ask Biggie a question.</div>
             ) : (
               <ul className="space-y-0.5">
                 {conversations.map((conversation) => {
@@ -145,7 +138,6 @@ export function BiggiePage({ chat }: { chat: Chat }) {
                           <span className={cn('block truncate text-[11.5px] font-bold', active ? 'text-ink' : 'text-ink-2')}>{conversation.title}</span>
                           <span className="mt-0.5 flex items-center gap-1.5 text-[9.5px] text-ink-3">
                             <Clock3 size={10} />{formatRelative(conversation.updatedAt)}
-                            <span className="rounded bg-surface-3 px-1 py-px font-mono text-[8.5px] font-bold uppercase">{conversation.projectId}</span>
                           </span>
                         </span>
                       </button>
@@ -165,29 +157,6 @@ export function BiggiePage({ chat }: { chat: Chat }) {
               </ul>
             )}
           </div>
-          <div className="border-t border-line-soft p-3">
-            <div className="mb-2 flex items-center gap-1.5 px-0.5">
-              <Bookmark size={12} className="text-gold" />
-              <span className="text-[9.5px] font-extrabold uppercase tracking-[0.14em] text-ink-3">Saved prompts</span>
-            </div>
-            <div className="max-h-[174px] space-y-1 overflow-y-auto muted-scroll pr-0.5">
-              {savedPrompts.map((item) => (
-                <button
-                  key={item.label}
-                  type="button"
-                  disabled={chat.sending}
-                  onClick={() => void chat.send(item.prompt)}
-                  className="flex w-full items-center gap-2 rounded-lg border border-transparent px-2 py-1.5 text-left transition-colors hover:border-line hover:bg-surface-2 disabled:opacity-50"
-                >
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[11px] font-semibold text-ink-2">{item.label}</span>
-                    <span className="block text-[9px] font-bold uppercase tracking-[0.1em] text-ink-3">{item.category}</span>
-                  </span>
-                  <ArrowRight size={11} className="shrink-0 text-ink-3" />
-                </button>
-              ))}
-            </div>
-          </div>
         </aside>
 
         {/* Chat workspace */}
@@ -206,7 +175,6 @@ export function BiggiePage({ chat }: { chat: Chat }) {
                 <span className="truncate">Context: {scopeName}</span>
               </div>
             </div>
-            <Badge tone="neutral">{activeProject?.code ?? 'ALL'}</Badge>
           </div>
           <AiChatPanel
             chat={chat}
@@ -224,67 +192,24 @@ export function BiggiePage({ chat }: { chat: Chat }) {
         {/* Right panel */}
         <aside className="hidden min-h-0 flex-col gap-4 overflow-y-auto muted-scroll xl:flex xl:h-[calc(100dvh-205px)] xl:min-h-[540px]">
           <section className="surface shrink-0 overflow-hidden p-4">
-            <div className="flex items-center gap-2">
-              <Cpu size={13} className="text-gold" />
-              <div className="eyebrow">Biggie companion · live 3D</div>
-            </div>
+            <div className="eyebrow flex items-center gap-1.5"><Sparkles size={12} className="text-gold" />Biggie</div>
             <div className="relative mx-auto mt-3 w-full max-w-[236px]">
               <div className="pointer-events-none absolute inset-x-4 bottom-5 top-4 rounded-[2rem] bg-[radial-gradient(circle_at_50%_30%,var(--gold-soft)_0%,transparent_68%)]" aria-hidden="true" />
-              <Biggie3D
-                size="full"
-                modelUrl={biggieModelUrl}
-                onModelStatus={setModelStatus}
-                className="relative pointer-events-none"
-              />
+              <Biggie3D size="full" modelUrl={biggieModelUrl} className="relative pointer-events-none" />
             </div>
-            <div className="mt-1 flex items-center justify-between gap-2">
-              <h3 className="font-display text-[15px] font-semibold tracking-tight text-ink">
-                {modelStatus === 'glb' ? 'GLB companion active' : modelStatus === 'fallback' ? 'Procedural 3D active' : 'Procedural 3D active'}
-              </h3>
-              <span className="rounded-full border border-success/25 bg-success-soft px-2 py-0.5 text-[8.5px] font-extrabold uppercase tracking-[0.12em] text-success">Three.js · live</span>
-            </div>
-            <div className="mt-3 space-y-1.5" role="group" aria-label="Ask Biggie about">
-              {BIGGIE_TOPICS.map((topic) => {
-                const Icon = topic.icon
-                return (
-                  <button
-                    key={topic.label}
-                    type="button"
-                    disabled={chat.sending}
-                    onClick={() => void chat.send(topic.prompt)}
-                    className="group flex w-full items-center gap-2.5 rounded-xl border border-line bg-surface-2/60 px-2.5 py-2 text-left transition-colors hover:border-gold-bright/45 hover:bg-gold-soft disabled:opacity-50"
-                  >
-                    <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-gold-soft text-gold" aria-hidden="true"><Icon size={14} /></span>
-                    <span className="min-w-0 flex-1 truncate text-[11.5px] font-bold text-ink-2 group-hover:text-ink">{topic.label}</span>
-                    <ArrowRight size={12} className="shrink-0 text-ink-3" aria-hidden="true" />
-                  </button>
-                )
-              })}
-            </div>
-            <p className="mt-2.5 text-[10.5px] leading-relaxed text-ink-2">
-              {modelStatus === 'glb'
-                ? 'The configured GLB/GLTF companion is playing its mapped clips: idle, blink, wave, walk, talk, listen, think and celebrate.'
-                : modelStatus === 'fallback'
-                  ? 'The configured GLB could not be loaded, so Biggie is rendering the live procedural 3D model with smooth state transitions instead.'
-                  : 'Biggie is built live in WebGL with Three.js to match the SENTRAVA artwork: a glossy yellow hard hat with the black SENTRAVA mark, a rounded white head with a wrap-around black visor, blue neon eyes and a pink smile that blink, glance and talk, glowing headphones, a hi-vis vest with reflective bands, a yellow cape, white gloves, a SENTRAVA tablet and white safety boots trimmed with yellow light. Around the app he stays in his corner, follows your cursor, turns to look wherever you tap, and asks about the page or section you are working on, with one-tap questions that open the chat. Drag him to move him; “Quiet today” pauses his suggestions.'}
-            </p>
-            <div className="mt-2.5 rounded-xl border border-line-soft bg-surface-2/50 px-3 py-2 text-[10px] leading-relaxed text-ink-3">
-              <span className="font-bold text-ink-2">Asset note:</span> this is an original procedural Three.js build matching the supplied Biggie reference image — no official GLB/GLTF was supplied, so it is not passed off as an official vendor asset. To load a supplied model with named clips, set <code className="rounded bg-surface-3 px-1 py-0.5 font-mono text-[9.5px] text-ink-2">VITE_BIGGIE_MODEL_URL</code> to its GLB/GLTF path.
-            </div>
+            <h3 className="mt-1 font-display text-[15px] font-semibold tracking-tight text-ink">Your safety companion</h3>
+            <p className="mt-1.5 text-[11px] leading-relaxed text-ink-2">Ask about permits, workers, observations or today’s risks. Type or use the microphone, in English, தமிழ் or Tanglish. Around the app, Biggie sits in the corner and offers help for the page you are on; drag him to move him.</p>
           </section>
 
           <section className="surface shrink-0 p-4">
             <div className="eyebrow flex items-center gap-1.5"><Layers size={12} className="text-gold" />Project context</div>
             <h3 className="mt-1.5 truncate font-display text-[15px] font-semibold tracking-tight text-ink">{scopeName}</h3>
             <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10.5px] text-ink-3">
-              <span className="font-mono font-bold text-gold">{activeProject?.code ?? 'PORTFOLIO'}</span>
-              <span aria-hidden="true">·</span>
-              <span>{roleLabel(role)}</span>
-              <span aria-hidden="true">·</span>
-              <span className="truncate font-mono">{actorId}</span>
+              {userName && <><span className="truncate font-semibold text-ink-2">{userName}</span><span aria-hidden="true">·</span></>}
+              <span>{context?.roleLabel ?? roleLabel(role)}</span>
             </div>
             {projectId === 'all' && (
-              <div className="mt-2.5 rounded-lg border border-warning/25 bg-warning-soft/60 px-2.5 py-2 text-[10.5px] leading-snug text-ink-2">Portfolio scope: Biggie answers across all authorised projects and will not propose records until you select one project.</div>
+              <div className="mt-2.5 rounded-lg border border-warning/25 bg-warning-soft/60 px-2.5 py-2 text-[10.5px] leading-snug text-ink-2">You are viewing all projects. Biggie answers across them all, and can draft records once you pick one project.</div>
             )}
             <div className="mt-3 grid grid-cols-2 gap-2">
               {contextMetrics.map((item) => (
@@ -294,21 +219,21 @@ export function BiggiePage({ chat }: { chat: Chat }) {
                 </div>
               ))}
             </div>
-            <p className="mt-2.5 text-[10px] leading-relaxed text-ink-3">Answers cite live records from this project scope. Always verify before acting on safety-critical decisions.</p>
+            <p className="mt-2.5 text-[10px] leading-relaxed text-ink-3">Answers point to this project’s records. Always check on site before acting on a safety-critical answer.</p>
           </section>
 
           <section className="surface shrink-0 p-4">
-            <div className="eyebrow flex items-center gap-1.5"><ShieldCheck size={12} className="text-success" />Provider &amp; memory</div>
+            <div className="eyebrow flex items-center gap-1.5"><ShieldCheck size={12} className="text-success" />How Biggie answers</div>
             <div className="mt-2.5 flex items-center justify-between gap-2 rounded-xl border border-line-soft bg-surface-2/40 px-3 py-2">
-              <span className="text-[9.5px] font-extrabold uppercase tracking-[0.12em] text-ink-3">Answer engine</span>
-              <span className="truncate font-mono text-[10.5px] font-bold text-gold" title={aiStatus?.label ?? providerBadge}>{aiStatus?.model ?? '…'}</span>
+              <span className="text-[9.5px] font-extrabold uppercase tracking-[0.12em] text-ink-3">Answers from</span>
+              <span className="truncate text-[11px] font-bold text-gold">{!aiStatus ? '…' : providerConfigured ? 'DeepSeek AI' : 'Your site records'}</span>
             </div>
             <p className="mt-2.5 text-[10.5px] leading-relaxed text-ink-2">
               {providerConfigured
-                ? 'Verified live project context is sent from the server to DeepSeek Flash through a secure backend proxy. The API key stays on the server and is never exposed to the browser.'
-                : 'No external AI call is made. Answers come from the local deterministic engine grounded in your live project records. Set DEEPSEEK_API_KEY on the server to enable DeepSeek Flash via the secure proxy.'}
+                ? 'Your question and this project’s figures go through SENTRAVA’s server to DeepSeek, which writes the answer. Your sign-in details are never shared.'
+                : 'Biggie answers from this project’s records on SENTRAVA’s own server. Nothing is sent to an outside AI service.'}
             </p>
-            <p className="mt-2 text-[10px] leading-relaxed text-ink-3">Conversation memory is stored in this workspace’s SQLite database, scoped to your account and project. Never share passwords, keys or personal data in chat.</p>
+            <p className="mt-2 text-[10px] leading-relaxed text-ink-3">Your conversations are saved for your account and this project. Don’t share passwords or personal details in chat.</p>
           </section>
 
           <section className="surface shrink-0 p-4">

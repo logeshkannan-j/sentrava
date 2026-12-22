@@ -7,7 +7,8 @@ import { useApp } from '../lib/app-context'
 import { ApiError, getIdCardControl, setIdCardControl } from '../lib/api'
 import type { IdCardControlRow, IdCardState } from '../lib/types'
 import { cn, formatDateTime, statusTone, type Tone } from '../lib/utils'
-import { WorkerPortrait } from '../components/brand/WorkerPortrait'
+import { PersonPhoto } from '../components/idcards/PersonPhoto'
+import { usePhotoIndex, type PhotoIndex } from '../lib/id-cards'
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog'
 import { KpiCard } from '../components/ui/kpi-card'
 import { Badge, Button, PageHeader } from '../components/ui/primitives'
@@ -90,8 +91,9 @@ function RejectDialog({ card, onClose, onDone }: { card: IdCardControlRow; onClo
   )
 }
 
-function CardControlItem({ card, canControl, canDecide, busy, onApprove, onReject, onReset }: {
+function CardControlItem({ card, canControl, canDecide, busy, onApprove, onReject, onReset, photoIndex }: {
   card: IdCardControlRow
+  photoIndex: PhotoIndex | undefined
   canControl: boolean
   canDecide: boolean
   busy: boolean
@@ -100,13 +102,12 @@ function CardControlItem({ card, canControl, canDecide, busy, onApprove, onRejec
   onReset: () => void
 }) {
   const stateMeta = cardStateMeta(card.cardState)
-  const photoUrl = typeof card.meta?.photoDataUrl === 'string' ? card.meta.photoDataUrl : undefined
   const pendingOnboarding = card.workerStatus !== 'Active' && card.workerStatus !== 'Inside' && card.workerStatus !== 'Outside'
   const disabled = !canDecide || busy
   return (
     <article className={cn('surface flex flex-col p-4', card.cardState === 'Rejected' && 'border-critical/35')} aria-label={`${card.name} · ${card.code}`}>
       <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
-        <WorkerPortrait name={card.name} code={card.code} photoUrl={photoUrl} className="size-14 shrink-0 border border-line" rounded="xl" />
+        <PersonPhoto type="worker" id={card.workerId} name={card.name} code={card.code} index={photoIndex} className="aspect-[4/5] w-12 shrink-0 border border-line" rounded="xl" />
         <div className="min-w-0 flex-1 basis-[180px]">
           <div className="flex flex-wrap items-center gap-1.5">
             <h3 className="text-[13.5px] font-bold leading-tight text-ink">{card.name}</h3>
@@ -169,6 +170,7 @@ function CardControlItem({ card, canControl, canDecide, busy, onApprove, onRejec
 export function IdCardControlPage() {
   const { context, projectId, projects, setProjectId, navigate } = useApp()
   const queryClient = useQueryClient()
+  const { data: photoIndex } = usePhotoIndex()
   const toast = useToast()
   const canView = Boolean(context?.canViewIdCardControl)
   const canControl = Boolean(context?.canControlIdCards)
@@ -197,6 +199,7 @@ export function IdCardControlPage() {
 
   const invalidate = () => {
     void queryClient.invalidateQueries({ queryKey: ['id-card-control'] })
+    void queryClient.invalidateQueries({ queryKey: ['id-cards'] })
     void queryClient.invalidateQueries({ queryKey: ['gate'] })
     void queryClient.invalidateQueries({ queryKey: ['audit'] })
   }
@@ -291,7 +294,7 @@ export function IdCardControlPage() {
           <label className="relative block min-w-0 flex-1 basis-64">
             <span className={cn(formLabelClass, 'sr-only')}>Search ID card register</span>
             <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-3" aria-hidden="true" />
-            <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search worker name, code, trade or contractor…" className={cn(formInputClass, 'h-9 w-full py-0 pl-8 pr-8 text-[12.5px]')} aria-label="Search ID card register" />
+            <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search a worker or scan their card…" className={cn(formInputClass, 'h-9 w-full py-0 pl-8 pr-8 text-[12.5px]')} aria-label="Search ID card register" />
             {search && <button type="button" onClick={() => setSearch('')} className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md px-1.5 py-0.5 text-[11px] font-bold text-ink-3 hover:bg-surface-3 hover:text-ink" aria-label="Clear search">Clear</button>}
           </label>
           <Button variant="secondary" size="sm" className="h-9" disabled={!hasFilters} onClick={() => { setSearch(''); setStateFilter('all') }}>Clear filters</Button>
@@ -325,6 +328,7 @@ export function IdCardControlPage() {
             <CardControlItem
               key={card.workerId}
               card={card}
+              photoIndex={photoIndex}
               canControl={canControl}
               canDecide={canDecide && busyId !== card.workerId}
               busy={busyId === card.workerId}

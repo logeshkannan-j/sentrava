@@ -136,7 +136,7 @@ export function ProjectOverviewPage() {
       {projectId === 'all' && (
         <div className="flex flex-wrap items-center gap-2 rounded-xl border border-info/25 bg-info-soft px-3.5 py-2.5 text-[11.5px] text-ink-2">
           <Layers size={14} className="shrink-0 text-info" />
-          <span>Portfolio scope is active. The site map shows <span className="font-bold text-ink">{projectName}</span> — the first authorised project. Select a specific project in the top bar to inspect another site.</span>
+          <span>You are viewing all projects. The map shows <span className="font-bold text-ink">{projectName}</span>. Pick another project in the top bar to see its site.</span>
         </div>
       )}
 
@@ -150,15 +150,15 @@ export function ProjectOverviewPage() {
         <StatPill label="Visitors inside" value={counts.visitors} tone="neutral" />
       </section>
 
-      <div className="grid gap-4 xl:grid-cols-12">
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
         {/* Map card */}
-        <section className="surface overflow-hidden xl:col-span-8">
+        <section className="surface min-w-0 overflow-hidden xl:col-span-8">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line-soft px-4 py-3.5">
             <div className="flex items-center gap-2.5">
               <span className="grid size-9 place-items-center rounded-xl border border-gold-bright/25 bg-gold-soft text-gold"><MapPin size={17} /></span>
               <div>
                 <h2 className="font-display text-[15px] font-semibold tracking-tight text-ink">Interactive site map</h2>
-                <p className="text-[10.5px] text-ink-2">{data.project?.code ?? 'SITE'} · {(data.project?.location ?? activeProject?.location) || 'Site boundary'} · updated {formatRelative(data.generatedAt)}</p>
+                <p className="text-[10.5px] text-ink-2">{(data.project?.location ?? activeProject?.location) || 'Site boundary'} · updated {formatRelative(data.generatedAt)}</p>
               </div>
             </div>
             <Button variant="ghost" size="xs" onClick={() => setLayers(allOn ? { zones: true, permits: false, observations: false, incidents: false, emergency: false, fire: false, other: false } : DEFAULT_LAYERS)}>{allOn ? 'Focus on zones' : 'Show all layers'}</Button>
@@ -345,14 +345,14 @@ export function ProjectOverviewPage() {
                 <span key={layer.id} className="inline-flex items-center gap-1.5"><span className="size-2.5 rounded-full" style={{ background: layer.color }} aria-hidden="true" />{layer.label}</span>
               ))}
               <span className="inline-flex items-center gap-1.5"><span className="size-2.5 rounded-full bg-[#14B8A6]" aria-hidden="true" />Equipment</span>
-              <span className="ml-auto hidden font-mono sm:inline">{visibleMarkers.length} markers visible</span>
+              <span className="ml-auto hidden sm:inline">{visibleMarkers.length} pin{visibleMarkers.length === 1 ? '' : 's'} shown</span>
               <span className="inline-flex items-center gap-1.5 font-extrabold uppercase tracking-[0.1em]"><span className="text-gold">N</span>Site boundary · not to scale</span>
             </div>
           </div>
         </section>
 
         {/* Inspector */}
-        <aside className="space-y-4 xl:col-span-4">
+        <aside className="min-w-0 space-y-4 xl:col-span-4">
           <section className="surface overflow-hidden">
             <div className="border-b border-line-soft px-4 py-3.5">
               <div className="eyebrow flex items-center gap-1.5"><Layers size={12} />Zone inspector</div>
@@ -362,10 +362,9 @@ export function ProjectOverviewPage() {
                   <p className="mt-1 text-[11.5px] leading-relaxed text-ink-2">{selectedZone.description}</p>
                   <div className="mt-2 flex flex-wrap items-center gap-1.5">
                     <Badge tone="neutral">{selectedZone.type}</Badge>
-                    <span className="font-mono text-[10px] text-ink-3">{selectedZone.id}</span>
                   </div>
                 </>
-              ) : <p className="mt-1 text-[12px] text-ink-2">Select a zone on the map.</p>}
+              ) : <p className="mt-1 text-[12px] text-ink-2">{data.zones.length ? 'Select a zone on the map.' : 'No zones mapped yet.'}</p>}
             </div>
             {selectedZone && (
               <>
@@ -424,6 +423,10 @@ export function ProjectOverviewPage() {
           {/* Emergency infrastructure */}
           <section className="surface p-4">
             <div className="eyebrow mb-3 flex items-center gap-1.5"><LifeBuoy size={12} className="text-success" />Emergency infrastructure</div>
+            {data.emergencyPoints.length === 0 && data.fireEquipment.length === 0 ? (
+              <p className="text-[11.5px] leading-relaxed text-ink-2">Assembly points, emergency exits and fire equipment show here once the site layout is added.</p>
+            ) : (
+            <>
             <ul className="space-y-2">
               {data.emergencyPoints.map((point) => (
                 <li key={point.id} className="flex items-center gap-2.5 rounded-xl border border-line-soft bg-surface-2/40 px-3 py-2">
@@ -436,7 +439,7 @@ export function ProjectOverviewPage() {
             <div className="mt-3 border-t border-line-soft pt-3">
               <div className="mb-2 flex items-center justify-between">
                 <span className="text-[9.5px] font-extrabold uppercase tracking-[0.12em] text-ink-3">Fire equipment</span>
-                <span className="font-mono text-[10px] font-bold text-ink-3">{data.fireEquipment.length} points</span>
+                <span className="font-mono text-[10px] font-bold text-ink-3">{data.fireEquipment.length} point{data.fireEquipment.length === 1 ? '' : 's'}</span>
               </div>
               <ul className="grid gap-1.5 sm:grid-cols-2 xl:grid-cols-1">
                 {data.fireEquipment.map((item) => (
@@ -446,6 +449,8 @@ export function ProjectOverviewPage() {
                 ))}
               </ul>
             </div>
+            </>
+            )}
           </section>
 
           {/* Site facts */}
@@ -453,16 +458,17 @@ export function ProjectOverviewPage() {
             <div className="eyebrow mb-3 flex items-center gap-1.5"><Building2 size={12} />Project facts</div>
             <dl className="space-y-2.5 text-[11.5px]">
               <div className="flex items-start justify-between gap-3"><dt className="text-ink-3">Project</dt><dd className="text-right font-semibold text-ink">{projectName}</dd></div>
-              <div className="flex items-start justify-between gap-3"><dt className="text-ink-3">Code</dt><dd className="text-right font-mono font-semibold text-gold">{data.project?.code ?? activeProject?.code ?? '—'}</dd></div>
               <div className="flex items-start justify-between gap-3"><dt className="text-ink-3">Client</dt><dd className="text-right font-semibold text-ink-2">{data.project?.client ?? activeProject?.client ?? '—'}</dd></div>
               <div className="flex items-start justify-between gap-3"><dt className="text-ink-3">Location</dt><dd className="text-right font-semibold text-ink-2">{data.project?.location ?? activeProject?.location ?? '—'}</dd></div>
               <div className="flex items-start justify-between gap-3"><dt className="text-ink-3">Manager</dt><dd className="text-right font-semibold text-ink-2">{data.project?.manager ?? activeProject?.manager ?? '—'}</dd></div>
               <div className="flex items-start justify-between gap-3"><dt className="text-ink-3">Zones mapped</dt><dd className="text-right font-semibold text-ink-2">{data.zones.length}</dd></div>
             </dl>
-            <div className="mt-3 flex items-start gap-2 rounded-xl border border-line-soft bg-surface-2/40 px-3 py-2.5 text-[10.5px] leading-relaxed text-ink-3">
-              <CheckCircle2 size={12} className="mt-0.5 shrink-0 text-success" />
-              Zone workforce is estimated by apportioning live gate occupancy; marker positions are assigned deterministically from each record’s location so the map stays stable between refreshes.
-            </div>
+            {data.zones.length > 0 && (
+              <div className="mt-3 flex items-start gap-2 rounded-xl border border-line-soft bg-surface-2/40 px-3 py-2.5 text-[10.5px] leading-relaxed text-ink-3">
+                <CheckCircle2 size={12} className="mt-0.5 shrink-0 text-success" />
+                Workers per zone is an estimate based on who is inside the gate. Map pins sit in the zone named in each record’s location.
+              </div>
+            )}
           </section>
         </aside>
       </div>

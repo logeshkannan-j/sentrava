@@ -29,7 +29,6 @@ function securityStatusTone(status: SecurityStatus): Tone {
 }
 
 interface SecurityFormState {
-  code: string
   name: string
   designation: string
   gateAssignment: string
@@ -43,10 +42,10 @@ interface SecurityFormState {
 
 function formFromMember(member: SecurityTeamMember | null): SecurityFormState {
   if (!member) {
-    return { code: '', name: '', designation: 'Security Guard', gateAssignment: 'Main Gate', shift: 'General', phone: '', idNumber: '', status: 'On duty', joinedOn: todayISO(), notes: '' }
+    return { name: '', designation: 'Security Guard', gateAssignment: 'Main Gate', shift: 'General', phone: '', idNumber: '', status: 'On duty', joinedOn: todayISO(), notes: '' }
   }
   return {
-    code: member.code, name: member.name, designation: member.designation, gateAssignment: member.gateAssignment, shift: member.shift,
+    name: member.name, designation: member.designation, gateAssignment: member.gateAssignment, shift: member.shift,
     phone: member.phone, idNumber: member.idNumber, status: member.status, joinedOn: member.joinedOn, notes: member.notes,
   }
 }
@@ -75,7 +74,6 @@ function SecurityFormDialog({ editing, knownGates, onClose, onSaved }: {
       name: form.name.trim(), designation: form.designation.trim(), gateAssignment: form.gateAssignment.trim(), shift: form.shift,
       phone: form.phone.trim(), idNumber: form.idNumber.trim(), status: form.status, joinedOn: form.joinedOn, notes: form.notes.trim(),
     }
-    if (!editing && form.code.trim()) payload.code = form.code.trim().toUpperCase()
     setSaving(true)
     setIssues([])
     try {
@@ -94,13 +92,12 @@ function SecurityFormDialog({ editing, knownGates, onClose, onSaved }: {
           <DialogHeader>
             <DialogTitle>{editing ? `Edit ${editing.name}` : 'Add security team member'}</DialogTitle>
             <DialogDescription>
-              {editing ? `${editing.code} · update posting, shift, contact details or duty status. Changes appear on the roster immediately.` : 'Security team codes are generated automatically (SEC-###). Gate and shift assignments help the control room route incidents quickly.'}
+              {editing ? `${editing.code} · change the gate, shift, phone or duty status. The roster updates straight away.` : 'A security code is given to each new member automatically. Their gate and shift help the control room reach the right person quickly.'}
             </DialogDescription>
           </DialogHeader>
           <DialogBody className="space-y-4">
             <div className="grid gap-3 sm:grid-cols-2">
               <TextField label="Full name" value={form.name} onChange={(value) => set('name', value)} placeholder="e.g. Vikram Singh" required maxLength={120} autoComplete="off" />
-              <TextField label="Security code" value={form.code} onChange={(value) => set('code', value.toUpperCase())} placeholder={editing ? form.code : 'Auto (SEC-###)'} maxLength={24} hint={editing ? 'Security code cannot be changed.' : 'Leave blank to let SENTRAVA number it.'} />
               <label className="block min-w-0">
                 <span className={formLabelClass}>Designation<span className="ml-0.5 text-critical">*</span></span>
                 <input list="security-designations" value={form.designation} onChange={(event) => set('designation', event.target.value)} placeholder="e.g. Security Guard" maxLength={100} className={cn(formInputClass, 'h-9 w-full py-0 text-[12.5px]')} aria-label="Designation" />
@@ -236,6 +233,8 @@ export function SecurityTeamPage() {
   const summary = teamQuery.data?.summary ?? { total: 0, onDuty: 0, offDuty: 0, onLeave: 0, gates: [] }
   const shifts = useMemo(() => [...new Set([...SHIFT_OPTIONS, ...members.map((member) => member.shift).filter(Boolean)])], [members])
   const hasFilters = Boolean(search.trim()) || statusFilter !== 'all' || Boolean(gateFilter) || Boolean(shiftFilter) || sort !== 'status'
+  // Nobody on the roster yet (as opposed to filters hiding everyone).
+  const rosterEmpty = Boolean(teamQuery.data) && summary.total === 0
 
   const invalidate = () => {
     void queryClient.invalidateQueries({ queryKey: ['security-team'] })
@@ -283,7 +282,7 @@ export function SecurityTeamPage() {
   if (!canView) {
     return (
       <div className="space-y-5">
-        <PageHeader eyebrow="Security & Access · Security Team" title="Security Team" description="Roster of security officers and guards with gate assignments, shifts and duty status." />
+        <PageHeader eyebrow="Security & Access · Security Team" title="Security Team" description="Your security officers and guards: the gate each one covers, their shift, and who is on duty now." />
         <div className="surface">
           <EmptyState icon={<ShieldAlert size={22} />} title="Security roster restricted" description="Your role does not include access to the security team roster. Administrators, the safety manager, safety officers and gate operators can view it." action={<Button variant="secondary" size="sm" onClick={() => navigate('dashboard')}>Back to dashboard</Button>} />
         </div>
@@ -296,7 +295,7 @@ export function SecurityTeamPage() {
       <PageHeader
         eyebrow="Security & Access · Security Team"
         title="Security Team"
-        description="Roster of security officers, supervisors and guards with designations, gate assignments, shifts and duty status. Administrators and the safety manager control the roster; safety officers and gate operators have read-only access."
+        description="Your security officers and guards: the gate each one covers, their shift, and who is on duty now."
         actions={
           <>
             <Button variant="secondary" size="sm" icon={<RefreshCw size={13} className={teamQuery.isFetching ? 'animate-spin' : ''} />} onClick={() => { void teamQuery.refetch() }}>Refresh</Button>
@@ -315,8 +314,8 @@ export function SecurityTeamPage() {
       </div>
 
       {canManage && needsProject && (
-        <InlineAlert tone="warning" title="Portfolio scope is read-only">
-          Pick a project to add, update or remove security team members.
+        <InlineAlert tone="warning" title="You are viewing all projects">
+          Choose a project to add, change or remove security team members.
           <div className="mt-2 flex flex-wrap gap-2">
             {projects.slice(0, 4).map((project) => (
               <Button key={project.id} size="xs" variant="secondary" onClick={() => setProjectId(project.id)}>{project.name}</Button>
@@ -325,12 +324,12 @@ export function SecurityTeamPage() {
         </InlineAlert>
       )}
       {!canManage && (
-        <InlineAlert tone="info" title="Read-only security roster">
-          Your role can view the security team roster and duty status. Only administrators and the safety manager can add, update, remove or change duty status of security team members.
+        <InlineAlert tone="info" title="View only">
+          You can see the roster and who is on duty. Only administrators and the safety manager can add or change security team members.
         </InlineAlert>
       )}
 
-      <div className="surface space-y-3 p-4">
+      {!(rosterEmpty && !hasFilters) && <div className="surface space-y-3 p-4">
         <div className="flex flex-wrap items-center gap-1.5">
           <FilterChip active={statusFilter === 'all'} onClick={() => setStatusFilter('all')} count={summary.total}>All members</FilterChip>
           <FilterChip active={statusFilter === 'On duty'} onClick={() => setStatusFilter('On duty')} count={summary.onDuty}>On duty</FilterChip>
@@ -364,7 +363,7 @@ export function SecurityTeamPage() {
           </div>
         </div>
         <div className="text-[11px] text-ink-3">Showing <span className="font-bold text-ink-2">{members.length}</span> of <span className="font-bold text-ink-2">{summary.total}</span> security team members</div>
-      </div>
+      </div>}
 
       {teamQuery.isLoading && !teamQuery.data ? (
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
@@ -377,13 +376,26 @@ export function SecurityTeamPage() {
         </div>
       ) : teamQuery.isError && !teamQuery.data ? (
         <div className="surface"><ErrorState message={(teamQuery.error as Error).message} onRetry={() => { void teamQuery.refetch() }} /></div>
+      ) : members.length === 0 && (rosterEmpty || !hasFilters) ? (
+        <div className="surface">
+          <EmptyState
+            icon={<ShieldCheck size={22} />}
+            title="No security staff added yet"
+            description={canRecord
+              ? 'Add your security officers and guards with their gate and shift. The gate team and control room will then see who is on duty.'
+              : canManage
+                ? 'Choose a project in the top bar, then add your security officers and guards.'
+                : 'The safety manager or an administrator adds security staff here.'}
+            action={canRecord ? <Button variant="primary" size="sm" icon={<Plus size={13} />} onClick={() => setDialog({ editing: null })}>Add security member</Button> : undefined}
+          />
+        </div>
       ) : members.length === 0 ? (
         <div className="surface">
           <EmptyState
             icon={<Users size={22} />}
-            title="No security team members match these filters"
-            description={hasFilters ? 'Try another search, duty status, gate or shift.' : 'Add the first security officer or guard to build the roster.'}
-            action={hasFilters ? <Button variant="secondary" size="sm" onClick={clearFilters}>Clear filters</Button> : canRecord ? <Button variant="primary" size="sm" icon={<Plus size={13} />} onClick={() => setDialog({ editing: null })}>Add security member</Button> : undefined}
+            title="No members match these filters"
+            description="Try another search, duty status, gate or shift."
+            action={<Button variant="secondary" size="sm" onClick={clearFilters}>Clear filters</Button>}
           />
         </div>
       ) : (

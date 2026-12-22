@@ -22,3 +22,12 @@ services:
         value: "true"
       - key: SENTRAVA_DEMO_SIGN_IN
         value: "true"
+      # Optional: free cloud document storage + database backups (Cloudflare R2 or any S3-compatible bucket).
+      # Add these in the Render dashboard (Environment) so document copies and SQLite snapshots survive
+      # the temporary disk. Keep the secrets out of this file. See README → "Free cloud document storage".
+      # - key: SENTRAVA_STORAGE_DRIVER   value: s3
+      # - key: SENTRAVA_S3_ENDPOINT      value: https://<account-id>.r2.cloudflarestorage.com
+      # - key: SENTRAVA_S3_REGION        value: auto
+      # - key: SENTRAVA_S3_BUCKET        value: <bucket>
+      # - key: SENTRAVA_S3_ACCESS_KEY_ID (secret)
+      # - key: SENTRAVA_S3_SECRET_ACCESS_KEY (secret)

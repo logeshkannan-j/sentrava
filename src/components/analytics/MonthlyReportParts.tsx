@@ -19,6 +19,9 @@ function lastChange<T extends { month: string }>(series: T[] | undefined, value:
   return { value: current - previous, label: `vs ${shortMonth(series[series.length - 2].month)}` }
 }
 
+/** Phones show the tiles two to a row, so there they get less padding and drop the corner icon to leave room for the label. */
+const tile = 'p-3 sm:p-4 max-sm:[&>div:first-child>span]:hidden'
+
 /** Eight headline tiles for the month. */
 export function ReportKpiRow({ report }: { report: MonthlyReport }) {
   const data = report.data
@@ -29,52 +32,52 @@ export function ReportKpiRow({ report }: { report: MonthlyReport }) {
   const tbtChange = lastChange(data.trainingTrend, (point) => point.tbtAttendees)
   const ncrTillDate = data.ncr?.tillDate
   return (
-    <section aria-label={`Key figures for ${longMonth(report.month)}`} className="grid gap-3.5 sm:grid-cols-2 xl:grid-cols-4">
+    <section aria-label={`Key figures for ${longMonth(report.month)}`} className="grid grid-cols-2 gap-2.5 sm:gap-3.5 xl:grid-cols-4">
       {typeof data.averageManpower === 'number' && (
         <KpiCard
-          label="Average manpower" value={data.averageManpower} icon={<Users size={17} />} tone="info"
+          className={tile} label="Average manpower" value={data.averageManpower} icon={<Users size={17} />} tone="info"
           trend={lastChange(manpowerSeries, (point) => point.averageManpower)}
           hint={data.daysWorked ? `${data.daysWorked} days worked` : undefined}
           sparkline={manpowerSeries.length > 1 ? manpowerSeries.map((point) => point.averageManpower) : undefined}
         />
       )}
       {stats.safeManHours && (
-        <KpiCard label="Safe man-hours" value={stats.safeManHours.month} icon={<ShieldCheck size={17} />} tone="success" hint={`${formatCount(stats.safeManHours.cumulative)} since start`} />
+        <KpiCard className={tile} label="Safe man-hours" value={stats.safeManHours.month} icon={<ShieldCheck size={17} />} tone="success" hint={`${formatCount(stats.safeManHours.cumulative)} since start`} />
       )}
       {obs && (
         <KpiCard
-          label="Observations raised" value={obs.total} icon={<Eye size={17} />} tone="gold"
+          className={tile} label="Observations raised" value={obs.total} icon={<Eye size={17} />} tone="gold"
           progress={closedPercent(obs.closed, obs.total)} progressTone={closedPercent(obs.closed, obs.total) >= 90 ? 'success' : 'warning'}
           hint={`${closedPercent(obs.closed, obs.total)}% closed · ${formatCount(obs.closed)}`}
         />
       )}
       {obs && (
         <KpiCard
-          label="Open observations" value={obs.open} icon={<ClipboardCheck size={17} />} tone="warning"
+          className={tile} label="Open observations" value={obs.open} icon={<ClipboardCheck size={17} />} tone="warning"
           hint={obs.open === 0 ? 'Nothing open' : under7 === obs.open ? 'All under 7 days old' : `${formatCount(data.observations?.tillDate?.open ?? obs.open)} open to date`}
         />
       )}
       {stats.firstAid && (
         <KpiCard
-          label="First-aid cases" value={stats.firstAid.month} icon={<HeartPulse size={17} />} tone="violet"
-          hint={`${formatCount(stats.firstAid.cumulative)} since start${stats.medicalTreatment ? ` · ${formatCount(stats.medicalTreatment.month)} MTC` : ''}`}
+          className={tile} label="First-aid cases" value={stats.firstAid.month} icon={<HeartPulse size={17} />} tone="violet"
+          hint={<>{formatCount(stats.firstAid.cumulative)} since start{stats.medicalTreatment ? <span className="hidden sm:inline"> · {formatCount(stats.medicalTreatment.month)} medical treatment case{stats.medicalTreatment.month === 1 ? '' : 's'}</span> : null}</>}
         />
       )}
       {stats.nearHits && (
         <KpiCard
-          label="Near hits" value={stats.nearHits.month} icon={<AlertTriangle size={17} />} tone="info"
-          hint={`${formatCount(stats.nearHits.cumulative)} since start${stats.highPotential ? ` · ${formatCount(stats.highPotential.month)} HIPO` : ''}`}
+          className={tile} label="Near hits" value={stats.nearHits.month} icon={<AlertTriangle size={17} />} tone="info"
+          hint={<>{formatCount(stats.nearHits.cumulative)} since start{stats.highPotential ? <span className="hidden sm:inline"> · {formatCount(stats.highPotential.month)} high-potential</span> : null}</>}
         />
       )}
       {stats.tbtAttendees && (
         <KpiCard
-          label="Toolbox talk attendance" value={stats.tbtAttendees.month} icon={<HardHat size={17} />} tone="gold" trend={tbtChange}
+          className={tile} label="Toolbox talk attendance" value={stats.tbtAttendees.month} icon={<HardHat size={17} />} tone="gold" trend={tbtChange}
           hint={stats.tbtSessions ? `${formatCount(stats.tbtSessions.month)} talks` : undefined}
         />
       )}
       {data.ncr?.month && (
         <KpiCard
-          label="NCRs this month" value={data.ncr.month.total} icon={<FileWarning size={17} />} tone={data.ncr.month.open ? 'critical' : 'success'}
+          className={tile} label="NCRs this month" value={data.ncr.month.total} icon={<FileWarning size={17} />} tone={data.ncr.month.open ? 'critical' : 'success'}
           hint={ncrTillDate ? `${formatCount(ncrTillDate.total)} to date · ${ncrTillDate.open ? `${formatCount(ncrTillDate.open)} open` : 'all closed'}` : undefined}
         />
       )}
@@ -101,7 +104,7 @@ export function ManpowerCard({ report }: { report: MonthlyReport }) {
   )
 }
 
-export function ScoreCard({ report }: { report: MonthlyReport }) {
+export function ScoreCard({ report, className }: { report: MonthlyReport; className?: string }) {
   const data = report.data
   const latest = latestScore(data)
   const missing = unscoredMonths(data)
@@ -109,6 +112,7 @@ export function ScoreCard({ report }: { report: MonthlyReport }) {
   return (
     <ReportCard
       title="Site safety score"
+      className={className}
       subtitle={`Monthly score out of 100 · ${monthRange(scored.map((point) => point.month))}`}
       action={latest ? <Badge tone={latest.score >= 81 ? 'success' : latest.score >= 71 ? 'gold' : 'critical'}>{latest.score}{latest.band ? ` · ${latest.band}` : ''}</Badge> : undefined}
       table={{

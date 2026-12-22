@@ -1,12 +1,12 @@
 import { useQuery } from '@tanstack/react-query'
 import {
-  ArrowRight, Building2, CornerDownLeft, FilePlus2, FolderKanban, LockKeyhole, Moon, Search, Sparkles, Sun, UserPlus, Building, ScanLine,
+  ArrowRight, Building2, CornerDownLeft, EyeOff, FilePlus2, FileText, FolderKanban, Moon, Search, Sparkles, Sun, UserPlus, Building, ScanLine,
 } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createElement, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useApp } from '../../lib/app-context'
 import { searchRecords } from '../../lib/api'
 import { useDebounced } from '../../lib/hooks'
-import { canCreateType, canViewNavItem, navByKey, navGroups, quickCreateNavItems, visibleNavItems, type NavItem } from '../../lib/navigation'
+import { canCreateType, canViewNavItem, navByKey, navGroups, navKeyForRecord, quickCreateNavItems, visibleNavItems, type NavItem } from '../../lib/navigation'
 import { useTheme } from '../../lib/theme'
 import { cn, statusTone } from '../../lib/utils'
 import { Badge } from '../ui/primitives'
@@ -20,6 +20,18 @@ interface PaletteEntry {
   icon: ReactNode
   onSelect: () => void
   badge?: string
+  /** Record status, shown as a badge on record results. */
+  status?: string
+}
+
+/** Real documents keep their reference number in results; other records lead with their name only. */
+const isDocumentType = (type?: string) => /permit|ncr|incident|gate_pass|^access$|^visitor$/.test(type ?? '')
+
+/** The record's module icon from the navigation. */
+function recordIcon(record: { type?: string; module?: string }) {
+  const key = navKeyForRecord(record)
+  const item = key !== 'dashboard' ? navByKey[key] as NavItem | undefined : undefined
+  return createElement(item ? item.icon : FileText, { size: 15 })
 }
 
 const groupOrder = ['Quick actions', 'Navigate', 'Records']
@@ -59,21 +71,21 @@ export function CommandPalette() {
     const canLaunchGate = Boolean(context?.canUseGate)
     const actions: PaletteEntry[] = [
       ...quickCreateNavItems(context).map((item) => ({
-        id: `create-${item.key}`, group: 'Quick actions', label: `${item.create!.label}`, hint: `New ${item.create!.type.replace(/_/g, ' ')} · ${item.create!.prefix}`, badge: 'Create',
+        id: `create-${item.key}`, group: 'Quick actions', label: `${item.create!.label}`, hint: `Add to ${item.label}`, badge: 'Create',
         icon: <FilePlus2 size={15} />, onSelect: () => openQuickCreate(item.create!),
       })),
       ...(canRegisterWorker ? [{ id: 'action-worker', group: 'Quick actions', label: 'Register new worker', hint: '8-step onboarding & digital ID', icon: <UserPlus size={15} />, onSelect: () => navigate('worker-registration') }] : []),
       ...(canLaunchGate ? [{ id: 'action-gate', group: 'Quick actions', label: 'Launch gate terminal', hint: 'Scan QR or enter ID', icon: <ScanLine size={15} />, onSelect: () => navigate('worker-entry') }] : []),
       { id: 'action-ai', group: 'Quick actions', label: 'Ask Biggie', hint: 'Live project intelligence', icon: <Sparkles size={15} className="text-gold" />, onSelect: () => openAI() },
       { id: 'action-theme', group: 'Quick actions', label: resolvedTheme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme', hint: 'Appearance', icon: resolvedTheme === 'dark' ? <Sun size={15} /> : <Moon size={15} />, onSelect: () => setTheme(resolvedTheme === 'dark' ? 'light' : 'dark') },
-      { id: 'action-lock', group: 'Quick actions', label: 'Lock workspace', hint: 'Show lock screen', icon: <LockKeyhole size={15} />, onSelect: lockWorkspace },
+      { id: 'action-lock', group: 'Quick actions', label: 'Hide screen', hint: 'Hide this screen from people nearby', icon: <EyeOff size={15} />, onSelect: lockWorkspace },
     ]
     result.push(...actions.filter((entry) => matches(entry.label, entry.hint)).slice(0, 8))
 
-    // Project switching
+    // Project switching (the project already open is not offered)
     if (q) {
-      projects.filter((project) => matches(project.name, project.code, project.location)).slice(0, 3).forEach((project) => {
-        result.push({ id: `project-${project.id}`, group: 'Quick actions', label: `Switch to ${project.name}`, hint: `${project.code} · ${project.location ?? 'Project'}`, icon: <FolderKanban size={15} />, onSelect: () => setProjectId(project.id) })
+      projects.filter((project) => project.id !== projectId && matches(project.name, project.code, project.location)).slice(0, 3).forEach((project) => {
+        result.push({ id: `project-${project.id}`, group: 'Quick actions', label: `Switch to ${project.name}`, hint: project.location ?? 'Project', icon: <FolderKanban size={15} />, onSelect: () => setProjectId(project.id) })
       })
     }
 
@@ -87,14 +99,14 @@ export function CommandPalette() {
     if (validQuery && recordSearch.data?.records.length) {
       recordSearch.data.records.slice(0, 6).forEach((record) => {
         result.push({
-          id: `record-${record.id}`, group: 'Records', label: record.name, hint: `${record.code} · ${record.module} · ${record.status}`,
-          icon: <span className="grid size-full place-items-center font-mono text-[9px] font-bold">{record.code.split('-')[0]}</span>,
+          id: `record-${record.id}`, group: 'Records', label: record.name, hint: isDocumentType(record.type) ? `${record.code} · ${record.module}` : record.module, status: record.status,
+          icon: recordIcon(record),
           onSelect: () => openRecord({ id: record.id, type: record.type, module: record.module }),
         })
       })
     }
     return result
-  }, [query, resolvedTheme, projects, validQuery, recordSearch.data, navigate, openQuickCreate, openAI, lockWorkspace, openRecord, setProjectId, setTheme, context])
+  }, [query, resolvedTheme, projects, projectId, validQuery, recordSearch.data, navigate, openQuickCreate, openAI, lockWorkspace, openRecord, setProjectId, setTheme, context])
 
   useEffect(() => { setActiveIndex(0) }, [query, recordSearch.data])
 
@@ -176,9 +188,9 @@ export function CommandPalette() {
                     <span className={cn('grid size-8 shrink-0 place-items-center rounded-lg border', active ? 'border-gold-bright/40 bg-surface text-gold' : 'border-line bg-surface-2 text-ink-2')}>{entry.icon}</span>
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[12.5px] font-semibold text-ink">{entry.label}</span>
-                      {entry.hint && <span className={cn('block truncate text-[10.5px]', entry.group === 'Records' ? 'font-mono text-ink-3' : 'text-ink-3')}>{entry.hint}</span>}
+                      {entry.hint && <span className="block truncate text-[10.5px] text-ink-3">{entry.hint}</span>}
                     </span>
-                    {entry.group === 'Records' && <Badge tone={statusTone(entry.hint?.split(' · ').pop() ?? '')}>{entry.hint?.split(' · ').pop()}</Badge>}
+                    {entry.status && <Badge tone={statusTone(entry.status)}>{entry.status}</Badge>}
                     {entry.badge && <Badge tone="gold">{entry.badge}</Badge>}
                     {active && <CornerDownLeft size={13} className="shrink-0 text-gold" />}
                   </button>
@@ -189,7 +201,7 @@ export function CommandPalette() {
           {validQuery && recordSearch.isFetching && grouped.length > 0 && (
             <div className="flex items-center gap-2 px-3 py-2 text-[11px] text-ink-3"><span className="size-3 rounded-full border-2 border-ink-3 border-t-gold animate-spin" />Searching records…</div>
           )}
-          {validQuery && recordSearch.isError && <div className="px-3 py-2 text-[11px] text-critical">Record search failed: {(recordSearch.error as Error).message}</div>}
+          {validQuery && recordSearch.isError && <div className="px-3 py-2 text-[11px] text-critical">{/npm run|dev:full|unavailable|did not respond|failed to fetch/i.test((recordSearch.error as Error).message) ? 'Record search isn’t available right now. Try again in a moment.' : `Record search failed: ${(recordSearch.error as Error).message}`}</div>}
         </div>
 
         <div className="flex items-center justify-between gap-2 border-t border-line bg-surface-2/60 px-4 py-2.5 text-[10px] font-medium text-ink-3">
@@ -197,7 +209,7 @@ export function CommandPalette() {
             <span className="flex items-center gap-1"><kbd className="rounded border border-line bg-surface px-1 font-mono text-[9px]">↑</kbd><kbd className="rounded border border-line bg-surface px-1 font-mono text-[9px]">↓</kbd> navigate</span>
             <span className="flex items-center gap-1"><kbd className="rounded border border-line bg-surface px-1 font-mono text-[9px]">↵</kbd> open</span>
           </span>
-          <span className="hidden items-center gap-1.5 sm:flex"><ArrowRight size={11} /> Scoped to {projectId === 'all' ? 'all authorized projects' : 'active project'} · {projectId === 'all' ? <Building size={11} /> : <Building2 size={11} />} {projectId === 'all' ? `${projects.length} projects` : projects.find((project) => project.id === projectId)?.name ?? projectId}</span>
+          <span className="hidden items-center gap-1.5 sm:flex"><ArrowRight size={11} /> Searching {projectId === 'all' ? 'all projects' : 'this project'} · {projectId === 'all' ? <Building size={11} /> : <Building2 size={11} />} {projectId === 'all' ? `${projects.length} projects` : projects.find((project) => project.id === projectId)?.name ?? projectId}</span>
         </div>
       </DialogContent>
     </Dialog>

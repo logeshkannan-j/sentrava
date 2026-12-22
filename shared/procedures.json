@@ -1,0 +1,1891 @@
+{
+  "$comment": "Step-by-step procedure for each workflow state. templates are shared by record types that use the same workflow template (keyed by the template state id); types hold text for one record type and win over the template. Who does each step comes from the workflow roles.",
+  "version": 1,
+  "templates": {
+    "finding": {
+      "purpose": "Get every unsafe act or condition fixed, checked on site by a second person and closed.",
+      "states": {
+        "Open": {
+          "do": [
+            "Make the area safe first: stop the work or put up a barricade.",
+            "Agree who will fix it and the date it must be fixed by.",
+            "Assign the action to that person."
+          ],
+          "evidence": [
+            "Photo of the problem"
+          ]
+        },
+        "In progress": {
+          "do": [
+            "The responsible person fixes the problem before the target date.",
+            "Write down exactly what was done, then mark the action taken."
+          ],
+          "evidence": [
+            "Photo after the fix"
+          ]
+        },
+        "Action taken": {
+          "do": [
+            "A different person goes to the spot and checks the fix works.",
+            "If it is fixed, verify it and write what you checked.",
+            "If not, send it back and say what still needs fixing."
+          ],
+          "evidence": [
+            "Photo of the checked area"
+          ]
+        },
+        "Verified": {
+          "do": [
+            "Share the lesson with the crew if it could happen again.",
+            "Close the record."
+          ],
+          "evidence": []
+        },
+        "Closed": {
+          "do": [
+            "Nothing more to do. Raise a new record if the problem comes back."
+          ],
+          "evidence": []
+        }
+      }
+    },
+    "investigation": {
+      "purpose": "Find out why it happened and put actions in place so it does not happen again.",
+      "states": {
+        "Open": {
+          "do": [
+            "Look after anyone hurt and make the area safe.",
+            "Write down the immediate action taken.",
+            "Keep the scene as it is where possible, then start the investigation."
+          ],
+          "evidence": [
+            "Photos of the scene",
+            "Names of witnesses"
+          ]
+        },
+        "Under investigation": {
+          "do": [
+            "Talk to the people involved and the witnesses.",
+            "Find the root cause — ask “why” until you reach the real reason.",
+            "Write down the root cause and the corrective actions, with an owner and date."
+          ],
+          "evidence": [
+            "Witness statements",
+            "Investigation notes or sketch"
+          ]
+        },
+        "Corrective actions": {
+          "do": [
+            "Make sure every corrective action is done by its date.",
+            "A safety manager who did not start the investigation checks the actions and closes it.",
+            "If the investigation is weak, send it back with a note."
+          ],
+          "evidence": [
+            "Proof each action is done (photo, training record, new procedure)"
+          ]
+        },
+        "Closed": {
+          "do": [
+            "Nothing more to do. Share the lessons at the next toolbox talk."
+          ],
+          "evidence": [
+            "Final investigation report"
+          ]
+        }
+      }
+    },
+    "capa": {
+      "purpose": "Fix a non-conformance properly: find the root cause, act on it and prove the fix works.",
+      "states": {
+        "Open": {
+          "do": [
+            "Hold back the affected work or material so it is not used.",
+            "Find and write down the root cause."
+          ],
+          "evidence": [
+            "Photo or test report showing the problem"
+          ]
+        },
+        "Root cause identified": {
+          "do": [
+            "Agree the corrective action that removes the root cause.",
+            "Name the person responsible and the target date."
+          ],
+          "evidence": []
+        },
+        "Action plan": {
+          "do": [
+            "Carry out the agreed action.",
+            "When it is done, mark it implemented and write what was done."
+          ],
+          "evidence": [
+            "Photo, revised method statement or training record"
+          ]
+        },
+        "Implemented": {
+          "do": [
+            "After some time, a second person checks on site that the problem has not come back.",
+            "Write how it was checked and verify it, or send it back if it did not work."
+          ],
+          "evidence": [
+            "Inspection or test result after the fix"
+          ]
+        },
+        "Verified effective": {
+          "do": [
+            "Close the record."
+          ],
+          "evidence": []
+        },
+        "Closed": {
+          "do": [
+            "Nothing more to do. Keep the record for audits."
+          ],
+          "evidence": []
+        }
+      }
+    },
+    "findingsCheck": {
+      "purpose": "Carry out the planned check, record what was found and close every finding.",
+      "states": {
+        "Scheduled": {
+          "do": [
+            "Take the checklist to the area on the planned date.",
+            "Start the inspection when you arrive."
+          ],
+          "evidence": []
+        },
+        "In progress": {
+          "do": [
+            "Walk the whole area and fill in the checklist.",
+            "Raise an observation for each problem you find.",
+            "Enter the score and the number of findings, then complete it."
+          ],
+          "evidence": [
+            "Filled checklist",
+            "Photos of the findings"
+          ]
+        },
+        "Completed": {
+          "do": [
+            "Follow up each finding until it is fixed.",
+            "When all findings are closed, enter the number closed and close the findings."
+          ],
+          "evidence": [
+            "Photos showing the findings fixed"
+          ]
+        },
+        "Findings closed": {
+          "do": [
+            "Nothing more to do. Plan the next inspection."
+          ],
+          "evidence": []
+        }
+      }
+    },
+    "tagCheck": {
+      "purpose": "Check the item before use and tag it, so nobody uses unsafe equipment.",
+      "states": {
+        "Inspection due": {
+          "do": [
+            "Inspect the item using the checklist.",
+            "If it is safe, fix a safe tag and tag it safe.",
+            "If it is not safe, take it out of use, fix an unsafe tag and write what is wrong."
+          ],
+          "evidence": [
+            "Filled checklist",
+            "Photo of the tag"
+          ]
+        },
+        "Tagged safe": {
+          "do": [
+            "The item can be used until the next inspection date.",
+            "Mark the next inspection due when the date comes."
+          ],
+          "evidence": []
+        },
+        "Tagged unsafe": {
+          "do": [
+            "Keep the item out of use — make sure nobody removes the tag.",
+            "Get it repaired by a competent person.",
+            "Write what was repaired, then mark it repaired."
+          ],
+          "evidence": [
+            "Repair report or job card"
+          ]
+        },
+        "Repaired": {
+          "do": [
+            "A different person re-inspects the item after the repair.",
+            "Tag it safe if it passes, or tag it unsafe again and say why."
+          ],
+          "evidence": [
+            "Filled checklist",
+            "Photo of the new tag"
+          ]
+        },
+        "Re-inspected": {
+          "do": [
+            "The item can be used again until the next inspection date.",
+            "Mark the next inspection due when the date comes."
+          ],
+          "evidence": []
+        }
+      }
+    },
+    "resultCheck": {
+      "purpose": "Carry out the inspection or test, record the result and get any defects fixed and re-checked.",
+      "states": {
+        "Scheduled": {
+          "do": [
+            "Carry out the inspection or test on the planned date.",
+            "Record the result: passed, or failed with the defects found.",
+            "If it fails, stop its use until it is fixed."
+          ],
+          "evidence": [
+            "Filled checklist or test sheet"
+          ]
+        },
+        "Passed": {
+          "do": [
+            "Nothing more to do until the next inspection date."
+          ],
+          "evidence": []
+        },
+        "Failed": {
+          "do": [
+            "Keep it out of use.",
+            "Get the defects fixed by a competent person.",
+            "Write what was fixed, then mark the defects fixed."
+          ],
+          "evidence": [
+            "Repair report or job card"
+          ]
+        },
+        "Repaired": {
+          "do": [
+            "A different person repeats the inspection or test.",
+            "Record passed, or record what is still wrong."
+          ],
+          "evidence": [
+            "Filled checklist or test sheet"
+          ]
+        },
+        "Re-inspected": {
+          "do": [
+            "Nothing more to do until the next inspection date."
+          ],
+          "evidence": []
+        }
+      }
+    },
+    "inService": {
+      "purpose": "Keep the item checked on time and take it out of use as soon as it is faulty.",
+      "states": {
+        "In service": {
+          "do": [
+            "The item is ready to use.",
+            "Mark the check due when the monthly or planned check comes.",
+            "If you see a fault at any time, take it out of service."
+          ],
+          "evidence": []
+        },
+        "Check due": {
+          "do": [
+            "Check the item using the checklist.",
+            "Mark it passed, or take it out of service and say what is wrong."
+          ],
+          "evidence": [
+            "Filled checklist",
+            "Updated inspection tag"
+          ]
+        },
+        "Out of service": {
+          "do": [
+            "Make sure it cannot be used: remove it or tag it.",
+            "Get it serviced or repaired.",
+            "Write what was done, then mark it serviced."
+          ],
+          "evidence": [
+            "Service report"
+          ]
+        },
+        "Serviced": {
+          "do": [
+            "A different person checks it after the service.",
+            "Return it to service when it passes."
+          ],
+          "evidence": [
+            "Filled checklist"
+          ]
+        }
+      }
+    },
+    "assessment": {
+      "purpose": "Assess the hazards before the work starts and get the controls approved and reviewed on time.",
+      "states": {
+        "Draft": {
+          "do": [
+            "List the hazards of the task and the controls for each one.",
+            "Talk it through with the crew who will do the work.",
+            "Fill in the residual risk and submit it for review."
+          ],
+          "evidence": []
+        },
+        "Under review": {
+          "do": [
+            "A safety manager who did not write it checks the hazards and controls.",
+            "Approve with a note and set the next review date, or return it with what must change."
+          ],
+          "evidence": []
+        },
+        "Approved": {
+          "do": [
+            "Brief the crew on the controls before the work starts.",
+            "Mark it due for review if the work method, site or equipment changes, or after an incident."
+          ],
+          "evidence": [
+            "Signed briefing sheet"
+          ]
+        },
+        "Due for review": {
+          "do": [
+            "Start a revision and update the hazards and controls.",
+            "Withdraw it if the work is finished."
+          ],
+          "evidence": []
+        },
+        "Withdrawn": {
+          "do": [
+            "Nothing more to do. Do not use it for new work."
+          ],
+          "evidence": []
+        }
+      }
+    },
+    "training": {
+      "purpose": "Deliver the session as planned and keep checked attendance records.",
+      "states": {
+        "Planned": {
+          "do": [
+            "Confirm the trainer, the room and the attendee list.",
+            "Deliver the session and get everyone to sign the attendance sheet.",
+            "Record the completion, or cancel with a reason."
+          ],
+          "evidence": [
+            "Signed attendance sheet"
+          ]
+        },
+        "Completed": {
+          "do": [
+            "A different person checks the attendance sheet and any test results.",
+            "Verify the records when they are correct."
+          ],
+          "evidence": [
+            "Test papers or assessment results"
+          ]
+        },
+        "Verified": {
+          "do": [
+            "Nothing more to do. Plan the refresher before the training expires."
+          ],
+          "evidence": []
+        },
+        "Cancelled": {
+          "do": [
+            "Nothing more to do. Plan a new session if it is still needed."
+          ],
+          "evidence": []
+        }
+      }
+    },
+    "submitApprove": {
+      "purpose": "Fill in the figures, submit them and get them approved by a second person.",
+      "states": {
+        "Draft": {
+          "do": [
+            "Fill in all the figures for the period.",
+            "Check them against the site registers, then submit."
+          ],
+          "evidence": []
+        },
+        "Submitted": {
+          "do": [
+            "A different person checks the figures.",
+            "Approve, or return it with what must change."
+          ],
+          "evidence": []
+        },
+        "Approved": {
+          "do": [
+            "Nothing more to do. The figures are final."
+          ],
+          "evidence": []
+        }
+      }
+    },
+    "document": {
+      "purpose": "Make sure only reviewed and approved documents are used on site.",
+      "states": {
+        "Draft": {
+          "do": [
+            "Prepare the document and give it a revision number.",
+            "Submit it for review."
+          ],
+          "evidence": [
+            "The document file"
+          ]
+        },
+        "In review": {
+          "do": [
+            "A different person reads the document and checks it is correct.",
+            "Approve with a note, or return it with what must change."
+          ],
+          "evidence": []
+        },
+        "Approved": {
+          "do": [
+            "Publish it so the team uses this revision.",
+            "Remove old copies from site."
+          ],
+          "evidence": []
+        },
+        "Published": {
+          "do": [
+            "This revision is in use.",
+            "Archive it when a new revision replaces it."
+          ],
+          "evidence": []
+        },
+        "Archived": {
+          "do": [
+            "Nothing more to do. Keep it for records only."
+          ],
+          "evidence": []
+        }
+      }
+    },
+    "verifyDoc": {
+      "purpose": "Check each document against the original before relying on it.",
+      "states": {
+        "Pending": {
+          "do": [
+            "Compare the copy with the original document.",
+            "Check the number, name and dates are correct and not expired.",
+            "Verify it, or reject it and say what is wrong."
+          ],
+          "evidence": [
+            "Copy of the document"
+          ]
+        },
+        "Verified": {
+          "do": [
+            "Nothing more to do until it expires."
+          ],
+          "evidence": []
+        },
+        "Rejected": {
+          "do": [
+            "Ask for the correct document.",
+            "Resubmit when you have it."
+          ],
+          "evidence": []
+        }
+      }
+    },
+    "asset": {
+      "purpose": "Keep the item in good condition and get problems fixed quickly.",
+      "states": {
+        "Active": {
+          "do": [
+            "Check it on the planned dates and record the check.",
+            "Report a problem as soon as you see one."
+          ],
+          "evidence": []
+        },
+        "Needs attention": {
+          "do": [
+            "Make it safe or stop its use if needed.",
+            "Arrange the repair and name who will do it and by when."
+          ],
+          "evidence": [
+            "Photo of the problem"
+          ]
+        },
+        "Under repair": {
+          "do": [
+            "Check the repair is finished and the item is safe to use.",
+            "Mark it fixed and write what was done."
+          ],
+          "evidence": [
+            "Photo after the repair"
+          ]
+        },
+        "Retired": {
+          "do": [
+            "Nothing more to do. It is no longer in use."
+          ],
+          "evidence": []
+        }
+      }
+    },
+    "checkResult": {
+      "purpose": "Check the reading or condition against the limit and act when it is not within the limit.",
+      "states": {
+        "Open": {
+          "do": [
+            "Take the reading or check the condition on the planned date.",
+            "Compare it with the limit.",
+            "Record it as within limits, or not within limits with what is wrong."
+          ],
+          "evidence": [
+            "Reading sheet or photo"
+          ]
+        },
+        "Compliant": {
+          "do": [
+            "Nothing more to do until the next check."
+          ],
+          "evidence": []
+        },
+        "Action required": {
+          "do": [
+            "Take action to bring it back within the limit.",
+            "Write what was done, then mark the action taken."
+          ],
+          "evidence": [
+            "Photo of the action"
+          ]
+        },
+        "Action taken": {
+          "do": [
+            "A different person checks it again.",
+            "Record the new reading as OK, or say what is still wrong."
+          ],
+          "evidence": [
+            "New reading or photo"
+          ]
+        },
+        "Closed": {
+          "do": [
+            "Nothing more to do until the next check."
+          ],
+          "evidence": []
+        }
+      }
+    }
+  },
+  "types": {
+    "toolbox_talk": {
+      "purpose": "Make sure every crew hears the hazards and controls for the day’s work before they start, with a signed attendance sheet as proof.",
+      "states": {
+        "Scheduled": {
+          "do": [
+            "Pick a topic that matches today’s work and its hazards.",
+            "Gather the crew at the work area before work starts.",
+            "Keep the attendance sheet ready, then start the talk."
+          ],
+          "evidence": []
+        },
+        "In progress": {
+          "do": [
+            "Explain the hazards, controls and PPE for today’s work in a language the crew understands.",
+            "Get everyone present to sign the attendance sheet.",
+            "Write down the key points, actions agreed and how long the talk took."
+          ],
+          "evidence": [
+            "Signed attendance sheet",
+            "Photo of the talk"
+          ]
+        },
+        "Completed": {
+          "do": [
+            "Nothing more to do. Follow up any actions agreed in the talk."
+          ],
+          "evidence": [
+            "Signed attendance sheet kept on file"
+          ]
+        }
+      }
+    },
+    "safety_committee": {
+      "purpose": "Hold regular site safety committee meetings where decisions are written down, agreed by members and followed up to closure.",
+      "states": {
+        "Planned": {
+          "do": [
+            "Send the date, time and agenda to all members in advance.",
+            "Check that enough members can come for a quorum.",
+            "Bring the open actions from the last meeting for review."
+          ],
+          "evidence": [
+            "Agenda"
+          ]
+        },
+        "Meeting held": {
+          "do": [
+            "Check the minutes list the members present, the quorum and every decision.",
+            "Make sure each action has an owner and a target date.",
+            "Share the minutes with all members, then approve them."
+          ],
+          "evidence": [
+            "Minutes of meeting",
+            "Signed attendance of members"
+          ]
+        },
+        "Minutes approved": {
+          "do": [
+            "Nothing more to do. Track each decision until its action is closed.",
+            "Review open actions at the next meeting."
+          ],
+          "evidence": [
+            "Approved minutes kept on file"
+          ]
+        }
+      }
+    },
+    "lifting": {
+      "purpose": "Plan and approve every crane or heavy lift before it happens, so the load, crane, rigging and area are checked and the lift ends safely.",
+      "states": {
+        "In review": {
+          "do": [
+            "Check the load weight against the crane’s SWL at the working radius on the load chart.",
+            "Check the rigging arrangement, slings and shackles, and the named lift supervisor.",
+            "Approve with a note, or ask for changes and say exactly what must change."
+          ],
+          "evidence": [
+            "Load chart or lift calculation",
+            "Valid TPI certificates for the crane and lifting gear"
+          ]
+        },
+        "Changes needed": {
+          "do": [
+            "Read the reviewer’s note and fix every point in the lift plan.",
+            "Update the load, crane, rigging arrangement or lift supervisor as needed.",
+            "Resubmit and write down what you changed."
+          ],
+          "evidence": [
+            "Revised lift plan"
+          ]
+        },
+        "Approved": {
+          "do": [
+            "Check the crane, rigging, ground and wind speed just before the lift.",
+            "Barricade the lifting area, post a signaller and keep everyone out from under the load.",
+            "Brief the crew on hand signals, then start the lift."
+          ],
+          "evidence": [
+            "Pre-lift checklist",
+            "Photo of the barricaded lifting area"
+          ]
+        },
+        "Lift in progress": {
+          "do": [
+            "Keep everyone out of the lifting zone while the load is moving.",
+            "Stop the lift at once if wind, ground or signals become unsafe.",
+            "When the load is placed and released, mark the lift completed and write how it went."
+          ],
+          "evidence": [
+            "Photo of the load placed safely"
+          ]
+        },
+        "Completed": {
+          "do": [
+            "Nothing more to do. Report any near miss or damage from the lift separately."
+          ],
+          "evidence": [
+            "Lift plan and pre-lift checklist kept on file"
+          ]
+        }
+      }
+    },
+    "emergency": {
+      "purpose": "Get emergency arrangements such as alarms, assembly points and emergency contacts ready and checked, so people can get out safely if something goes wrong.",
+      "states": {
+        "Open": {
+          "do": [
+            "Read what must be done and plan the people and items needed.",
+            "Start the work as soon as you can; emergency gaps cannot wait."
+          ],
+          "evidence": []
+        },
+        "Scheduled": {
+          "do": [
+            "Tell everyone involved the date, time and place.",
+            "Check that alarms, first-aid kits and the assembly point are ready.",
+            "Start the work on the planned date."
+          ],
+          "evidence": []
+        },
+        "In progress": {
+          "do": [
+            "Do the work and check exits are clear and the assembly point is marked.",
+            "Write down the assembly point, who took part and what was done.",
+            "Mark it completed when finished."
+          ],
+          "evidence": [
+            "Photos of the work done",
+            "List of participants"
+          ]
+        },
+        "Completed": {
+          "do": [
+            "Go to the site and check the work is done and working, for example sound the alarm.",
+            "Verify it only if everything is in place; if not, get it put right first."
+          ],
+          "evidence": [
+            "Photo from your check"
+          ]
+        },
+        "Verified": {
+          "do": [
+            "Nothing more to do. Check it again at the next mock drill or monthly inspection."
+          ],
+          "evidence": [
+            "Record kept on file"
+          ]
+        }
+      }
+    },
+    "ppe": {
+      "purpose": "Keep enough good PPE in stock and record who received it, so no worker goes on site without the right PPE.",
+      "states": {
+        "In stock": {
+          "do": [
+            "Issue PPE of the right type and size; write down who got it, the date and quantity.",
+            "Count the stock every week and compare it with the minimum level.",
+            "Report low stock as soon as the count reaches the minimum level."
+          ],
+          "evidence": [
+            "PPE issue register signed by the worker"
+          ]
+        },
+        "Issued": {
+          "do": [
+            "Nothing more to do. Check on site that the worker wears the PPE.",
+            "Replace PPE that is damaged, expired or lost."
+          ],
+          "evidence": [
+            "Worker’s signature or thumb impression in the issue register"
+          ]
+        },
+        "Low stock": {
+          "do": [
+            "Raise a reorder now and write the request or order number.",
+            "Until new stock comes, issue the remaining PPE only for urgent needs."
+          ],
+          "evidence": []
+        },
+        "Reorder raised": {
+          "do": [
+            "Follow up with the store or supplier until the stock arrives.",
+            "Check new PPE for damage, correct size and ISI or CE marking.",
+            "Count it and enter the new quantity."
+          ],
+          "evidence": [
+            "Delivery challan",
+            "ISI mark or test certificate for helmets, harnesses and safety shoes"
+          ]
+        }
+      }
+    },
+    "tpi": {
+      "purpose": "Get cranes, hoists, lifting gear and similar equipment inspected and certified by a competent third-party agency before use and when due.",
+      "states": {
+        "Scheduled": {
+          "do": [
+            "Book a competent third-party agency and keep the equipment, operator and test loads ready.",
+            "On the day, watch the load test and note what the inspector says.",
+            "Record the result with the agency, inspector and certificate number or observations."
+          ],
+          "evidence": [
+            "TPI certificate or inspection report"
+          ]
+        },
+        "Certified": {
+          "do": [
+            "Nothing more to do now. Fix the certificate copy or tag on the equipment.",
+            "Book the next inspection before this certificate expires."
+          ],
+          "evidence": [
+            "TPI certificate with number and validity date"
+          ]
+        },
+        "Conditional": {
+          "do": [
+            "Use the equipment only within the limits the inspector set, or not at all.",
+            "Fix every condition listed, then ask the agency to check and issue the certificate.",
+            "Enter the certificate number and confirm all corrective actions are done."
+          ],
+          "evidence": [
+            "Photos of the fixes",
+            "Final TPI certificate"
+          ]
+        },
+        "Failed": {
+          "do": [
+            "Keep the equipment tagged “Do not use” and away from work.",
+            "Repair or replace it, then book a fresh inspection as a new record."
+          ],
+          "evidence": [
+            "Failed inspection report",
+            "Photo of the “Do not use” tag"
+          ]
+        }
+      }
+    },
+    "medical_fitness": {
+      "purpose": "Make sure each worker is medically fit for their job, and that any restrictions are known before they start work.",
+      "states": {
+        "Pending": {
+          "do": [
+            "Send the worker for a check-up, with job tests such as eyesight and BP for height work.",
+            "See the doctor’s certificate and note the clinic and the next exam date.",
+            "Record fit, fit with restrictions, or not fit, and write any restrictions clearly."
+          ],
+          "evidence": [
+            "Doctor’s fitness certificate"
+          ]
+        },
+        "Fit": {
+          "do": [
+            "Nothing more to do now. Book the next check-up before the due date."
+          ],
+          "evidence": [
+            "Fitness certificate kept on file"
+          ]
+        },
+        "Restricted": {
+          "do": [
+            "Tell the supervisor the restrictions, for example no work at height.",
+            "Give the worker only tasks that fit the restrictions.",
+            "Book the next check-up on the date the doctor gave."
+          ],
+          "evidence": [
+            "Certificate showing the restrictions"
+          ]
+        },
+        "Unfit": {
+          "do": [
+            "Keep the worker away from site work until a doctor says they are fit.",
+            "Tell the supervisor and contractor, and follow the doctor’s advice.",
+            "Book a fresh check-up when the worker is ready."
+          ],
+          "evidence": [
+            "Doctor’s certificate"
+          ]
+        }
+      }
+    },
+    "employee": {
+      "purpose": "Keep one correct record for each employee, so ID, contact and blood group details are ready when needed.",
+      "states": {
+        "Active": {
+          "do": [
+            "Keep the phone number, designation, department and blood group up to date.",
+            "Mark inactive when the employee leaves, transfers or retires, and write why."
+          ],
+          "evidence": [
+            "Copy of ID proof and appointment letter"
+          ]
+        },
+        "Inactive": {
+          "do": [
+            "Nothing more to do. Collect the ID card, PPE and site access card if not done.",
+            "Make active again only if the employee returns, and write why."
+          ],
+          "evidence": [
+            "Relieving or transfer letter"
+          ]
+        }
+      }
+    },
+    "deployment": {
+      "purpose": "Record which zone and shift each employee is placed in, so the site knows who is working where.",
+      "states": {
+        "Active": {
+          "do": [
+            "Check the employee is working in the right zone and shift.",
+            "End the deployment with the end date when the work finishes.",
+            "Cancel it and write why if it will not go ahead."
+          ],
+          "evidence": []
+        },
+        "Completed": {
+          "do": [
+            "Nothing more to do. Create a new deployment if the employee moves to another zone."
+          ],
+          "evidence": []
+        },
+        "Cancelled": {
+          "do": [
+            "Nothing more to do. The reason is written on the record."
+          ],
+          "evidence": []
+        }
+      }
+    },
+    "leave": {
+      "purpose": "Handle leave requests fairly and on time, so the site can plan cover while people are away.",
+      "states": {
+        "Pending": {
+          "do": [
+            "Check the leave type, dates and number of days against the leave balance.",
+            "Check the work can be covered while the employee is away.",
+            "Approve, or reject with a clear reason."
+          ],
+          "evidence": [
+            "Leave application, or medical certificate for sick leave"
+          ]
+        },
+        "Approved": {
+          "do": [
+            "Tell the supervisor so they can plan cover.",
+            "Mark the leave completed when the employee returns, or cancel it if not taken."
+          ],
+          "evidence": []
+        },
+        "Rejected": {
+          "do": [
+            "Nothing more to do. Tell the employee the reason."
+          ],
+          "evidence": []
+        },
+        "Closed": {
+          "do": [
+            "Nothing more to do. Make sure the attendance register shows the leave days."
+          ],
+          "evidence": []
+        },
+        "Cancelled": {
+          "do": [
+            "Nothing more to do. Make sure the attendance register shows the employee as working."
+          ],
+          "evidence": []
+        }
+      }
+    },
+    "contractor": {
+      "purpose": "Allow only contractors with valid documents and a good safety record to work on site, and review them regularly.",
+      "states": {
+        "Draft": {
+          "do": [
+            "Collect the work order, labour licence, ESI and PF registration and insurance (WC policy).",
+            "Check each copy against the original and write the main contact person.",
+            "Submit for approval."
+          ],
+          "evidence": [
+            "Copies of licence, ESI/PF registration, insurance and work order"
+          ]
+        },
+        "Under review": {
+          "do": [
+            "Check every document is valid and not expired.",
+            "Check the contractor’s past safety record and safety plan for this work.",
+            "Approve with a note, or return it and list what is missing."
+          ],
+          "evidence": []
+        },
+        "Approved": {
+          "do": [
+            "Let the contractor’s workers on site only after their own checks and induction.",
+            "Watch the expiry dates of the licence, insurance and ESI/PF documents.",
+            "Mark review due when a document expires or the review date comes."
+          ],
+          "evidence": []
+        },
+        "Review due": {
+          "do": [
+            "Collect the renewed documents and check them against the originals.",
+            "Send for re-approval.",
+            "Suspend if documents are not renewed in time or serious safety problems are found."
+          ],
+          "evidence": [
+            "Renewed licence, insurance or ESI/PF documents"
+          ]
+        },
+        "Suspended": {
+          "do": [
+            "Stop the contractor’s workers from entering site until the problem is put right.",
+            "When it is fixed, reinstate and write what was put right; it then goes for review."
+          ],
+          "evidence": [
+            "Letter or note sent to the contractor"
+          ]
+        },
+        "Closed": {
+          "do": [
+            "Nothing more to do. Make sure the gate passes of all their workers are stopped."
+          ],
+          "evidence": [
+            "Contract close-out letter"
+          ]
+        }
+      }
+    },
+    "maintenance": {
+      "purpose": "Repair and service equipment safely and on time, and check it works safely before it goes back into use.",
+      "states": {
+        "Scheduled": {
+          "do": [
+            "Plan the date, people, spare parts and tools needed.",
+            "Tell the users when the equipment will be out of use, then start work."
+          ],
+          "evidence": []
+        },
+        "In progress": {
+          "do": [
+            "Isolate the equipment and apply LOTO before you start.",
+            "Do the work, then write down who did it, the date and the work done.",
+            "Mark it completed."
+          ],
+          "evidence": [
+            "Photos before and after",
+            "List of spare parts used"
+          ]
+        },
+        "Completed": {
+          "do": [
+            "Test the equipment and check guards and safety devices are back in place.",
+            "Verify only if it works safely; if not, keep it out of use and get it fixed."
+          ],
+          "evidence": [
+            "Test result or checklist"
+          ]
+        },
+        "Verified": {
+          "do": [
+            "Nothing more to do. Put the equipment back into use and note the next service date."
+          ],
+          "evidence": [
+            "Maintenance record kept on file"
+          ]
+        }
+      }
+    },
+    "preventive_maintenance": {
+      "purpose": "Service equipment on a fixed schedule so it stays safe and does not break down during work.",
+      "states": {
+        "Scheduled": {
+          "do": [
+            "Read the service checklist and plan spare parts and a time when the equipment is free.",
+            "Name the person who will do the service, then start work."
+          ],
+          "evidence": []
+        },
+        "In progress": {
+          "do": [
+            "Isolate the equipment and apply LOTO before you start.",
+            "Work through every point on the checklist.",
+            "Test the equipment, then enter the date done and the checklist."
+          ],
+          "evidence": [
+            "Filled checklist",
+            "Photos of the main points checked"
+          ]
+        },
+        "Completed": {
+          "do": [
+            "Plan the next service date from the service frequency.",
+            "Report any defect found as a separate maintenance job."
+          ],
+          "evidence": [
+            "Signed checklist kept on file"
+          ]
+        }
+      }
+    },
+    "material_register": {
+      "purpose": "Check every material that arrives against its grade and quantity, and use it only after any needed test has passed.",
+      "states": {
+        "Received": {
+          "do": [
+            "Check the material type, grade, quantity and supplier against the delivery challan.",
+            "Send a sample for testing if this material needs a test.",
+            "Accept only if the test passed or no test is needed; reject wrong or damaged material."
+          ],
+          "evidence": [
+            "Delivery challan",
+            "Manufacturer’s test certificate"
+          ]
+        },
+        "Under test": {
+          "do": [
+            "Keep the material apart and marked “Under test – do not use”.",
+            "Follow up with the lab for the result.",
+            "Accept when the test passes; reject if it fails."
+          ],
+          "evidence": [
+            "Lab test report"
+          ]
+        },
+        "Accepted": {
+          "do": [
+            "Nothing more to do. Store the material properly and release it for use."
+          ],
+          "evidence": [
+            "Test report or certificate kept on file"
+          ]
+        },
+        "Rejected": {
+          "do": [
+            "Keep the material apart and marked “Rejected”, then return it to the supplier.",
+            "Raise an NCR if needed."
+          ],
+          "evidence": [
+            "Photo of the rejected material",
+            "Return note to the supplier"
+          ]
+        }
+      }
+    },
+    "calibration": {
+      "purpose": "Keep measuring instruments accurate by calibrating them on time at an accredited agency, and use only calibrated instruments.",
+      "states": {
+        "Due": {
+          "do": [
+            "Send the instrument to an accredited calibration agency before the due date.",
+            "Do not use it after the due date; use a calibrated spare instead."
+          ],
+          "evidence": [
+            "Dispatch note to the agency"
+          ]
+        },
+        "Sent for calibration": {
+          "do": [
+            "Follow up with the agency for the result and certificate.",
+            "Record the calibration date, certificate number and result.",
+            "If it failed, tag it “Do not use” and take it out of use."
+          ],
+          "evidence": [
+            "Calibration certificate"
+          ]
+        },
+        "Calibrated": {
+          "do": [
+            "Fix a calibration sticker with the next due date on the instrument.",
+            "Plan the next calibration before the due date."
+          ],
+          "evidence": [
+            "Calibration certificate"
+          ]
+        },
+        "Failed": {
+          "do": [
+            "Keep the instrument tagged “Do not use” and out of use.",
+            "Repair and recalibrate it, or replace it.",
+            "Check any readings taken with it since its last good calibration."
+          ],
+          "evidence": [
+            "Failed calibration report"
+          ]
+        }
+      }
+    },
+    "loto": {
+      "purpose": "Make sure equipment cannot start while people work on it, and that locks come off only when everyone is clear.",
+      "states": {
+        "Applied": {
+          "do": [
+            "Switch off and isolate every energy source: electrical, mechanical, hydraulic and air.",
+            "Fit a lock and danger tag at each isolation point and note the numbers.",
+            "Try to start the equipment and test for voltage to prove zero energy."
+          ],
+          "evidence": [
+            "Photo of the lock and tag on the isolation point"
+          ]
+        },
+        "Verified": {
+          "do": [
+            "Keep the lock and tag on for the whole job; never remove someone else’s lock.",
+            "When work is done, check all workers are clear and guards are refitted.",
+            "Remove the lock and write the date and why."
+          ],
+          "evidence": []
+        },
+        "Removed": {
+          "do": [
+            "Nothing more to do. Tell the users the equipment is back in service."
+          ],
+          "evidence": [
+            "LOTO record kept on file"
+          ]
+        }
+      }
+    },
+    "material_testing": {
+      "purpose": "Test samples of concrete, steel, soil and other materials at a lab, so only material that meets the specification is used.",
+      "states": {
+        "Pending": {
+          "do": [
+            "Take the sample the right way, for example cubes from the same concrete pour.",
+            "Label it with an ID, date and location, and fill the test request.",
+            "Send it to the lab and note the sample ID and lab name."
+          ],
+          "evidence": [
+            "Photo of the labelled sample",
+            "Test request form"
+          ]
+        },
+        "Sample sent": {
+          "do": [
+            "Follow up with the lab on the due date, for example 7 or 28 days for cubes.",
+            "Record pass or fail with the report number."
+          ],
+          "evidence": [
+            "Lab test report"
+          ]
+        },
+        "Passed": {
+          "do": [
+            "Nothing more to do. Keep the lab report on file."
+          ],
+          "evidence": [
+            "Lab test report"
+          ]
+        },
+        "Failed": {
+          "do": [
+            "Stop using the material and tell the engineer and the supplier.",
+            "Raise an NCR if needed.",
+            "Arrange a retest if allowed and write why it is needed."
+          ],
+          "evidence": [
+            "Failed lab report"
+          ]
+        }
+      }
+    },
+    "visitor": {
+      "purpose": "Let only expected visitors onto site, keep them safe with a briefing, PPE and an escort, and know who is on site at any time.",
+      "states": {
+        "Pending": {
+          "do": [
+            "Confirm the visit with the host who will escort the visitor.",
+            "Write down the visitor’s company, phone and how long the pass is valid.",
+            "Approve, or refuse and give the reason."
+          ],
+          "evidence": []
+        },
+        "Approved": {
+          "do": [
+            "At the gate, check the visitor’s photo ID.",
+            "Give the safety briefing and issue PPE and a visitor badge.",
+            "Check the visitor in and hand them over to the host."
+          ],
+          "evidence": [
+            "ID type and number"
+          ]
+        },
+        "Rejected": {
+          "do": [
+            "Nothing more to do. Do not let the visitor in, and tell the host why."
+          ],
+          "evidence": []
+        },
+        "Checked in": {
+          "do": [
+            "Make sure the visitor stays with the host at all times.",
+            "At exit, collect the badge and PPE, then check the visitor out."
+          ],
+          "evidence": []
+        },
+        "Checked out": {
+          "do": [
+            "Nothing more to do. Check in again if the visitor returns while the pass is valid."
+          ],
+          "evidence": []
+        }
+      }
+    },
+    "vehicle": {
+      "purpose": "Control every vehicle coming in and going out, so only safe vehicles with licensed drivers enter and every exit is checked.",
+      "states": {
+        "Scheduled": {
+          "do": [
+            "At the gate, check the driving licence, RC, insurance, PUC and fitness papers.",
+            "Check brakes, lights, horn, reverse alarm and tyres.",
+            "Write the registration number and driver name, then check in."
+          ],
+          "evidence": [
+            "Photo of the vehicle with its number plate"
+          ]
+        },
+        "Cancelled": {
+          "do": [
+            "Nothing more to do. The reason is written on the record."
+          ],
+          "evidence": []
+        },
+        "Inside": {
+          "do": [
+            "Guide the vehicle with a banksman and keep to the site speed limit.",
+            "At exit, check the vehicle and load against the gate pass; cover loose loads.",
+            "Check the vehicle out."
+          ],
+          "evidence": []
+        },
+        "Exited": {
+          "do": [
+            "Nothing more to do. Check in again if the vehicle comes back."
+          ],
+          "evidence": []
+        }
+      }
+    },
+    "material": {
+      "purpose": "Control material moving in and out through a gate pass, so every load is counted and matches the pass.",
+      "states": {
+        "Pending": {
+          "do": [
+            "Check the request: in or out, quantity and description, and vehicle.",
+            "For material going out, confirm it is allowed to leave site.",
+            "Approve the pass, or reject and give the reason."
+          ],
+          "evidence": []
+        },
+        "Approved": {
+          "do": [
+            "At the gate, count the material and match it with the pass and challan.",
+            "Receive material coming in, or release material going out.",
+            "If anything does not match, stop the vehicle and tell the store."
+          ],
+          "evidence": [
+            "Delivery challan or gate pass copy",
+            "Photo of the load"
+          ]
+        },
+        "Rejected": {
+          "do": [
+            "Nothing more to do. Do not let the material in or out, and tell the requester why."
+          ],
+          "evidence": []
+        },
+        "Received": {
+          "do": [
+            "Nothing more to do. Hand the material and the challan to the store."
+          ],
+          "evidence": [
+            "Signed delivery challan"
+          ]
+        },
+        "Released": {
+          "do": [
+            "Nothing more to do if the material is not coming back.",
+            "For returnable material, follow up and mark it returned when it comes back."
+          ],
+          "evidence": [
+            "Returnable gate pass copy"
+          ]
+        },
+        "Returned": {
+          "do": [
+            "Nothing more to do. The material is back on site and counted."
+          ],
+          "evidence": []
+        }
+      }
+    },
+    "ticket": {
+      "purpose": "Get problems with gate hardware, access, reports or training fixed quickly, and confirmed as fixed by the person who raised them.",
+      "states": {
+        "Open": {
+          "do": [
+            "Read the problem and ask the person who raised it for details or a photo.",
+            "Choose who will fix it, then start work."
+          ],
+          "evidence": [
+            "Photo or screenshot of the problem"
+          ]
+        },
+        "In progress": {
+          "do": [
+            "Fix the problem and test that it works.",
+            "Mark it resolved and write how it was fixed."
+          ],
+          "evidence": []
+        },
+        "Resolved": {
+          "do": [
+            "Ask the person who raised it to check it now works.",
+            "Close it if it works, or reopen it and write what still does not work."
+          ],
+          "evidence": []
+        },
+        "Closed": {
+          "do": [
+            "Nothing more to do. Raise a new ticket if the problem comes back."
+          ],
+          "evidence": []
+        }
+      }
+    },
+    "integration": {
+      "purpose": "Keep links to outside services such as WhatsApp, email or gate scanners working, and fix them quickly when they stop.",
+      "states": {
+        "Not configured": {
+          "do": [
+            "Get the account details from the provider and set up the link.",
+            "Send a test, for example a test message, and check it arrives.",
+            "Mark it connected and write what was set up."
+          ],
+          "evidence": []
+        },
+        "Connected": {
+          "do": [
+            "Check now and then that messages or readings are still coming through.",
+            "If it stops working, report a problem at once and write what is wrong."
+          ],
+          "evidence": []
+        },
+        "Needs attention": {
+          "do": [
+            "Find the cause, for example an expired login, no internet or a used-up free limit.",
+            "Fix it and send a test.",
+            "Mark it connected and write what was fixed, or turn it off if not needed."
+          ],
+          "evidence": []
+        },
+        "Disabled": {
+          "do": [
+            "Nothing more to do. Mark it connected again if the service is needed later."
+          ],
+          "evidence": []
+        }
+      }
+    },
+    "message": {
+      "purpose": "Track important messages to workers, contractors and staff, so you know each one reached the right person.",
+      "states": {
+        "Scheduled": {
+          "do": [
+            "Check the message, the contact and the channel: WhatsApp, email, SMS or in-app.",
+            "Mark it sent when it goes out, or cancel it and write why."
+          ],
+          "evidence": []
+        },
+        "Cancelled": {
+          "do": [
+            "Nothing more to do. The reason is written on the record."
+          ],
+          "evidence": []
+        },
+        "Sent": {
+          "do": [
+            "Check the message was delivered, for example the double tick on WhatsApp.",
+            "Mark it delivered, or mark it failed and write what went wrong."
+          ],
+          "evidence": []
+        },
+        "Delivered": {
+          "do": [
+            "Nothing more to do. Follow up if a reply or action was needed."
+          ],
+          "evidence": []
+        },
+        "Failed": {
+          "do": [
+            "Check the phone number or email address is correct.",
+            "Fix the problem and send again.",
+            "If it is urgent, reach the person another way, such as a phone call."
+          ],
+          "evidence": []
+        }
+      }
+    },
+    "purchase_request": {
+      "purpose": "Ask for PPE, material or equipment in writing, get it approved, and check the items when they arrive.",
+      "states": {
+        "Draft": {
+          "do": [
+            "Write the request type, items needed, size or specification and quantity.",
+            "Add the delivery location and an estimated budget if known.",
+            "Submit the request."
+          ],
+          "evidence": []
+        },
+        "Submitted": {
+          "do": [
+            "Check the need, the quantity and the budget.",
+            "Approve, or reject and give the reason."
+          ],
+          "evidence": []
+        },
+        "Approved": {
+          "do": [
+            "Raise a purchase order with an approved vendor.",
+            "Enter the purchase order number and mark it ordered."
+          ],
+          "evidence": [
+            "Purchase order copy"
+          ]
+        },
+        "Rejected": {
+          "do": [
+            "Nothing more to do. Read the reason and raise a new request if it is still needed."
+          ],
+          "evidence": []
+        },
+        "Ordered": {
+          "do": [
+            "Follow up with the vendor on the delivery date.",
+            "When items arrive, check quantity, size and damage against the request.",
+            "Mark them received."
+          ],
+          "evidence": [
+            "Delivery challan or invoice"
+          ]
+        },
+        "Received": {
+          "do": [
+            "Nothing more to do. Hand the items to the store or the user and update the stock."
+          ],
+          "evidence": [
+            "Signed delivery challan"
+          ]
+        }
+      }
+    },
+    "material_procurement": {
+      "purpose": "Buy material from approved vendors and accept it only after it is counted and passes inspection.",
+      "states": {
+        "Draft": {
+          "do": [
+            "Choose an approved vendor and agree the price and delivery date.",
+            "Raise the PO and enter the vendor, PO number and quantity.",
+            "Place the order."
+          ],
+          "evidence": [
+            "PO copy"
+          ]
+        },
+        "Ordered": {
+          "do": [
+            "Follow up with the vendor on the delivery date.",
+            "On arrival, count the material and match it with the PO and challan.",
+            "Record the delivery."
+          ],
+          "evidence": [
+            "Delivery challan"
+          ]
+        },
+        "Delivered": {
+          "do": [
+            "Inspect the material, or send a sample for testing if needed.",
+            "Accept when the inspection has passed or is not needed; reject if it fails."
+          ],
+          "evidence": [
+            "Inspection report or test certificate"
+          ]
+        },
+        "Accepted": {
+          "do": [
+            "Nothing more to do. Store the material and update the stock."
+          ],
+          "evidence": [
+            "Inspection report kept on file"
+          ]
+        },
+        "Rejected": {
+          "do": [
+            "Keep the material apart and marked “Rejected”.",
+            "Return it to the vendor and record the debit note or replacement."
+          ],
+          "evidence": [
+            "Photo of the rejected material",
+            "Return or debit note"
+          ]
+        }
+      }
+    },
+    "vendor": {
+      "purpose": "Buy only from vendors who supply good material on time, by reviewing their performance regularly.",
+      "states": {
+        "Approved": {
+          "do": [
+            "Use this vendor for orders.",
+            "Start a review at least once a year, or after a quality or delivery problem."
+          ],
+          "evidence": []
+        },
+        "Under review": {
+          "do": [
+            "Check GST details, quality of supplies, on-time delivery and any NCRs raised.",
+            "Give a performance rating and approve, or suspend and write why."
+          ],
+          "evidence": [
+            "Vendor review sheet"
+          ]
+        },
+        "Suspended": {
+          "do": [
+            "Do not place new orders with this vendor.",
+            "Review again only when the vendor shows what has changed, and write it down."
+          ],
+          "evidence": [
+            "Letter sent to the vendor"
+          ]
+        }
+      }
+    },
+    "activity": {
+      "purpose": "Track planned site work from start to finish, with its crew and zone, so safety controls are ready before work starts.",
+      "states": {
+        "Planned": {
+          "do": [
+            "Check the permits, toolbox talk and materials needed for the work.",
+            "Name the crew and zone, then start work."
+          ],
+          "evidence": []
+        },
+        "In progress": {
+          "do": [
+            "Update the progress as the work moves on.",
+            "Stop work and report it if conditions become unsafe.",
+            "Mark it completed when the work is finished and the area is cleaned up."
+          ],
+          "evidence": [
+            "Progress photos"
+          ]
+        },
+        "Completed": {
+          "do": [
+            "Nothing more to do. Close any permits used for this work."
+          ],
+          "evidence": [
+            "Photo of the finished work"
+          ]
+        }
+      }
+    },
+    "permit": {
+      "purpose": "Control high-risk work with a written permit, so hazards are assessed, controls are in place, and the area is left safe when work ends.",
+      "states": {
+        "Draft": {
+          "do": [
+            "Fill in the permit type, work party, location and valid from and to times.",
+            "Attach the risk assessment and list the controls, such as isolation, gas test or fire watch.",
+            "Check the controls on site, then submit for approval."
+          ],
+          "evidence": [
+            "Risk assessment or JSA",
+            "Gas test reading for confined space or hot work"
+          ]
+        },
+        "Pending approval": {
+          "do": [
+            "Visit the work area and check the risk assessment and controls are in place.",
+            "Approve with a note only if you did not submit this permit yourself.",
+            "If anything is missing, do not approve; tell the permit holder what to fix."
+          ],
+          "evidence": []
+        },
+        "Approved": {
+          "do": [
+            "Before work starts, check the site controls at the work location.",
+            "Confirm every isolation is locked out and tagged.",
+            "Brief the work party, display the permit at the work area, then activate it."
+          ],
+          "evidence": [
+            "Photo of the permit displayed at the work area",
+            "Lock and tag numbers of the isolations"
+          ]
+        },
+        "Active": {
+          "do": [
+            "Keep the permit at the work area and check the controls during the work.",
+            "Stop work if conditions change or the permit time ends.",
+            "When work is done, check the area is clean and safe, then close with a note."
+          ],
+          "evidence": [
+            "Close-out photo of the work area"
+          ]
+        },
+        "Expiring": {
+          "do": [
+            "Finish the work and close the permit before its end time.",
+            "If the work must continue, close this permit and raise a new one."
+          ],
+          "evidence": []
+        },
+        "Closed": {
+          "do": [
+            "Nothing more to do. Remove isolations only through LOTO, and keep the permit on file."
+          ],
+          "evidence": [
+            "Closed permit kept on file"
+          ]
+        }
+      }
+    },
+    "worker": {
+      "purpose": "Clear each worker for site only after their identity, eligibility and induction are checked, so only known, trained people enter.",
+      "states": {
+        "Draft": {
+          "do": [
+            "Enter the worker’s details, photo, blood group and emergency contact.",
+            "Check the ID proof against the original, and that the worker is 18 or older.",
+            "Check the worker is eligible to work here, then submit for verification."
+          ],
+          "evidence": [
+            "Copy of ID proof and worker photo",
+            "ESI and PF details from the contractor"
+          ]
+        },
+        "Pending verification": {
+          "do": [
+            "Check the ID against the original document and the photo against the person.",
+            "Verify only if you did not submit this worker yourself.",
+            "If anything does not match, do not verify; ask for the right documents."
+          ],
+          "evidence": []
+        },
+        "Verified": {
+          "do": [
+            "Book the worker into the next site induction.",
+            "Make sure the medical fitness check is done or booked."
+          ],
+          "evidence": []
+        },
+        "Pending induction": {
+          "do": [
+            "Give the site induction: hazards, site rules, PPE, emergency exits and assembly point.",
+            "Get the worker to sign the attendance sheet.",
+            "Complete the induction to clear the worker for site."
+          ],
+          "evidence": [
+            "Signed induction attendance sheet"
+          ]
+        },
+        "Active": {
+          "do": [
+            "Issue PPE and the worker ID card with the QR code.",
+            "The worker can now enter by scanning the card at the gate.",
+            "Suspend at once for a serious safety breach or expired documents."
+          ],
+          "evidence": [
+            "PPE issue record"
+          ]
+        },
+        "Inside": {
+          "do": [
+            "Nothing to do here. The gate scanner records entry and exit.",
+            "In an emergency, use the on-site list to count people at the assembly point."
+          ],
+          "evidence": []
+        },
+        "Outside": {
+          "do": [
+            "Nothing to do here. The gate scanner records entry and exit."
+          ],
+          "evidence": []
+        },
+        "Suspended": {
+          "do": [
+            "Do not let the worker on site until the problem is put right.",
+            "Tell the contractor the reason.",
+            "Make the worker active again once fixed, for example after retraining or renewed documents."
+          ],
+          "evidence": [
+            "Note of the reason for suspension"
+          ]
+        }
+      }
+    },
+    "access": {
+      "purpose": "Let only active, cleared workers through the gate, and record every entry and exit.",
+      "states": {
+        "Pending": {
+          "do": [
+            "Scan the card or enter the worker or pass code.",
+            "Check it matches an active worker in this project and the photo matches the person.",
+            "If it does not match, do not let the person in."
+          ],
+          "evidence": []
+        },
+        "Verified": {
+          "do": [
+            "Check the worker is wearing the right PPE.",
+            "Admit the worker at the gate."
+          ],
+          "evidence": []
+        },
+        "Inside": {
+          "do": [
+            "Record the exit when the worker leaves through the gate.",
+            "In an emergency, use the on-site list to count people."
+          ],
+          "evidence": []
+        },
+        "Outside": {
+          "do": [
+            "Nothing to do until the worker comes back.",
+            "Check the card again and admit the worker at the next entry."
+          ],
+          "evidence": []
+        }
+      }
+    },
+    "equipment": {
+      "purpose": "Check every machine before it is used on site and tag it, so nobody uses unsafe equipment.",
+      "states": {
+        "Available": {
+          "do": [
+            "Check the papers: TPI or test certificate, operator licence and service record.",
+            "Inspect the machine using the pre-use checklist.",
+            "Tag it safe, or take it out of use and tag it unsafe with what is wrong."
+          ],
+          "evidence": [
+            "Copy of the certificate",
+            "Filled pre-use checklist"
+          ]
+        }
+      }
+    },
+    "ncr": {
+      "purpose": "Fix a non-conformance properly: hold the work back, find the root cause, put it right and prove the fix works.",
+      "states": {
+        "Open": {
+          "do": [
+            "Hold back the affected work or material so it is not used or covered up.",
+            "Write down what is wrong and where, then start the root cause analysis."
+          ],
+          "evidence": [
+            "Photo or test report showing the problem"
+          ]
+        },
+        "In progress": {
+          "do": [
+            "Find the root cause — ask “why” until you reach the real reason.",
+            "Agree the corrective action, who does it and by when.",
+            "Carry out the action, then mark it implemented with what was done."
+          ],
+          "evidence": [
+            "Root cause notes",
+            "Photo, revised method statement or training record"
+          ]
+        },
+        "Completed": {
+          "do": [
+            "After some time, a different person checks on site that the problem has not come back.",
+            "Write how it was checked and verify it, or send it back to the plan if it did not work."
+          ],
+          "evidence": [
+            "Inspection or test result after the fix"
+          ]
+        },
+        "Verified effective": {
+          "do": [
+            "Close the NCR."
+          ],
+          "evidence": []
+        },
+        "Closed": {
+          "do": [
+            "Nothing more to do. Keep the NCR for client and ISO audits."
+          ],
+          "evidence": []
+        }
+      }
+    }
+  }
+}

@@ -1,9 +1,11 @@
 import { useMemo, useState, type CSSProperties } from 'react'
 import {
-  ChevronDown, Command, LifeBuoy, LockKeyhole, LogIn, LogOut, Monitor, Moon, PanelLeftClose, PanelLeftOpen, Search, Settings, Star, Sun, X,
+  ChevronDown, EyeOff, LifeBuoy, LogIn, LogOut, Monitor, Moon, PanelLeftClose, PanelLeftOpen, Search, Settings, Star, Sun, X,
 } from 'lucide-react'
+import { Compass } from 'lucide-react'
 import { useTheme } from '../../lib/theme'
 import { useApp } from '../../lib/app-context'
+import { startGuidedTour } from '../../lib/tour'
 import { canViewNavItem, navByKey, navGroups, visibleNavItems, type NavItem } from '../../lib/navigation'
 import { cn, roleLabel } from '../../lib/utils'
 import { Avatar } from '../ui/states'
@@ -49,10 +51,11 @@ export function Sidebar({ mobileOpen, onCloseMobile, collapsed, onToggleCollapse
   const [favourites, setFavourites] = useState<string[]>(() => readList(FAV_KEY, ['dashboard', 'permits', 'gate-dashboard']))
   const [collapsedGroups, setCollapsedGroups] = useState<string[]>(() => readList(GROUPS_KEY, []))
   const width = collapsed ? 78 : 272
-  const displayName = context?.name ?? context?.user?.name ?? 'Workspace user'
   const roleText = context?.roleLabel ?? roleLabel(context?.role ?? 'org_admin')
   const departmentText = context?.departmentLabel ?? ''
   const isSession = context?.authMode === 'session'
+  // Without a sign-in the server acts as a built-in local account; show its role, never the account id.
+  const displayName = isSession ? (context?.user?.name ?? context?.name ?? 'Workspace user') : (context?.role === 'org_admin' || !context?.role ? 'Local admin' : `Local ${roleText}`)
   const visibleItems = useMemo(() => visibleNavItems(context), [context])
 
   const toggleFavourite = (key: string) => {
@@ -104,16 +107,16 @@ export function Sidebar({ mobileOpen, onCloseMobile, collapsed, onToggleCollapse
 
         {!collapsed && (
           <div className="px-3 pb-1 pt-3">
-            <button type="button" onClick={() => { onCloseMobile(); openCommandPalette('') }} className="flex h-9 w-full items-center gap-2 rounded-[0.65rem] border border-[#253247] bg-white/[0.035] px-2.5 text-[12px] text-[#8795AA] transition-colors hover:border-[#3A4A63] hover:text-[#DCE4EF]">
+            <button type="button" data-tour="sidebar-search" onClick={() => { onCloseMobile(); openCommandPalette('') }} className="flex h-9 w-full items-center gap-2 rounded-[0.65rem] border border-[#253247] bg-white/[0.035] px-2.5 text-[12px] text-[#8795AA] transition-colors hover:border-[#3A4A63] hover:text-[#DCE4EF]">
               <Search size={14} />
               <span className="flex-1 text-left">Search or jump to…</span>
-              <kbd className="inline-flex h-5 items-center gap-0.5 rounded-md border border-[#2A3749] bg-[#0D1522] px-1.5 font-mono text-[9.5px] text-[#8795AA]"><Command size={9} />K</kbd>
+              <kbd className="inline-flex h-5 items-center gap-0.5 rounded-md border border-[#2A3749] bg-[#0D1522] px-1.5 font-mono text-[9.5px] text-[#8795AA]">Ctrl K</kbd>
             </button>
           </div>
         )}
         {collapsed && (
           <div className="flex justify-center pt-3">
-            <Tooltip content="Search or jump to (Ctrl K)" side="right"><button type="button" onClick={() => openCommandPalette('')} className="grid size-9 place-items-center rounded-xl text-[#8795AA] hover:bg-white/[0.06] hover:text-white" aria-label="Search or jump to"><Search size={17} /></button></Tooltip>
+            <Tooltip content="Search or jump to (Ctrl K)" side="right"><button type="button" data-tour="sidebar-search" onClick={() => openCommandPalette('')} className="grid size-9 place-items-center rounded-xl text-[#8795AA] hover:bg-white/[0.06] hover:text-white" aria-label="Search or jump to"><Search size={17} /></button></Tooltip>
           </div>
         )}
 
@@ -168,7 +171,7 @@ export function Sidebar({ mobileOpen, onCloseMobile, collapsed, onToggleCollapse
         <div className="shrink-0 border-t border-[#1A2536] p-2.5">
           {!collapsed && (
             <div className="mb-2 flex items-center justify-between rounded-lg bg-white/[0.03] px-2.5 py-2">
-              <span className="flex items-center gap-1.5 text-[10px] font-semibold text-[#8D9AB0]"><span className="relative flex size-1.5"><span className="absolute inline-flex size-full animate-ping rounded-full bg-[#34C596] opacity-60" /><span className="relative inline-flex size-1.5 rounded-full bg-[#34C596]" /></span>{isSession ? 'Signed in · live' : 'Local dev fallback · live'}</span>
+              <span className="flex items-center gap-1.5 text-[10px] font-semibold text-[#8D9AB0]"><span className="relative flex size-1.5"><span className="absolute inline-flex size-full animate-ping rounded-full bg-[#34C596] opacity-60" /><span className="relative inline-flex size-1.5 rounded-full bg-[#34C596]" /></span>{isSession ? 'Signed in · live' : 'Not signed in · this computer'}</span>
               <span className="font-mono text-[9px] text-[#63718A]">v2.0</span>
             </div>
           )}
@@ -191,7 +194,7 @@ export function Sidebar({ mobileOpen, onCloseMobile, collapsed, onToggleCollapse
               <div className="px-2.5 pb-2 pt-1.5">
                 <div className="truncate text-[12.5px] font-bold text-ink">{displayName}</div>
                 <div className="truncate text-[10.5px] text-ink-3">{roleText}{departmentText ? ` · ${departmentText}` : ''}</div>
-                <div className="mt-0.5 truncate font-mono text-[9.5px] text-ink-3">{context?.user?.username ?? context?.actorId ?? 'local-developer'} · {isSession ? 'verified session' : 'dev fallback'}</div>
+                <div className="mt-0.5 truncate text-[10.5px] text-ink-3">{isSession ? `Signed in as ${context?.user?.email || context?.user?.username || displayName}` : 'Not signed in · working on this computer'}</div>
               </div>
               <DropdownMenuSeparator />
               <DropdownMenuLabel>Appearance</DropdownMenuLabel>
@@ -202,13 +205,14 @@ export function Sidebar({ mobileOpen, onCloseMobile, collapsed, onToggleCollapse
               <DropdownMenuItem onSelect={() => go('departments')}><Star size={14} />Department dashboards</DropdownMenuItem>
               {context?.canManageUsers && <DropdownMenuItem onSelect={() => go('users')}><Settings size={14} />Users &amp; access</DropdownMenuItem>}
               <DropdownMenuItem onSelect={() => go('org-settings')}><Settings size={14} />Workspace settings</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => { onCloseMobile(); startGuidedTour() }}><Compass size={14} />Show me around</DropdownMenuItem>
               {canViewNavItem(navByKey['support-tickets'], context) && <DropdownMenuItem onSelect={() => go('support-tickets')}><LifeBuoy size={14} />Help &amp; support</DropdownMenuItem>}
               <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={lockWorkspace}><LockKeyhole size={14} />Lock workspace</DropdownMenuItem>
+              <DropdownMenuItem onSelect={lockWorkspace}><EyeOff size={14} />Hide screen</DropdownMenuItem>
               {isSession ? (
                 <DropdownMenuItem onSelect={() => { void logout() }}><LogOut size={14} />Sign out</DropdownMenuItem>
               ) : (
-                <DropdownMenuItem onSelect={openLogin}><LogIn size={14} />Sign in as department user</DropdownMenuItem>
+                <DropdownMenuItem onSelect={openLogin}><LogIn size={14} />Sign in</DropdownMenuItem>
               )}
             </DropdownMenuContent>
           </DropdownMenu>

@@ -16,6 +16,8 @@ data/*.sqlite
 data/*.sqlite-shm
 data/*.sqlite-wal
 data/backups/
+# Sign-in emails saved while email (SMTP) is not set up: they hold one-time codes, never commit them
+data/outbox/
 
 # Editor directories and files
 .vscode/*
@@ -33,3 +35,6 @@ data/whatsapp-tunnel.json
 
 # Workspace files hold company projects and safety reports: never commit them
 data/workspace*.json
+
+# Temporary agent worktrees
+.claude/worktrees/

@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  Building2, Check, KeyRound, Pencil, Plus, RefreshCw, Search, ShieldCheck, UserCheck, UserRound, Users, UserX,
+  Building2, Check, KeyRound, Mail, MailCheck, MailWarning, Pencil, Plus, RefreshCw, Search, ShieldCheck, Ticket, UserCheck, UserRound, Users, UserX,
 } from 'lucide-react'
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { useApp } from '../lib/app-context'
@@ -11,7 +11,16 @@ import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, Dia
 import { KpiCard } from '../components/ui/kpi-card'
 import { Badge, Button, PageHeader } from '../components/ui/primitives'
 import { EmptyState, ErrorState, InlineAlert, Skeleton } from '../components/ui/states'
+import { Tabs } from '../components/ui/tabs'
 import { useToast } from '../components/ui/toast'
+import { AccessCodesPanel } from '../components/users/AccessCodesPanel'
+
+/** Same rule as the server: at least 8 characters, with letters and numbers. */
+function passwordProblem(password: string): string | null {
+  if (password.length < 8) return 'The password needs at least 8 characters.'
+  if (!/\p{L}/u.test(password) || !/\d/.test(password)) return 'The password needs both letters and numbers.'
+  return null
+}
 
 const inputClass = 'field'
 const labelClass = 'mb-1.5 block text-[10px] font-extrabold uppercase tracking-[0.13em] text-ink-3'
@@ -38,6 +47,7 @@ function UserFormDialog({ open, onClose, user, roles, departmentOptions, project
   const [role, setRole] = useState('safety_officer')
   const [department, setDepartment] = useState('safety')
   const [phone, setPhone] = useState('')
+  const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [allProjects, setAllProjects] = useState(true)
@@ -57,6 +67,7 @@ function UserFormDialog({ open, onClose, user, roles, departmentOptions, project
       setRole(user.role)
       setDepartment(user.department)
       setPhone(user.phone || '')
+      setEmail(user.email || '')
       setAllProjects(user.projectIds === '*')
       setSelectedProjects(Array.isArray(user.projectIds) ? user.projectIds : [])
       setActive(user.active)
@@ -66,6 +77,7 @@ function UserFormDialog({ open, onClose, user, roles, departmentOptions, project
       setRole('safety_officer')
       setDepartment('safety')
       setPhone('')
+      setEmail('')
       setAllProjects(false)
       setSelectedProjects(projects[0] ? [projects[0].id] : [])
       setActive(true)
@@ -85,21 +97,22 @@ function UserFormDialog({ open, onClose, user, roles, departmentOptions, project
   const submit = async (event: FormEvent) => {
     event.preventDefault()
     setError(null)
-    if (!displayName.trim()) { setError('Display name is required.'); return }
-    if (!editing && !/^[a-zA-Z0-9][a-zA-Z0-9._-]{2,40}$/.test(username.trim())) { setError('Username must be 3–41 characters using letters, numbers, dots, underscores or hyphens.'); return }
-    if (!editing && password.length < 8) { setError('Password must be at least 8 characters.'); return }
-    if (editing && password && password.length < 8) { setError('The new password must be at least 8 characters.'); return }
+    if (!displayName.trim()) { setError('Enter the person’s name.'); return }
+    if (!editing && !/^[a-zA-Z0-9][a-zA-Z0-9._-]{2,40}$/.test(username.trim())) { setError('The username needs 3–41 letters or numbers. Dots, dashes and underscores are fine; no spaces.'); return }
+    if (email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) { setError('Enter a valid email address, like name@example.com, or leave it empty.'); return }
+    const passwordIssue = !editing || password ? passwordProblem(password) : null
+    if (passwordIssue) { setError(passwordIssue); return }
     if (!allProjects && selectedProjects.length === 0) { setError('Select at least one project, or choose all projects.'); return }
     setSaving(true)
     try {
       const projectIds: string[] | '*' = allProjects ? '*' : selectedProjects
       if (user) {
-        const patch: UpdateUserInput = { displayName: displayName.trim(), role, department, phone: phone.trim(), projectIds, active }
+        const patch: UpdateUserInput = { displayName: displayName.trim(), role, department, phone: phone.trim(), email: email.trim(), projectIds, active }
         if (password) patch.password = password
         const result = await updateUser(user.id, patch)
         onSaved(result.user, false)
       } else {
-        const result = await createUser({ username: username.trim().toLowerCase(), displayName: displayName.trim(), role, department, password, phone: phone.trim(), projectIds, active })
+        const result = await createUser({ username: username.trim().toLowerCase(), displayName: displayName.trim(), role, department, password, phone: phone.trim(), email: email.trim() || undefined, projectIds, active })
         onSaved(result.user, true)
       }
     } catch (caught) {
@@ -113,8 +126,8 @@ function UserFormDialog({ open, onClose, user, roles, departmentOptions, project
     <Dialog open={open} onOpenChange={(next) => { if (!next && !saving) onClose() }}>
       <DialogContent variant="wide" className="max-w-[640px]">
         <DialogHeader>
-          <DialogTitle>{editing ? `Edit ${user?.name}` : 'Add department user'}</DialogTitle>
-          <DialogDescription>{editing ? 'Update role, department, project scope, WhatsApp phone or password. Changes apply immediately to new requests.' : 'Create an account for a colleague. They can sign in immediately and only see registers and projects permitted for their role.'}</DialogDescription>
+          <DialogTitle>{editing ? `Edit ${user?.name}` : 'Add a user'}</DialogTitle>
+          <DialogDescription>{editing ? 'Change the role, projects, email, WhatsApp number or password. Changes apply straight away.' : 'Create an account and give the person their username and password. Prefer they choose their own? Use an access code instead.'}</DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} noValidate>
           <DialogBody className="space-y-4">
@@ -128,11 +141,16 @@ function UserFormDialog({ open, onClose, user, roles, departmentOptions, project
                 <span className={labelClass}>Display name</span>
                 <input value={displayName} onChange={(event) => setDisplayName(event.target.value)} className={inputClass} placeholder="Full name" autoComplete="off" />
               </label>
+              <label className="block sm:col-span-2">
+                <span className={labelClass}>Email <span className="font-semibold normal-case tracking-normal text-ink-3">(optional)</span></span>
+                <input value={email} onChange={(event) => setEmail(event.target.value)} type="email" className={inputClass} placeholder="name@example.com" autoComplete="off" spellCheck={false} />
+                <span className="mt-1.5 block text-[10.5px] leading-relaxed text-ink-3">They can sign in with this email too, and use “Forgot password?” to get a reset code by email.</span>
+              </label>
               <label className="block">
                 <span className={labelClass}>Role</span>
                 <select value={role} onChange={(event) => changeRole(event.target.value)} className={inputClass}>
                   {roles.map((entry) => (
-                    <option key={entry.id} value={entry.id}>{entry.label}{entry.primary ? '' : ' (extended)'}</option>
+                    <option key={entry.id} value={entry.id}>{entry.label}</option>
                   ))}
                 </select>
                 {roleInfo && <span className="mt-1.5 block text-[10.5px] leading-relaxed text-ink-3">{roleInfo.summary}</span>}
@@ -179,12 +197,12 @@ function UserFormDialog({ open, onClose, user, roles, departmentOptions, project
 
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="block">
-                <span className={labelClass}>{editing ? 'Reset password' : 'Password'}</span>
+                <span className={labelClass}>{editing ? 'Set a new password' : 'Password'}</span>
                 <span className="relative block">
-                  <input value={password} onChange={(event) => setPassword(event.target.value)} type={showPassword ? 'text' : 'password'} className={cn(inputClass, 'pr-16')} placeholder={editing ? 'Leave blank to keep current' : 'At least 8 characters'} autoComplete="new-password" />
-                  <button type="button" onClick={() => setShowPassword((current) => !current)} className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg px-2 py-1 text-[10.5px] font-bold text-ink-2 hover:bg-surface-3 hover:text-ink">{showPassword ? 'Hide' : 'Show'}</button>
+                  <input value={password} onChange={(event) => setPassword(event.target.value)} type={showPassword ? 'text' : 'password'} className={cn(inputClass, 'pr-16')} placeholder={editing ? 'Leave blank to keep the current one' : 'At least 8 characters'} autoComplete="new-password" />
+                  <button type="button" onClick={() => setShowPassword((current) => !current)} className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg px-2 py-1 text-[10.5px] font-bold text-ink-2 hover:bg-surface-3 hover:text-ink" aria-label={showPassword ? 'Hide password' : 'Show password'}>{showPassword ? 'Hide' : 'Show'}</button>
                 </span>
-                <span className="mt-1.5 flex items-center gap-1 text-[10.5px] text-ink-3"><KeyRound size={11} />Stored as a salted scrypt hash, never in plain text.</span>
+                <span className="mt-1.5 flex items-start gap-1 text-[10.5px] leading-relaxed text-ink-3"><KeyRound size={11} className="mt-0.5 shrink-0" />{editing ? 'At least 8 characters, with letters and numbers. A new password signs them out on other devices.' : 'At least 8 characters, with letters and numbers.'}</span>
               </label>
               {editing && (
                 <div>
@@ -193,7 +211,7 @@ function UserFormDialog({ open, onClose, user, roles, departmentOptions, project
                     <input type="checkbox" checked={active} onChange={(event) => setActive(event.target.checked)} className="size-4 accent-[var(--gold-bright)]" />
                     Active — can sign in and use assigned registers
                   </label>
-                  <span className="mt-1.5 block text-[10.5px] leading-relaxed text-ink-3">Deactivating an account immediately ends its sessions and blocks sign-in.</span>
+                  <span className="mt-1.5 block text-[10.5px] leading-relaxed text-ink-3">Switching an account off signs the person out at once and blocks sign-in.</span>
                 </div>
               )}
             </div>
@@ -218,8 +236,10 @@ export function UsersPage() {
   const [deptFilter, setDeptFilter] = useState('all')
   const [dialogOpen, setDialogOpen] = useState(false)
   const [editingUser, setEditingUser] = useState<UserAccount | null>(null)
+  const [tab, setTab] = useState<'people' | 'codes'>('people')
 
   const usersQuery = useQuery({ queryKey: ['users'], queryFn: ({ signal }) => getUsers(signal), enabled: canManage, staleTime: 15000 })
+  const mail = usersQuery.data?.email
   const rolesQuery = useQuery({ queryKey: ['roles'], queryFn: ({ signal }) => getRoles(signal), enabled: canManage, staleTime: 300000 })
   const departmentsQuery = useQuery({ queryKey: ['departments'], queryFn: ({ signal }) => getDepartments(signal), enabled: canManage, staleTime: 300000 })
 
@@ -244,7 +264,7 @@ export function UsersPage() {
       if (roleFilter !== 'all' && user.role !== roleFilter) return false
       if (deptFilter !== 'all' && user.department !== deptFilter) return false
       if (!q) return true
-      return [user.name, user.username, user.roleLabel, user.departmentLabel, user.phone].some((value) => value?.toLowerCase().includes(q))
+      return [user.name, user.username, user.email, user.roleLabel, user.departmentLabel, user.phone].some((value) => value?.toLowerCase().includes(q))
     })
   }, [users, search, roleFilter, deptFilter])
 
@@ -252,6 +272,7 @@ export function UsersPage() {
     total: users.length,
     active: users.filter((user) => user.active).length,
     withPhone: users.filter((user) => Boolean(user.phone)).length,
+    withEmail: users.filter((user) => Boolean(user.email)).length,
     departments: new Set(users.map((user) => user.department)).size,
   }), [users])
 
@@ -260,7 +281,7 @@ export function UsersPage() {
   const onSaved = (user: UserAccount, created: boolean) => {
     setDialogOpen(false)
     setEditingUser(null)
-    toast.success(created ? `${user.name} can now sign in` : `${user.name} updated`, created ? `${user.roleLabel} · ${user.departmentLabel}${user.phone ? ` · WhatsApp ${user.phone}` : ''}` : 'Role, project scope and status changes apply to new requests immediately.')
+    toast.success(created ? `${user.name} can now sign in` : `${user.name} updated`, created ? `${user.roleLabel} · ${user.departmentLabel}${user.phone ? ` · WhatsApp ${user.phone}` : ''}` : 'The changes apply straight away.')
     void queryClient.invalidateQueries({ queryKey: ['users'] })
     void queryClient.invalidateQueries({ queryKey: ['department-summary'] })
     void queryClient.invalidateQueries({ queryKey: ['audit'] })
@@ -269,9 +290,9 @@ export function UsersPage() {
   if (!canManage) {
     return (
       <div className="space-y-5">
-        <PageHeader eyebrow="Administration · Users & Access" title="Users & Departments" description="Create and manage department accounts, roles, project assignments and WhatsApp phone links." />
+        <PageHeader eyebrow="Administration · Users & Access" title="Users & Access" description="Accounts, roles, project access and access codes for your team." />
         <div className="surface">
-          <EmptyState icon={<ShieldCheck size={22} />} title="Administrator access required" description="Only Organization Admin and Project Admin roles can view or manage user accounts. Contact your administrator if you need a new account or a scope change. Your current role permissions are listed under User Permissions." action={<Button variant="secondary" size="sm" onClick={() => navigate('user-permissions')}>View role policy</Button>} />
+          <EmptyState icon={<ShieldCheck size={22} />} title="Only the organization admin can open this page" description="Ask your organization admin if you need a new account, a password reset or access to another project. You can see what your own role can do under User Permissions." action={<Button variant="secondary" size="sm" onClick={() => navigate('user-permissions')}>See my permissions</Button>} />
         </div>
       </div>
     )
@@ -281,11 +302,12 @@ export function UsersPage() {
     <div className="space-y-5">
       <PageHeader
         eyebrow="Administration · Users & Access"
-        title="Users & Departments"
-        description="Department accounts with server-enforced roles, project scope and optional WhatsApp phone numbers. Sign-ins, scope changes and password resets are recorded in the audit trail."
+        title="Users & Access"
+        description="Accounts, roles and project access for your team. Sign-ins, changes and password resets are kept in the audit trail. Only the organization admin can manage this page."
         actions={
           <>
             <Button variant="secondary" size="sm" icon={<RefreshCw size={13} className={usersQuery.isFetching ? 'animate-spin' : ''} />} onClick={() => { void usersQuery.refetch() }}>Refresh</Button>
+            <Button variant="secondary" size="sm" icon={<Ticket size={14} />} onClick={() => setTab('codes')}>Access codes</Button>
             <Button variant="primary" size="sm" icon={<Plus size={14} />} onClick={openCreate}>Add user</Button>
           </>
         }
@@ -293,16 +315,36 @@ export function UsersPage() {
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <KpiCard label="Total accounts" value={stats.total} icon={<Users size={16} />} tone="gold" hint={`${stats.departments} department${stats.departments === 1 ? '' : 's'}`} loading={usersQuery.isLoading} />
-        <KpiCard label="Active accounts" value={stats.active} icon={<UserCheck size={16} />} tone="success" hint={`${stats.total - stats.active} deactivated`} loading={usersQuery.isLoading} />
-        <KpiCard label="WhatsApp-linked phones" value={stats.withPhone} icon={<KeyRound size={16} />} tone="info" hint="Can message the webhook as themselves" loading={usersQuery.isLoading} />
-        <KpiCard label="Roles available" value={roles.length || '—'} icon={<ShieldCheck size={16} />} tone="violet" hint="Defined on the API server" loading={rolesQuery.isLoading} />
+        <KpiCard label="Active accounts" value={stats.active} icon={<UserCheck size={16} />} tone="success" hint={`${stats.total - stats.active} switched off`} loading={usersQuery.isLoading} />
+        <KpiCard label="With email" value={stats.withEmail} icon={<Mail size={16} />} tone="info" hint="Can reset their own password" loading={usersQuery.isLoading} />
+        <KpiCard label="WhatsApp-linked phones" value={stats.withPhone} icon={<KeyRound size={16} />} tone="violet" hint="Can use SENTRAVA on WhatsApp" loading={usersQuery.isLoading} />
       </div>
 
+      {mail && (
+        <div className={cn('flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border px-3.5 py-2.5 text-[12px]', mail.enabled ? 'border-success/30 bg-success-soft' : 'border-warning/30 bg-warning-soft')} role="status">
+          {mail.enabled ? <MailCheck size={15} className="shrink-0 text-success" aria-hidden="true" /> : <MailWarning size={15} className="shrink-0 text-warning" aria-hidden="true" />}
+          <span className="font-bold text-ink">{mail.enabled ? `Email is set up${mail.provider ? ` (${mail.provider})` : ''}` : 'Email is not set up yet'}</span>
+          <span className="text-ink-2">{mail.enabled
+            ? 'People with an email can reset their own password, and access codes can be emailed.'
+            : 'Forgot-password codes cannot be emailed. Set new passwords here with Edit, and share access codes by phone or WhatsApp.'}</span>
+        </div>
+      )}
+
+      <Tabs
+        value={tab}
+        onValueChange={(id) => setTab(id === 'codes' ? 'codes' : 'people')}
+        tabs={[{ id: 'people', label: 'People', icon: <Users size={13} />, count: users.length }, { id: 'codes', label: 'Access codes', icon: <Ticket size={13} /> }]}
+        className="w-fit"
+      />
+
+      {tab === 'codes' && <AccessCodesPanel projects={projects} />}
+
+      {tab === 'people' && (
       <section className="surface overflow-hidden">
         <div className="flex flex-wrap items-center gap-2 border-b border-line-soft px-4 py-3 sm:px-5">
           <div className="relative min-w-[200px] flex-1">
             <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-3" />
-            <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search name, username, role, phone…" className="field h-9 w-full pl-8" aria-label="Search users" />
+            <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search name, username, email, phone…" className="field h-9 w-full pl-8" aria-label="Search users" />
           </div>
           <select value={roleFilter} onChange={(event) => setRoleFilter(event.target.value)} className="field h-9 w-auto min-w-[150px]" aria-label="Filter by role">
             <option value="all">All roles</option>
@@ -348,6 +390,7 @@ export function UsersPage() {
                             {!user.active && <Badge tone="neutral">Deactivated</Badge>}
                           </div>
                           <div className="truncate font-mono text-[10.5px] text-ink-3">{user.username}{user.lastLoginAt ? ` · last signed in ${formatRelative(user.lastLoginAt)}` : ' · never signed in'}</div>
+                          <div className="truncate text-[10.5px] text-ink-3">{user.email ? user.email : 'No email'}</div>
                         </div>
                       </div>
                       <div className="min-w-0 md:pr-2">
@@ -370,18 +413,19 @@ export function UsersPage() {
             )}
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line-soft px-4 py-2.5 text-[10.5px] text-ink-3 sm:px-5">
               <span>Showing {filtered.length} of {users.length} accounts</span>
-              <span>Passwords are hashed with scrypt and never returned by the API.</span>
+              <span>Passwords are stored securely and are never shown, not even to admins.</span>
             </div>
           </>
         )}
       </section>
+      )}
 
-      {roles.length > 0 && (
+      {tab === 'people' && roles.length > 0 && (
         <section className="surface overflow-hidden">
           <div className="border-b border-line-soft px-4 py-3 sm:px-5">
             <div className="eyebrow">Role reference</div>
             <h2 className="mt-0.5 font-display text-[15px] font-semibold tracking-tight text-ink">Standard department roles</h2>
-            <p className="mt-1 text-[11.5px] leading-relaxed text-ink-2">Assigned on the API server. Each role unlocks a fixed set of registers and actions; adjust a user’s role here or inspect the full policy on User Permissions.</p>
+            <p className="mt-1 text-[11.5px] leading-relaxed text-ink-2">Each role opens a fixed set of registers and actions. Change a person’s role with Edit, or see everything a role can do under User Permissions.</p>
           </div>
           <div className="grid gap-px bg-line-soft sm:grid-cols-2 xl:grid-cols-4">
             {roles.filter((entry) => entry.primary).map((entry) => (
@@ -390,7 +434,6 @@ export function UsersPage() {
                   <span className="text-[12px] font-bold text-ink">{entry.label}</span>
                   {entry.id === context?.role && <Badge tone="gold">Your role</Badge>}
                 </div>
-                <div className="mt-0.5 font-mono text-[9.5px] font-semibold text-ink-3">{entry.id}</div>
                 <p className="mt-1.5 text-[10.5px] leading-relaxed text-ink-2">{entry.summary}</p>
               </div>
             ))}

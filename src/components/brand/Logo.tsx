@@ -44,7 +44,7 @@ export function BrandLockup({ compact = false, light = false, size = 34, subtitl
   )
 }
 
-export function BrandedLoader({ label = 'Preparing your safety command centre', sublabel = 'Connecting to the local SQLite workspace' }: { label?: string; sublabel?: string }) {
+export function BrandedLoader({ label = 'Preparing your safety command centre', sublabel = 'Loading SENTRAVA…' }: { label?: string; sublabel?: string }) {
   return (
     <div className="fixed inset-0 z-[100] grid place-items-center overflow-hidden bg-[#F2F1FA] text-[#1F2438]" role="status" aria-live="polite">
       <div className="pointer-events-none absolute inset-0 blueprint-grid opacity-40" />

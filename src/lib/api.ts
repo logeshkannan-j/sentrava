@@ -1,11 +1,15 @@
 import type {
   AiMessage, AiStatus, ApiContext, AuditEvent, AuthMeResponse, Conversation, ConversationSummary, CreateRecordInput, CreateUserInput, DashboardData,
-  DemoAccount, DepartmentCatalogEntry, DepartmentSummaryResponse, GateData, GateEvent, GateScan, IdCardControlListResponse, IdCardControlRow,
+  DatabaseBackupInfo, DatabaseBackupList, DemoAccount, DepartmentCatalogEntry, DepartmentSummaryResponse, GateData, GateEvent, GateScan, IdCardControlListResponse, IdCardControlRow,
   InductionDocument, InductionDocumentsResponse, InductionReviewStatus, InductionUploadInput, LegalDocument, LegalDocumentsResponse, LegalDocumentInput,
   LoginResponse, MonthlyReportsResponse, NotificationRow, OrgSettings, OverviewData, ProjectSummary, RecordListResponse, RecordRow, RecordUpdateInput, RoleCatalogEntry,
   SecurityTeamInput, SecurityTeamListResponse, SecurityTeamMember, StaffInput, StaffListResponse, StaffMember, StaffMovement, SystemInfo,
   TransitionInput, UpdateUserInput, UploadFileInput, UserAccount, WhatsAppHealth, WhatsAppSendResponse, WhatsAppStatus, WorkflowEvent,
 } from './types'
+import type {
+  AccessCode, AccessCodesResponse, ActivationStartResponse, AuthOptions, CreateAccessCodeInput, ForgotPasswordResponse, MailStatus,
+} from './types'
+import type { RecordWorkflow } from './workflow-types'
 
 const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL ?? '/api').replace(/\/+$/, '')
 const STORAGE_KEY = 'sentrava.projectId'
@@ -55,7 +59,7 @@ interface RequestOptions extends RequestInit {
   projectId?: string
 }
 
-async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const { projectId, ...init } = options
   const headers = new Headers(init.headers ?? {})
   if (!headers.has('x-project-id')) headers.set('x-project-id', projectId ?? activeProjectId)
@@ -70,7 +74,7 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
     })
   } catch (error) {
     if ((error as Error)?.name === 'AbortError') throw error
-    throw new ApiError('The SENTRAVA API is unavailable. Start it with "npm run dev:full" and try again.', 0)
+    throw new ApiError("SENTRAVA's server is unavailable or did not respond. Check your connection and try again.", 0)
   }
 
   const raw = await response.text()
@@ -85,7 +89,7 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
     let message = typeof object?.error === 'string' ? object.error : ''
     if (!message) {
       message = [502, 503, 504].includes(response.status) || response.status === 500
-        ? 'The local API is unavailable or did not respond. Make sure "npm run dev:full" is running.'
+        ? "SENTRAVA's server is unavailable or did not respond. Check your connection and try again."
         : `The request could not be completed (HTTP ${response.status}).`
     }
     if (details.length) message = `${message} ${details.join(' ')}`
@@ -97,6 +101,8 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
   }
   return payload as T
 }
+/** The shared request helper (session, active project and error handling) for feature modules such as src/lib/id-cards.ts. */
+export const apiRequest = request
 
 // ---------- Authentication & session ----------
 
@@ -122,6 +128,46 @@ export function getDemoAccounts(signal?: AbortSignal) {
   return request<{ accounts: DemoAccount[]; visible: boolean; signIn?: boolean }>('/auth/demo-accounts', { signal })
 }
 
+// ---------- Forgot password, account activation, first-time guide ----------
+
+export const getAuthOptions = (signal?: AbortSignal) => request<AuthOptions>('/auth/options', { signal })
+
+export const requestPasswordReset = (identifier: string) =>
+  request<ForgotPasswordResponse>('/auth/password/forgot', { method: 'POST', body: JSON.stringify({ identifier }) })
+
+/** Set a new password with the emailed code; signs in on success (other sessions of the account end). */
+export async function resetPassword(input: { identifier: string; code: string; password: string }) {
+  const result = await request<LoginResponse>('/auth/password/reset', { method: 'POST', body: JSON.stringify(input) })
+  setSessionToken(result.token)
+  return result
+}
+
+export const startActivation = (input: { code: string; email?: string }) =>
+  request<ActivationStartResponse>('/auth/activate/start', { method: 'POST', body: JSON.stringify(input) })
+
+export const verifyActivationEmail = (input: { code: string; email: string; verificationCode: string }) =>
+  request<{ ok: true }>('/auth/activate/verify', { method: 'POST', body: JSON.stringify(input) })
+
+/** Create the account an access code allows and sign in. */
+export async function completeActivation(input: { code: string; email?: string; verificationCode?: string; username: string; password: string }) {
+  const result = await request<LoginResponse>('/auth/activate/complete', { method: 'POST', body: JSON.stringify(input) })
+  setSessionToken(result.token)
+  return result
+}
+
+export const saveTourProgress = (done: boolean) =>
+  request<{ saved: boolean; tourCompletedAt: string | null }>('/me/tour', { method: 'POST', body: JSON.stringify({ done }) })
+
+// ---------- Site access codes (organization admin) ----------
+
+export const getAccessCodes = (signal?: AbortSignal) => request<AccessCodesResponse>('/access-codes', { signal })
+export const createAccessCode = (input: CreateAccessCodeInput) =>
+  request<{ code: AccessCode; emailed: boolean; emailError: string | null }>('/access-codes', { method: 'POST', body: JSON.stringify(input) })
+export const revokeAccessCode = (id: string) =>
+  request<{ code: AccessCode }>(`/access-codes/${encodeURIComponent(id)}/revoke`, { method: 'POST' })
+export const emailAccessCode = (id: string, appUrl: string) =>
+  request<{ code: AccessCode; emailed: true }>(`/access-codes/${encodeURIComponent(id)}/email`, { method: 'POST', body: JSON.stringify({ appUrl }) })
+
 // ---------- Roles, departments, users ----------
 
 export const getRoles = (signal?: AbortSignal) => request<{ roles: RoleCatalogEntry[] }>('/roles', { signal })
@@ -133,7 +179,7 @@ export function getDepartmentSummary(department?: string, signal?: AbortSignal) 
   return request<DepartmentSummaryResponse>(`/departments/summary${query}`, { signal })
 }
 
-export const getUsers = (signal?: AbortSignal) => request<{ users: UserAccount[] }>('/users', { signal })
+export const getUsers = (signal?: AbortSignal) => request<{ users: UserAccount[]; email?: MailStatus }>('/users', { signal })
 export const createUser = (input: CreateUserInput) =>
   request<{ user: UserAccount }>('/users', { method: 'POST', body: JSON.stringify(input) })
 export const updateUser = (id: string, input: UpdateUserInput) =>
@@ -197,6 +243,10 @@ export const transitionRecord = (id: string, input: TransitionInput) =>
 export const getWorkflowHistory = (id: string, signal?: AbortSignal) =>
   request<{ events: WorkflowEvent[] }>(`/records/${encodeURIComponent(id)}/history`, { signal })
 
+/** Steps, procedure, next actions and history for one record. */
+export const getRecordWorkflow = (id: string, signal?: AbortSignal) =>
+  request<{ workflow: RecordWorkflow }>(`/records/${encodeURIComponent(id)}/workflow`, { signal })
+
 export const gateScan = (body: { code: string; logDenied?: boolean; gate?: string; direction?: string }) =>
   request<GateScan>('/gate/scan', { method: 'POST', body: JSON.stringify(body) })
 
@@ -216,8 +266,32 @@ export const markNotificationsRead = (id?: string) =>
 
 export const getAudit = (signal?: AbortSignal) => request<{ events: AuditEvent[]; gateEvents: GateEvent[] }>('/audit', { signal })
 export const getSystem = (signal?: AbortSignal) => request<SystemInfo>('/system', { signal })
+export const getBackups = (signal?: AbortSignal) => request<DatabaseBackupList>('/system/backups', { signal })
+export const createBackup = () => request<{ backup: DatabaseBackupInfo }>('/system/backup', { method: 'POST' })
+
+/** Download a stored database snapshot (cloud copy first, local snapshot fallback) using the session token. */
+export async function downloadBackup(fileName: string) {
+  const headers = new Headers()
+  headers.set('x-project-id', activeProjectId)
+  if (sessionToken) headers.set('authorization', `Bearer ${sessionToken}`)
+  let response: Response
+  try {
+    response = await fetch(`${apiBaseUrl}/system/backups/${encodeURIComponent(fileName)}/download`, { headers, credentials: 'same-origin' })
+  } catch {
+    throw new ApiError("SENTRAVA's server is unavailable or did not respond. Check your connection and try again.", 0)
+  }
+  if (!response.ok) {
+    let payload: Record<string, unknown> | null = null
+    try { payload = await response.json() as Record<string, unknown> } catch { payload = null }
+    if (response.status === 401 && sessionToken) unauthorizedHandler?.()
+    const message = typeof payload?.error === 'string' ? payload.error : `The backup could not be downloaded (HTTP ${response.status}).`
+    throw new ApiError(message, response.status)
+  }
+  saveBlob(await response.blob(), fileName)
+}
 
 export const getSettings = (signal?: AbortSignal) => request<{ settings: OrgSettings }>('/settings', { signal })
+export const getMonthlyReports = (signal?: AbortSignal) => request<MonthlyReportsResponse>('/monthly-reports', { signal })
 export const updateSettings = (input: Partial<OrgSettings>) =>
   request<{ settings: OrgSettings }>('/settings', { method: 'PATCH', body: JSON.stringify(input) })
 
@@ -241,7 +315,6 @@ export interface StaffQuery {
   month?: string
 }
 
-export const getMonthlyReports = (signal?: AbortSignal) => request<MonthlyReportsResponse>('/monthly-reports', { signal })
 export const getStaff = (params: StaffQuery = {}, signal?: AbortSignal) =>
   request<StaffListResponse>(withQuery('/staff', { ...params }), { signal })
 
@@ -359,7 +432,7 @@ async function fetchAttachmentBlob(id: string, disposition: 'inline' | 'attachme
   try {
     response = await fetch(`${apiBaseUrl}/attachments/${encodeURIComponent(id)}/download?disposition=${disposition}`, { headers, credentials: 'same-origin' })
   } catch {
-    throw new ApiError('The SENTRAVA API is unavailable. Start it with "npm run dev:full" and try again.', 0)
+    throw new ApiError("SENTRAVA's server is unavailable or did not respond. Check your connection and try again.", 0)
   }
   if (!response.ok) {
     let payload: Record<string, unknown> | null = null

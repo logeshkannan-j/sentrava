@@ -10,8 +10,10 @@ import { cn, formatDate, formatDateTime, formatRelative, todayISO, type Tone } f
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog'
 import { KpiCard } from '../components/ui/kpi-card'
 import { Badge, Button, PageHeader } from '../components/ui/primitives'
-import { Avatar, EmptyState, ErrorState, InlineAlert, Skeleton } from '../components/ui/states'
+import { EmptyState, ErrorState, InlineAlert, Skeleton } from '../components/ui/states'
 import { useToast } from '../components/ui/toast'
+import { PersonAvatar, PersonPhotoPanel } from '../components/idcards/PersonPhoto'
+import { usePhotoIndex, type PhotoIndex } from '../lib/id-cards'
 import {
   ErrorList, FilterChip, SelectField, TextAreaField, TextField, formInputClass, formLabelClass, useDebouncedValue,
 } from '../components/workforce/shared'
@@ -67,7 +69,7 @@ function formFromStaff(staff: StaffMember): StaffFormState {
   }
 }
 
-function StaffFormDialog({ editing, onClose, onSaved }: { editing: StaffMember | null; onClose: () => void; onSaved: (staff: StaffMember, created: boolean) => void }) {
+function StaffFormDialog({ editing, onClose, onSaved, photoIndex, justAdded = false }: { editing: StaffMember | null; onClose: () => void; onSaved: (staff: StaffMember, created: boolean) => void; photoIndex?: PhotoIndex; justAdded?: boolean }) {
   const [form, setForm] = useState<StaffFormState>(() => (editing ? formFromStaff(editing) : emptyStaffForm('employee')))
   const [issues, setIssues] = useState<string[]>([])
   const [saving, setSaving] = useState(false)
@@ -116,6 +118,12 @@ function StaffFormDialog({ editing, onClose, onSaved }: { editing: StaffMember |
             </DialogDescription>
           </DialogHeader>
           <DialogBody className="space-y-4">
+            {editing && justAdded && <InlineAlert tone="success" title={`${editing.name} was added`}>Add a photo now, or close this window and add it later.</InlineAlert>}
+            {editing && (
+              <div className="rounded-xl border border-line-soft bg-surface-2/40 p-3">
+                <PersonPhotoPanel type="staff" id={editing.id} name={editing.name} code={editing.code} index={photoIndex} canEdit projectId={editing.projectId} />
+              </div>
+            )}
             {!editing && (
               <fieldset>
                 <legend className={formLabelClass}>Staff type</legend>
@@ -245,8 +253,9 @@ function MovementDialog({ target, onClose, onDone }: {
 
 // ---------- Staff card ----------
 
-function StaffCard({ member, canManage, canRecord, busy, expanded, onToggleHistory, onCheck, onEdit, onDelete }: {
+function StaffCard({ member, canManage, canRecord, busy, expanded, onToggleHistory, onCheck, onEdit, onDelete, photoIndex }: {
   member: StaffMember
+  photoIndex: PhotoIndex | undefined
   canManage: boolean
   canRecord: boolean
   busy: boolean
@@ -261,7 +270,7 @@ function StaffCard({ member, canManage, canRecord, busy, expanded, onToggleHisto
   return (
     <article className="surface flex flex-col p-4" aria-label={`${member.name} · ${member.code}`}>
       <div className="flex items-start gap-3">
-        <Avatar name={member.name} size="md" />
+        <PersonAvatar type="staff" id={member.id} name={member.name} index={photoIndex} size="lg" />
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5">
             <h3 className="text-[13.5px] font-bold leading-tight text-ink">{member.name}</h3>
@@ -370,7 +379,8 @@ export function StaffDirectoryPage() {
   const [year, setYear] = useState('')
   const [month, setMonth] = useState('')
   const [expandedId, setExpandedId] = useState<string | null>(null)
-  const [dialog, setDialog] = useState<{ editing: StaffMember | null } | null>(null)
+  const [dialog, setDialog] = useState<{ editing: StaffMember | null; justAdded?: boolean } | null>(null)
+  const { data: photoIndex } = usePhotoIndex()
   const [movementTarget, setMovementTarget] = useState<{ staff: StaffMember; direction: 'IN' | 'OUT' } | null>(null)
   const [deleting, setDeleting] = useState<StaffMember | null>(null)
   const [deleteBusy, setDeleteBusy] = useState(false)
@@ -406,7 +416,8 @@ export function StaffDirectoryPage() {
   }
 
   const onSaved = (member: StaffMember, created: boolean) => {
-    setDialog(null)
+    // A new person stays open so a photo can be added straight away.
+    setDialog(created ? { editing: member, justAdded: true } : null)
     invalidate()
     toast.success(created ? `${member.name} added to the staff directory` : `${member.name} updated`, `${member.code} · ${member.staffType === 'contractor' ? 'Contractor' : 'Employee'} · ${member.status === 'In' ? 'IN now' : member.status === 'Out' ? 'OUT' : 'Inactive'}`)
   }
@@ -549,6 +560,7 @@ export function StaffDirectoryPage() {
             <StaffCard
               key={member.id}
               member={member}
+              photoIndex={photoIndex}
               canManage={canManage}
               canRecord={canRecord}
               busy={false}
@@ -562,7 +574,7 @@ export function StaffDirectoryPage() {
         </div>
       )}
 
-      {dialog && <StaffFormDialog editing={dialog.editing} onClose={() => setDialog(null)} onSaved={onSaved} />}
+      {dialog && <StaffFormDialog key={dialog.editing?.id ?? 'new'} editing={dialog.editing} justAdded={dialog.justAdded} photoIndex={photoIndex} onClose={() => setDialog(null)} onSaved={onSaved} />}
       {movementTarget && <MovementDialog target={movementTarget} onClose={() => setMovementTarget(null)} onDone={onMovementDone} />}
 
       <Dialog open={Boolean(deleting)} onOpenChange={(open) => { if (!open && !deleteBusy) setDeleting(null) }}>

@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { cn, initials } from '../../lib/utils'
 
 const palettes = [
@@ -17,8 +18,10 @@ function hashName(name: string) {
 
 export function WorkerPortrait({ name, code = '', photoUrl, className, rounded = 'xl' }: { name: string; code?: string; photoUrl?: string; className?: string; rounded?: 'xl' | 'full' | 'lg' }) {
   const radius = rounded === 'full' ? 'rounded-full' : rounded === 'lg' ? 'rounded-lg' : 'rounded-xl'
-  if (photoUrl) {
-    return <img src={photoUrl} alt={`${name} photograph`} className={cn('object-cover', radius, className)} />
+  // A photo that cannot be loaded falls back to the initials portrait.
+  const [failedUrl, setFailedUrl] = useState('')
+  if (photoUrl && photoUrl !== failedUrl) {
+    return <img src={photoUrl} alt={`${name} photograph`} className={cn('object-cover', radius, className)} onError={() => setFailedUrl(photoUrl)} draggable={false} />
   }
   const [dark, mid, accent] = palettes[hashName(name || code) % palettes.length]
   const seed = hashName(name + code)

@@ -13,8 +13,16 @@ import { areaTip, buildTips, greetingTip, pageTip, pickTip, type BiggieTip, type
 const POSITION_KEY = 'sentrava.biggie.fromRight'
 const MUTE_KEY = 'sentrava.biggie.tipsMutedUntil'
 const SEEN_KEY = 'sentrava.biggie.seenTips'
+/** Set once Biggie has spoken up by himself this session: he does that at most once. */
+const AUTO_KEY = 'sentrava.biggie.autoTipShown'
 const EDGE = 8
 const BUBBLE_WIDTH = 288
+/** Large screens get the standing figure; smaller ones a round avatar button. Matches Tailwind `lg`. */
+const DESKTOP_MIN = 1024
+const STAGE_WIDTH = 124
+const STAGE_HEIGHT = 154
+/** Pages where Biggie stays out of the way: the gate scanner and the worker sign-up form. */
+const HIDDEN_ON = new Set(['worker-entry', 'worker-registration'])
 /** How long Biggie keeps looking at a spot that was tapped. */
 const LOOK_MS = 2600
 /** At most one question about a tapped section every this often. */
@@ -24,7 +32,7 @@ const INSIGHT_FIRST_MS = 75_000
 const INSIGHT_MIN_MS = 150_000
 const INSIGHT_SPREAD_MS = 90_000
 /** A suggestion stays up this long unless the pointer or focus is on it. */
-const TIP_SHOW_MS = 20_000
+const TIP_SHOW_MS = 7_000
 
 type Point = { x: number; y: number }
 
@@ -71,6 +79,21 @@ function mainContentPoint(): Point {
   return { x: rect.left + rect.width * 0.42, y: Math.max(rect.top + 80, window.innerHeight * 0.32) }
 }
 
+/** Width of the fixed sidebar on large screens (on smaller ones it slides over the page instead). */
+function sidebarWidth(): number {
+  if (window.innerWidth < DESKTOP_MIN) return 0
+  const root = document.querySelector('.app-shell-root')
+  const value = root ? Number.parseFloat(window.getComputedStyle(root).getPropertyValue('--sidebar-w')) : Number.NaN
+  return Number.isFinite(value) ? value : 0
+}
+
+/** Is something open on top of the page: a dialog, side sheet, the guided tour or the phone menu? */
+function pageCovered(): boolean {
+  const layers = Array.from(document.querySelectorAll('[role="dialog"], [role="alertdialog"], [aria-modal="true"]'))
+  if (layers.some((node) => !node.closest('[data-biggie]'))) return true
+  return Boolean(document.querySelector('.app-shell-root > button[aria-label="Close navigation"]'))
+}
+
 function readStorage(storage: 'local' | 'session', key: string): string | null {
   try {
     return (storage === 'local' ? window.localStorage : window.sessionStorage).getItem(key)
@@ -107,26 +130,28 @@ interface DragState {
 }
 
 /**
- * Biggie, SENTRAVA's on-screen safety assistant: the full 3D model standing in the bottom corner of every
- * page. He powers up when the app opens and greets you with the topics he can help with, follows your
- * cursor with his eyes, turns to look wherever you tap or click, and asks about what you are working on:
- * the page you open and the section you tap, using live project numbers where they help. Every question
- * comes with one-tap answers that open the chat. He can be dragged along the bottom of the screen, clicked
- * to open the chat, and silenced for a day with “Quiet today”.
+ * Biggie, SENTRAVA's on-screen safety assistant. On large screens the 3D model stands in the bottom corner:
+ * he powers up when the app opens, follows your cursor with his eyes and turns to look wherever you tap or
+ * click. He speaks up by himself at most once a session (a greeting, or a question about the page), and
+ * that suggestion closes on its own after a few seconds or when you change page. He can be dragged along
+ * the bottom of the screen, clicked to open the chat, and silenced for a day with “Quiet today”. On phones
+ * and tablets he is a small round button that opens the chat. He steps aside while a dialog, side sheet or
+ * the phone menu is open, and on the gate scanner and worker sign-up pages.
  */
 export function BiggieCompanion({ hidden = false }: { hidden?: boolean }) {
   const { openAI, navigate, projectId, aiFocus, context, activeNav } = useApp()
   const chatMood = useBiggieMood()
-  const desktop = useMediaQuery('(min-width: 1024px)')
+  const desktop = useMediaQuery(`(min-width: ${DESKTOP_MIN}px)`)
   const reducedMotion = useMediaQuery('(prefers-reduced-motion: reduce)')
-  const width = desktop ? 150 : 112
-  const height = desktop ? 186 : 140
+  const off = hidden || HIDDEN_ON.has(activeNav)
+  const width = STAGE_WIDTH
+  const height = STAGE_HEIGHT
 
   const dashboardQuery = useQuery({
     queryKey: ['dashboard', projectId],
     queryFn: ({ signal }) => getDashboard(signal),
     staleTime: 60_000,
-    enabled: !hidden,
+    enabled: !off && desktop,
   })
   const stats = dashboardQuery.data?.stats
   const name = context?.user?.name ?? context?.name ?? null
@@ -142,11 +167,15 @@ export function BiggieCompanion({ hidden = false }: { hidden?: boolean }) {
   const [bubbleLeft, setBubbleLeft] = useState(0)
   const [muted, setMuted] = useState(() => Number(readStorage('local', MUTE_KEY) ?? 0) > Date.now())
   const [ready, setReady] = useState(false)
-  // A hidden companion unmounts its 3D view; when it comes back it waits for the new first frame again.
-  const [wasHidden, setWasHidden] = useState(hidden)
-  if (hidden !== wasHidden) {
-    setWasHidden(hidden)
-    if (hidden) setReady(false)
+  // Something (a dialog, side sheet, tour or the phone menu) is open over the page.
+  const [covered, setCovered] = useState(false)
+  // Switching between the standing figure, the avatar button and nothing unmounts the 3D view; the
+  // standing figure then waits for its new first frame again.
+  const view = off ? 'off' : desktop ? 'stage' : 'avatar'
+  const [shownView, setShownView] = useState(view)
+  if (view !== shownView) {
+    setShownView(view)
+    setReady(false)
   }
 
   const containerRef = useRef<HTMLElement>(null)
@@ -154,9 +183,11 @@ export function BiggieCompanion({ hidden = false }: { hidden?: boolean }) {
   const tipRef = useRef<BiggieTip | null>(null)
   const hoverRef = useRef(false)
   const chatActiveRef = useRef(false)
+  const coveredRef = useRef(false)
   const motion = useRef({
-    x: 0, dy: 0, busy: false, actionTimer: 0, lookTimer: 0, shown: 0, placed: false, lastAreaAt: 0,
-    seen: new Set<string>(), drag: null as DragState | null, suppressClick: false,
+    x: 0, dy: 0, fromRight: 12, busy: false, actionTimer: 0, lookTimer: 0, shown: 0, placed: false, lastAreaAt: 0,
+    seen: new Set<string>(), drag: null as DragState | null, suppressClick: false, autoShown: false,
+    reposition: null as (() => void) | null,
   })
 
   const chatActive = chatMood !== 'idle' && chatMood !== 'blink'
@@ -166,15 +197,23 @@ export function BiggieCompanion({ hidden = false }: { hidden?: boolean }) {
   useEffect(() => { tipRef.current = tip }, [tip])
   useEffect(() => { chatActiveRef.current = chatActive }, [chatActive])
 
-  const maxX = useCallback(() => Math.max(EDGE, window.innerWidth - width - EDGE), [width])
+  /** Keep Biggie on screen and clear of the sidebar. */
+  const clampX = useCallback((x: number) => {
+    const max = Math.max(EDGE, window.innerWidth - width - EDGE)
+    const min = Math.min(max, EDGE + sidebarWidth())
+    return Math.min(max, Math.max(min, x))
+  }, [width])
 
   const place = useCallback(() => {
     const node = containerRef.current
     if (node) node.style.transform = `translate3d(${Math.round(motion.current.x)}px, ${Math.round(motion.current.dy)}px, 0)`
   }, [])
 
+  // His place is kept as a distance from the right edge, so he returns to it when the window grows again.
   const savePosition = useCallback(() => {
-    writeStorage('local', POSITION_KEY, String(Math.round(window.innerWidth - motion.current.x - width)))
+    const state = motion.current
+    state.fromRight = Math.max(0, Math.round(window.innerWidth - state.x - width))
+    writeStorage('local', POSITION_KEY, String(state.fromRight))
   }, [width])
 
   /** Play a mood for a while, then settle back to idle. */
@@ -206,26 +245,30 @@ export function BiggieCompanion({ hidden = false }: { hidden?: boolean }) {
     return { key: nav.key, label: nav.label, kind: nav.kind, group: nav.group }
   }, [])
 
-  // Start where the person last left Biggie (bottom-right the first time) and stay on screen when resized.
+  // Start where the person last left Biggie (bottom-right the first time). Whenever the window or the
+  // sidebar changes size, work his spot out again from that distance to the right edge.
   useLayoutEffect(() => {
-    if (hidden) return
+    if (off || !desktop) return
     const state = motion.current
     if (!state.placed) {
       const stored = readStorage('local', POSITION_KEY)
-      const fromRight = stored !== null && Number.isFinite(Number(stored)) ? Number(stored) : 12
-      state.x = Math.min(maxX(), Math.max(EDGE, window.innerWidth - width - fromRight))
+      if (stored !== null && Number.isFinite(Number(stored))) state.fromRight = Math.max(0, Number(stored))
       state.seen = new Set(readSeen())
       state.placed = true
     }
-    state.x = Math.min(maxX(), Math.max(EDGE, state.x))
-    place()
-    const onResize = () => {
-      state.x = Math.min(maxX(), Math.max(EDGE, state.x))
+    const reposition = () => {
+      if (state.drag) return
+      state.x = clampX(window.innerWidth - width - state.fromRight)
       place()
     }
-    window.addEventListener('resize', onResize)
-    return () => window.removeEventListener('resize', onResize)
-  }, [hidden, maxX, place, width])
+    reposition()
+    state.reposition = reposition
+    window.addEventListener('resize', reposition)
+    return () => {
+      window.removeEventListener('resize', reposition)
+      if (state.reposition === reposition) state.reposition = null
+    }
+  }, [off, desktop, clampX, place, width])
 
   const closeTip = useCallback(() => {
     setTip(null)
@@ -259,46 +302,91 @@ export function BiggieCompanion({ hidden = false }: { hidden?: boolean }) {
   }, [lookAt, reducedMotion, width])
 
   // Long-lived listeners and one-shot timers read the latest callbacks and settings from here.
-  const latest = useRef({ act, showTip, lookAt, pageInfo, muted, reducedMotion })
-  useEffect(() => { latest.current = { act, showTip, lookAt, pageInfo, muted, reducedMotion } })
+  const latest = useRef({ act, showTip, closeTip, lookAt, pageInfo, muted, reducedMotion })
+  useEffect(() => { latest.current = { act, showTip, closeTip, lookAt, pageInfo, muted, reducedMotion } })
 
   /** May Biggie start a new suggestion now? (He can still be finishing a wave.) */
   const canSpeak = () => {
     const state = motion.current
     return !latest.current.muted && !tipRef.current && !chatActiveRef.current && !state.drag && !document.hidden
-      && !document.querySelector('[aria-modal="true"]')
+      && !coveredRef.current && !pageCovered()
+  }
+
+  /** A suggestion nobody asked for: at most one a session, on large screens only, never over a dialog. */
+  const autoShow = (next: BiggieTip, focus: Point | null = null) => {
+    const state = motion.current
+    if (!canSpeak() || window.innerWidth < DESKTOP_MIN) return
+    if (state.autoShown || readStorage('session', AUTO_KEY)) return
+    state.autoShown = true
+    writeStorage('session', AUTO_KEY, '1')
+    latest.current.showTip(next, focus)
   }
 
   const askAboutPage = () => {
-    const { showTip: show, pageInfo: page } = latest.current
-    const next = pageTip(page(), tipInputs.current.stats)
-    if (next && !motion.current.seen.has(next.id)) show(next, next.mood === 'point' ? mainContentPoint() : null)
+    const next = pageTip(latest.current.pageInfo(), tipInputs.current.stats)
+    if (next && !motion.current.seen.has(next.id)) autoShow(next, next.mood === 'point' ? mainContentPoint() : null)
   }
 
-  // Entrance: once the first frame is drawn Biggie powers up and waves, then greets you (once per
-  // session) or asks about the page you are on.
+  // Watch for anything opening over the page (dialogs and sheets are added to <body>; the phone menu's
+  // backdrop and the sidebar width live on the app shell), and step aside while it is open.
   useEffect(() => {
-    if (hidden || !ready) return
+    if (off) return
+    const root = document.querySelector('.app-shell-root')
+    let frame = 0
+    const check = () => {
+      frame = 0
+      const next = pageCovered()
+      if (next !== coveredRef.current) {
+        coveredRef.current = next
+        setCovered(next)
+        if (next && tipRef.current) latest.current.closeTip()
+      }
+      motion.current.reposition?.()
+    }
+    const schedule = () => {
+      if (!frame) frame = window.requestAnimationFrame(check)
+    }
+    const observer = new MutationObserver(schedule)
+    observer.observe(document.body, { childList: true })
+    if (root) observer.observe(root, { childList: true, attributes: true, attributeFilter: ['style'] })
+    schedule()
+    return () => {
+      observer.disconnect()
+      window.cancelAnimationFrame(frame)
+    }
+  }, [off])
+
+  // Suggestions are for large screens only: close one if the window shrinks.
+  useEffect(() => {
+    if (!desktop && tipRef.current) latest.current.closeTip()
+  }, [desktop])
+
+  // Entrance: once the first frame is drawn Biggie powers up and waves, then greets you or asks about
+  // the page you are on (once a session, see autoShow).
+  useEffect(() => {
+    if (off || !ready) return
     const calm = latest.current.reducedMotion
     const timers = [
       window.setTimeout(() => latest.current.act(calm ? 'idle' : 'wave', 2200), calm ? 0 : 520),
       window.setTimeout(() => {
         if (!canSpeak()) return
         const greeting = greetingTip(tipInputs.current.name)
-        if (!motion.current.seen.has(greeting.id)) latest.current.showTip(greeting)
+        if (!motion.current.seen.has(greeting.id)) autoShow(greeting)
         else askAboutPage()
       }, calm ? 600 : 1900),
     ]
     return () => timers.forEach((timer) => window.clearTimeout(timer))
-    // canSpeak and askAboutPage only read refs, so they are not dependencies.
-  }, [hidden, ready])
+    // canSpeak, autoShow and askAboutPage only read refs, so they are not dependencies.
+  }, [off, ready])
 
-  // A new page: Biggie looks over at it, then asks about it (once per page per session).
+  // A new page: any open suggestion was about the old page, so it closes. Biggie looks over at the new
+  // page (and may ask about it, if he has not spoken up yet this session).
   const navRef = useRef(activeNav)
   useEffect(() => {
     if (navRef.current === activeNav) return
     navRef.current = activeNav
-    if (hidden || !ready) return
+    if (tipRef.current) latest.current.closeTip()
+    if (off || !ready) return
     const timers = [
       window.setTimeout(() => {
         if (!motion.current.drag && !tipRef.current) latest.current.lookAt(mainContentPoint(), 1800)
@@ -309,12 +397,12 @@ export function BiggieCompanion({ hidden = false }: { hidden?: boolean }) {
     ]
     return () => timers.forEach((timer) => window.clearTimeout(timer))
     // canSpeak and askAboutPage only read refs, so they are not dependencies.
-  }, [activeNav, hidden, ready])
+  }, [activeNav, off, ready])
 
   // Touch or click anywhere: Biggie turns to look at the spot. A tap (not a scroll) on a named section of
-  // the page also gets a question about that section, now and then.
+  // the page can also get a question about that section, if he has not spoken up yet this session.
   useEffect(() => {
-    if (hidden) return
+    if (off || !desktop) return
     const outside = (target: EventTarget | null) => !(target instanceof Element && target.closest('[data-biggie]'))
     const onPointerDown = (event: PointerEvent) => {
       if (event.button > 0 || !outside(event.target) || motion.current.drag) return
@@ -331,9 +419,7 @@ export function BiggieCompanion({ hidden = false }: { hidden?: boolean }) {
       if (state.seen.has(next.id)) return
       state.lastAreaAt = now
       const point = { x: event.clientX, y: event.clientY }
-      window.setTimeout(() => {
-        if (canSpeak()) latest.current.showTip(next, point)
-      }, 420)
+      window.setTimeout(() => autoShow(next, point), 420)
     }
     window.addEventListener('pointerdown', onPointerDown, { capture: true, passive: true })
     window.addEventListener('click', onClick, { capture: true, passive: true })
@@ -341,12 +427,12 @@ export function BiggieCompanion({ hidden = false }: { hidden?: boolean }) {
       window.removeEventListener('pointerdown', onPointerDown, { capture: true })
       window.removeEventListener('click', onClick, { capture: true })
     }
-    // canSpeak only reads refs, so it is not a dependency.
-  }, [hidden])
+    // canSpeak and autoShow only read refs, so they are not dependencies.
+  }, [off, desktop])
 
   // Keyboard users: Biggie glances at the field or control that receives focus.
   useEffect(() => {
-    if (hidden || reducedMotion) return
+    if (off || !desktop || reducedMotion) return
     const onFocusIn = (event: FocusEvent) => {
       const target = event.target
       if (!(target instanceof HTMLElement) || target.closest('[data-biggie]') || tipRef.current) return
@@ -357,23 +443,25 @@ export function BiggieCompanion({ hidden = false }: { hidden?: boolean }) {
     }
     window.addEventListener('focusin', onFocusIn)
     return () => window.removeEventListener('focusin', onFocusIn)
-  }, [hidden, reducedMotion])
+  }, [off, desktop, reducedMotion])
 
-  // Insights from live numbers every few minutes, preferring ones about the page that is open.
+  // An insight from live numbers, preferring one about the page that is open, if Biggie has not spoken
+  // up yet this session.
   useEffect(() => {
-    if (hidden || muted) return
+    if (off || !desktop || muted) return
     let timer = 0
     const tick = () => {
+      if (motion.current.autoShown || readStorage('session', AUTO_KEY)) return
       timer = window.setTimeout(tick, INSIGHT_MIN_MS + Math.random() * INSIGHT_SPREAD_MS)
       if (!canSpeak() || motion.current.busy) return
       const inputs = tipInputs.current
       const next = pickTip(buildTips({ stats: inputs.stats, focusLabel: inputs.focusLabel }), motion.current.seen, inputs.activeNav)
-      if (next) latest.current.showTip(next, next.mood === 'point' ? mainContentPoint() : null)
+      if (next) autoShow(next, next.mood === 'point' ? mainContentPoint() : null)
     }
     timer = window.setTimeout(tick, INSIGHT_FIRST_MS)
     return () => window.clearTimeout(timer)
-    // canSpeak only reads refs, so it is not a dependency.
-  }, [hidden, muted])
+    // canSpeak and autoShow only read refs, so they are not dependencies.
+  }, [off, desktop, muted])
 
   // Typewriter: Biggie talks while the words appear, then holds the tip's pose (pointing at what it is about).
   useEffect(() => {
@@ -471,7 +559,7 @@ export function BiggieCompanion({ hidden = false }: { hidden?: boolean }) {
       closeTip()
       state.busy = true
     }
-    state.x = Math.min(maxX(), Math.max(EDGE, event.clientX - drag.grabX))
+    state.x = clampX(event.clientX - drag.grabX)
     state.dy = Math.min(0, Math.max(-drag.restTop, event.clientY - drag.grabY - drag.restTop))
     place()
   }
@@ -529,9 +617,36 @@ export function BiggieCompanion({ hidden = false }: { hidden?: boolean }) {
     if (value && !state.busy && !state.drag && !tipRef.current && !reducedMotion) act('wave', 1600)
   }
 
-  if (hidden) return null
+  if (off) return null
 
   const shownMood: BiggieMood = chatActive ? chatMood : localMood
+
+  // Phones and tablets: a small round button in the corner, above the bottom navigation.
+  if (!desktop) {
+    return (
+      <aside
+        key="avatar"
+        data-biggie=""
+        aria-label="Biggie, your AI safety companion"
+        aria-hidden={covered || undefined}
+        className={cn(
+          'fixed bottom-[calc(env(safe-area-inset-bottom)+66px)] right-3 z-40 transition-opacity duration-200',
+          covered && 'pointer-events-none invisible opacity-0',
+        )}
+      >
+        <button
+          type="button"
+          onClick={() => openAI()}
+          aria-label="Ask Biggie"
+          title="Ask Biggie"
+          className="grid size-12 place-items-center overflow-hidden rounded-full border border-gold-bright/50 bg-[radial-gradient(circle_at_50%_28%,#FFFFFF_0%,#E9E8F8_58%,#CFE0F7_100%)] shadow-pop outline-none transition-transform active:scale-95 focus-visible:ring-2 focus-visible:ring-gold-bright focus-visible:ring-offset-2 focus-visible:ring-offset-canvas"
+        >
+          <Biggie3D size={44} view="bust" mood={shownMood} lookAtPointer="none" paused={covered} className="pointer-events-none" label="Biggie" />
+        </button>
+      </aside>
+    )
+  }
+
   const bubbleWidth = typeof window === 'undefined' ? BUBBLE_WIDTH : Math.min(BUBBLE_WIDTH, window.innerWidth - EDGE * 2)
   const tailLeft = Math.min(bubbleWidth - 22, Math.max(14, width / 2 - bubbleLeft - 8))
   const typing = tip ? typed < tip.text.length : false
@@ -540,10 +655,12 @@ export function BiggieCompanion({ hidden = false }: { hidden?: boolean }) {
 
   return (
     <aside
+      key="stage"
       ref={containerRef}
       data-biggie=""
       aria-label="Biggie, your AI safety companion"
-      className="pointer-events-none fixed bottom-[calc(env(safe-area-inset-bottom)+60px)] left-0 z-40 lg:bottom-2"
+      aria-hidden={covered || undefined}
+      className={cn('pointer-events-none fixed bottom-2 left-0 z-40 transition-opacity duration-200', covered && 'invisible opacity-0')}
       style={{ width, height }}
     >
       <div className={cn('h-full w-full', ready ? (reducedMotion ? '' : 'biggie-enter') : 'opacity-0')}>
@@ -556,6 +673,7 @@ export function BiggieCompanion({ hidden = false }: { hidden?: boolean }) {
           travel={pointDir}
           focusPoint={dragging || chatActive ? null : focusPoint}
           lookAtPointer="window"
+          paused={covered}
           onReady={() => setReady(true)}
           className="biggie-outline pointer-events-none"
           label="Biggie, SENTRAVA’s 3D safety assistant"

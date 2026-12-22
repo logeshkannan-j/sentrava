@@ -122,7 +122,8 @@ function focusReply(topic, d, records, lang) {
   }
 }
 
-function proposalReply(message, d, projectName, lang) {
+function proposalReply(message, d, projectName, lang, ownerName = '') {
+  const owner = ownerName || 'You'
   const match = message.match(/\b(observation|permit|ncr|incident|inspection)\b/i)
   const type = (match?.[1] ?? 'observation').toLowerCase()
   const [module, label, status] = TYPE_LABELS[type] ?? TYPE_LABELS.observation
@@ -141,8 +142,8 @@ function proposalReply(message, d, projectName, lang) {
       ? `${projectName}-க்கு ${label} draft ready. Confirm pannunga, create aagum.`
       : `I have prepared ${article} ${type} draft for ${projectName}. Review and confirm to create it as a real record.`
   return {
-    content: `${intro}\n\n• Name: ${name}\n• Reference: ${code}\n• Priority: ${priority}\n• Owner: local-developer\n• Due: ${today}\n\nNothing is saved until you confirm. Required workflow checks are still enforced by the server.`,
-    proposal: { kind: 'create_record', projectName, payload: { module, type, name, code, owner: 'local-developer', status, date: today, priority, description: `Raised from Biggie: ${message.trim().slice(0, 400)}`, location: '' }, label: `Create ${type} draft` },
+    content: `${intro}\n\n• Name: ${name}\n• Reference: ${code}\n• Priority: ${priority}\n• Owner: ${owner}\n• Due: ${today}\n\nNothing is saved until you confirm. Required workflow checks are still enforced by the server.`,
+    proposal: { kind: 'create_record', projectName, payload: { module, type, name, code, owner, status, date: today, priority, description: `Raised from Biggie: ${message.trim().slice(0, 400)}`, location: '' }, label: `Create ${type} draft` },
     sources: [],
   }
 }
@@ -366,7 +367,7 @@ function registerFocusReply(type, { message, records, projectName, lang }) {
   return { content: body.trim(), sources: pickSources(selected.length ? selected : allRows) }
 }
 
-export function generateAiReply({ message, language = 'auto', dashboard, records, projectName, focusType = null }) {
+export function generateAiReply({ message, language = 'auto', dashboard, records, projectName, focusType = null, ownerName = '' }) {
   const lang = detectLanguage(message, language)
   const text = message.trim()
   const lower = text.toLowerCase()
@@ -388,7 +389,7 @@ export function generateAiReply({ message, language = 'auto', dashboard, records
     }
   }
   if (wantsCreate) {
-    const reply = proposalReply(text, dashboard, projectName, lang)
+    const reply = proposalReply(text, dashboard, projectName, lang, ownerName)
     return { ...reply, meta: { language: lang, sources: reply.sources, proposal: reply.proposal, suggestedActions: [{ label: 'Open Permit to Work', action: 'navigate', target: 'permits' }, { label: 'Open Observations', action: 'navigate', target: 'observations' }] } }
   }
   const report = dashboard?.monthlyReport ?? null
@@ -460,7 +461,7 @@ export function generateAiReply({ message, language = 'auto', dashboard, records
     reply.suggestedActions = topic === 'briefing' && report ? reportActions() : [
       { label: labels[topic], action: 'navigate', target: routeByTopic[topic] },
       { label: 'Today’s briefing', action: 'prompt', prompt: 'Give me today’s safety briefing' },
-      { label: 'Draft a permit', action: 'prompt', prompt: 'Draft a permit for hot work at Deck 4' },
+      { label: 'Draft a permit', action: 'prompt', prompt: 'Draft a hot work permit' },
     ]
   }
   return { content: reply.content, meta: { language: lang, sources: reply.sources ?? [], suggestedActions: reply.suggestedActions ?? [] } }

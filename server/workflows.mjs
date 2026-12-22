@@ -1,3 +1,6 @@
+import { PERMIT_TRANSITIONS } from './permit-workflow.mjs'
+import { catalogTransitionTables } from './workflow-catalog.mjs'
+
 const transitions = {
   worker: {
     Draft: [{
@@ -39,33 +42,8 @@ const transitions = {
       reason: true,
     }],
   },
-  permit: {
-    Draft: [{
-      action: 'submit_for_approval',
-      to: 'Pending approval',
-      roles: ['org_admin', 'project_admin', 'supervisor', 'safety_officer', 'safety_manager'],
-      evidence: ['risk_assessment_complete', 'controls_verified'],
-    }],
-    'Pending approval': [{
-      action: 'approve_permit',
-      to: 'Approved',
-      roles: ['org_admin', 'project_admin', 'safety_manager'],
-      reason: true,
-    }],
-    Approved: [{
-      action: 'activate_permit',
-      to: 'Active',
-      roles: ['org_admin', 'project_admin', 'supervisor', 'safety_manager'],
-      evidence: ['site_controls_verified', 'isolations_confirmed'],
-    }],
-    Active: [{
-      action: 'close_permit',
-      to: 'Closed',
-      roles: ['org_admin', 'project_admin', 'supervisor', 'safety_manager'],
-      evidence: ['permit_closeout_verified'],
-      reason: true,
-    }],
-  },
+  // Permit to Work steps live in permit-workflow.mjs and run through the permit document (signature + checklist).
+  permit: PERMIT_TRANSITIONS,
   observation: {
     Open: [{
       action: 'assign_corrective_action',
@@ -146,14 +124,19 @@ const genericLifecycle = {
   Approved: [{ action: 'close_record', to: 'Closed', roles: allRoles, reason: true }],
 }
 
+// Every other record type gets its steps from shared/workflows.json (this replaces the observation and
+// incident tables above with their fuller catalog versions). Permit, worker and gate pass keep the tables above.
+Object.assign(transitions, catalogTransitionTables())
+
 export function getWorkflowActions(record, role) {
   const table = transitions[record.type] ?? genericLifecycle
   return (table[record.status] ?? [])
-    .filter((transition) => transition.roles.includes(role))
-    .map(({ action, to, evidence = [], reason = false }) => ({ action, to, evidence, reason }))
+    // Steps marked `document` (permits) need a signature, so they are offered on the permit document instead.
+    .filter((transition) => transition.roles.includes(role) && !transition.document)
+    .map(({ action, to, evidence = [], reason = false, needs = [] }) => ({ action, to, evidence, reason, ...(needs.length ? { needs } : {}) }))
 }
 
-export function validateTransition(record, input, role) {
+export function validateTransition(record, input, role, { document = false } = {}) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     return { error: 'Workflow action body must be an object.', status: 400 }
   }
@@ -170,6 +153,9 @@ export function validateTransition(record, input, role) {
 
   if (!transition) {
     return { error: 'This workflow action is not valid for the record’s current state.', status: 409 }
+  }
+  if (transition.document && !document) {
+    return { error: 'Open the permit document to do this step. It needs a signature.', status: 409 }
   }
   if (!transition.roles.includes(role)) {
     return { error: 'Your configured role is not permitted to perform this workflow action.', status: 403 }

@@ -1,13 +1,15 @@
 import { useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  Bell, Building2, CalendarDays, Check, CheckCheck, ChevronDown, CircleAlert, FolderKanban, HelpCircle, Info, Menu, Moon, Plus, Search, Sun, TriangleAlert, UserPlus, ScanLine, ArrowRight,
+  Bell, Building2, Check, CheckCheck, ChevronDown, CircleAlert, FolderKanban, HelpCircle, Info, Menu, Moon, Plus, Search, Sun, TriangleAlert, UserPlus, ScanLine, ArrowRight,
 } from 'lucide-react'
-import { useApp, periodLabels } from '../../lib/app-context'
+import { Compass, LifeBuoy } from 'lucide-react'
+import { startGuidedTour } from '../../lib/tour'
+import { useApp } from '../../lib/app-context'
 import { useTheme } from '../../lib/theme'
 import { getNotifications, getSettings, markNotificationsRead } from '../../lib/api'
 import { canCreateType, canViewNavItem, navByKey, navItems, quickCreateNavItems } from '../../lib/navigation'
-import type { NotificationRow, PeriodKey } from '../../lib/types'
+import type { NotificationRow } from '../../lib/types'
 import { cn, formatRelative, severityTone, statusTone } from '../../lib/utils'
 import { Button, IconButton, Kbd } from '../ui/primitives'
 import { Badge } from '../ui/primitives'
@@ -19,7 +21,6 @@ import { useToast } from '../ui/toast'
 import { ShieldMark } from '../brand/Logo'
 import { Biggie3D } from '../ai/Biggie3D'
 
-const periods: PeriodKey[] = ['today', 'week', 'month', 'quarter']
 
 const severityIcon: Record<string, typeof Info> = { critical: CircleAlert, warning: TriangleAlert, success: Check, info: Info }
 
@@ -45,7 +46,7 @@ function NotificationItem({ item, onOpen }: { item: NotificationRow; onOpen: (it
 }
 
 export function Topbar({ onOpenSidebar }: { onOpenSidebar: () => void }) {
-  const { projectId, setProjectId, context, projects, period, setPeriod, openCommandPalette, openQuickCreate, navigate, openAI } = useApp()
+  const { projectId, setProjectId, context, projects, openCommandPalette, openQuickCreate, navigate, openAI } = useApp()
   const { resolvedTheme, setTheme } = useTheme()
   const queryClient = useQueryClient()
   const toast = useToast()
@@ -93,11 +94,11 @@ export function Topbar({ onOpenSidebar }: { onOpenSidebar: () => void }) {
   return (
     <>
       <header className="sticky top-0 z-30 flex h-16 items-center gap-2 border-b border-line bg-[var(--topbar)] px-3 backdrop-blur-xl sm:gap-3 sm:px-5 lg:px-6">
-        <IconButton label="Open navigation" onClick={onOpenSidebar} className="lg:hidden"><Menu size={19} /></IconButton>
+        <IconButton label="Open navigation" onClick={onOpenSidebar} className="lg:hidden" data-tour="menu"><Menu size={19} /></IconButton>
 
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <button type="button" className="group flex min-w-0 items-center gap-2.5 rounded-xl border border-transparent px-1.5 py-1.5 text-left transition-colors hover:border-line hover:bg-surface-2 sm:px-2.5" aria-label="Switch organization or project">
+            <button type="button" data-tour="project" className="group flex min-w-0 items-center gap-2.5 rounded-xl border border-transparent px-1.5 py-1.5 text-left transition-colors hover:border-line hover:bg-surface-2 sm:px-2.5" aria-label="Switch organization or project">
               <span className="relative grid size-8 shrink-0 place-items-center rounded-lg border border-line bg-surface-2">
                 <Building2 size={15} className="text-gold" />
                 <span className="absolute -bottom-1 -right-1 grid size-3.5 place-items-center rounded-full border border-surface bg-gold-bright text-[#13213A]"><ShieldMark size={8} tone="mono" /></span>
@@ -133,7 +134,7 @@ export function Topbar({ onOpenSidebar }: { onOpenSidebar: () => void }) {
                     <span className={cn('mt-0.5 grid size-4 shrink-0 place-items-center rounded-full border', active ? 'border-gold-bright bg-gold-bright text-[#13213A]' : 'border-line')}>{active && <Check size={10} strokeWidth={3} />}</span>
                     <span className="min-w-0 flex-1">
                       <span className="flex items-center justify-between gap-2"><span className="truncate font-bold text-ink">{project.name}</span><Badge tone={statusTone(project.status)} className="!px-1.5 !text-[9px]">{project.status}</Badge></span>
-                      <span className="mt-0.5 block truncate font-mono text-[10px] text-ink-3">{project.code} · {project.location || 'Site location not set'}</span>
+                      <span className="mt-0.5 block truncate font-mono text-[10px] text-ink-3">{project.location || 'Site location not set'}</span>
                       {typeof project.progress === 'number' && project.progress > 0 && <span className="mt-1.5 block h-1 overflow-hidden rounded-full bg-surface-3"><span className="block h-full rounded-full bg-gold-bright" style={{ width: `${project.progress}%` }} /></span>}
                     </span>
                   </DropdownMenuItem>
@@ -152,33 +153,15 @@ export function Topbar({ onOpenSidebar }: { onOpenSidebar: () => void }) {
           </DropdownMenuContent>
         </DropdownMenu>
 
-        <button type="button" onClick={() => openCommandPalette('')} className="group ml-auto flex h-9 min-w-0 flex-1 items-center gap-2 rounded-[0.7rem] border border-line bg-surface-2/60 px-3 text-left text-[12px] text-ink-3 transition-colors hover:border-ink-3/40 hover:bg-surface-2 md:max-w-[330px] lg:max-w-[380px]">
+        <button type="button" data-tour="search" aria-label="Search workers, permits, inspections" onClick={() => openCommandPalette('')} className="group ml-auto flex h-9 min-w-0 flex-1 items-center gap-2 rounded-[0.7rem] border border-line bg-surface-2/60 px-3 text-left text-[12px] text-ink-3 transition-colors hover:border-ink-3/40 hover:bg-surface-2 md:max-w-[330px] lg:max-w-[380px]">
           <Search size={15} className="shrink-0 text-ink-3 transition-colors group-hover:text-gold" />
           <span className="hidden flex-1 truncate md:block">Search workers, permits, inspections…</span>
           <span className="hidden items-center gap-0.5 md:flex"><Kbd>Ctrl</Kbd><Kbd>K</Kbd></span>
         </button>
 
         <div className="ml-auto flex items-center gap-0.5 sm:gap-1">
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <button type="button" className="hidden h-9 items-center gap-1.5 rounded-[0.7rem] px-2.5 text-[11.5px] font-semibold text-ink-2 transition-colors hover:bg-surface-3 hover:text-ink md:inline-flex" aria-label="Global reporting period">
-                <CalendarDays size={15} className="text-ink-3" />
-                <span>{periodLabels[period]}</span>
-                <ChevronDown size={12} className="text-ink-3" />
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent className="w-[200px]">
-              <DropdownMenuLabel>Global reporting period</DropdownMenuLabel>
-              {periods.map((item) => (
-                <DropdownMenuItem key={item} onSelect={() => setPeriod(item)} className={cn(period === item && 'bg-gold-soft')}>
-                  <CalendarDays size={13} className={period === item ? 'text-gold' : ''} />{periodLabels[item]}{period === item && <Check size={13} className="ml-auto text-gold" />}
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
-
           <Tooltip content="Biggie — your 3D safety companion">
-            <IconButton label="Open Biggie assistant from top bar" onClick={() => openAI()} className="hidden overflow-hidden rounded-full p-0 sm:inline-grid">
+            <IconButton label="Open Biggie assistant from top bar" onClick={() => openAI()} className="hidden overflow-hidden rounded-full p-0 sm:inline-grid" data-tour="biggie">
               <span className="pointer-events-none grid size-8 place-items-center overflow-hidden rounded-full bg-[radial-gradient(circle_at_50%_28%,#FFFFFF_0%,#E9E8F8_58%,#CFE0F7_100%)] ring-1 ring-gold-bright/40">
                 <Biggie3D size={32} view="bust" className="pointer-events-none" />
               </span>
@@ -191,21 +174,30 @@ export function Topbar({ onOpenSidebar }: { onOpenSidebar: () => void }) {
             </IconButton>
           </Tooltip>
 
-          <button type="button" onClick={() => setNotificationsOpen(true)} className="relative grid size-9 place-items-center rounded-[0.7rem] text-ink-2 transition-colors hover:bg-surface-3 hover:text-ink" aria-label={`Notifications${unread ? `, ${unread} unread` : ''}`}>
+          <button type="button" data-tour="notifications" onClick={() => setNotificationsOpen(true)} className="relative grid size-9 place-items-center rounded-[0.7rem] text-ink-2 transition-colors hover:bg-surface-3 hover:text-ink" aria-label={`Notifications${unread ? `, ${unread} unread` : ''}`}>
             <Bell size={17} />
             {unread > 0 && <span className="absolute right-1 top-1 grid h-4 min-w-4 place-items-center rounded-full border-2 border-[var(--topbar)] bg-critical px-1 text-[8.5px] font-extrabold leading-none text-white">{unread > 9 ? '9+' : unread}</span>}
           </button>
 
-          <Tooltip content="Help & support">
-            <IconButton label="Help and support" onClick={() => navigate('support-tickets')} className="hidden sm:inline-grid"><HelpCircle size={17} /></IconButton>
-          </Tooltip>
+          <DropdownMenu>
+            <Tooltip content="Help">
+              <DropdownMenuTrigger asChild>
+                <IconButton label="Help" className="hidden sm:inline-grid" data-tour="help"><HelpCircle size={17} /></IconButton>
+              </DropdownMenuTrigger>
+            </Tooltip>
+            <DropdownMenuContent align="end" className="w-[232px]">
+              <DropdownMenuLabel>Help</DropdownMenuLabel>
+              <DropdownMenuItem onSelect={() => startGuidedTour()} className="py-2"><Compass size={14} className="text-gold" />Show me around</DropdownMenuItem>
+              {canViewNavItem(navByKey['support-tickets'], context) && <DropdownMenuItem onSelect={() => navigate('support-tickets')} className="py-2"><LifeBuoy size={14} />Help &amp; support</DropdownMenuItem>}
+            </DropdownMenuContent>
+          </DropdownMenu>
 
           <div className="mx-1 hidden h-6 w-px bg-line sm:block" />
 
           {hasQuickActions && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="primary" size="sm" className="h-9 px-2.5 sm:px-3.5" icon={<Plus size={15} strokeWidth={2.4} />}>
+              <Button variant="primary" size="sm" className="h-9 px-2.5 sm:px-3.5" icon={<Plus size={15} strokeWidth={2.4} />} data-tour="quick-create" aria-label="Quick create">
                 <span className="hidden sm:inline">Quick create</span>
                 <ChevronDown size={12} className="hidden opacity-70 sm:block" />
               </Button>

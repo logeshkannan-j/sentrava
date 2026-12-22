@@ -92,7 +92,8 @@ test('created observations advance only through validated workflow actions', () 
   }
 })
 
-test('permit workflow enforces controls, separate approval, activation, and close-out', () => {
+test('permit steps need the permit document: the general workflow route cannot skip signatures', () => {
+  // The full permit lifecycle (signatures, checklist, approval rules, expiry) is tested in permit-document.test.mjs.
   const store = createStore(':memory:')
   try {
     const permit = store.createRecord({
@@ -105,50 +106,23 @@ test('permit workflow enforces controls, separate approval, activation, and clos
       date: '2026-12-20',
     })
     const author = { projectIds: [permit.projectId], actorId: 'permit-author', role: 'safety_officer' }
-    const reviewer = { ...author, actorId: 'permit-reviewer', role: 'safety_manager' }
-    const submitted = store.transitionRecord(permit.id, {
+    assert.deepEqual(getWorkflowActions(permit, 'org_admin'), [])
+    const generic = store.transitionRecord(permit.id, { action: 'request_permit', expectedVersion: permit.version }, author)
+    assert.equal(generic.status, 409)
+    assert.match(generic.error, /permit document/)
+    const oldStep = store.transitionRecord(permit.id, {
       action: 'submit_for_approval',
       expectedVersion: permit.version,
       evidence: { risk_assessment_complete: true, controls_verified: true },
     }, author)
-    assert.equal(submitted.record.status, 'Pending approval')
+    assert.equal(oldStep.status, 409)
+    assert.equal(store.getRecord(permit.id).status, 'Draft')
 
-    const selfApproval = store.transitionRecord(permit.id, {
-      action: 'approve_permit',
-      expectedVersion: submitted.record.version,
-      reason: 'Reviewed for safe execution',
-    }, author)
-    assert.equal(selfApproval.status, 403)
-
-    const approved = store.transitionRecord(permit.id, {
-      action: 'approve_permit',
-      expectedVersion: submitted.record.version,
-      reason: 'Reviewed for safe execution',
-    }, reviewer)
-    assert.equal(approved.record.status, 'Approved')
-
-    const blockedActivation = store.transitionRecord(permit.id, {
-      action: 'activate_permit',
-      expectedVersion: approved.record.version,
-      evidence: { site_controls_verified: true },
-    }, reviewer)
-    assert.equal(blockedActivation.status, 400)
-    assert.match(blockedActivation.error, /isolations_confirmed/)
-
-    const active = store.transitionRecord(permit.id, {
-      action: 'activate_permit',
-      expectedVersion: approved.record.version,
-      evidence: { site_controls_verified: true, isolations_confirmed: true },
-    }, reviewer)
-    assert.equal(active.record.status, 'Active')
-    const closed = store.transitionRecord(permit.id, {
-      action: 'close_permit',
-      expectedVersion: active.record.version,
-      reason: 'Work complete and permit closed',
-      evidence: { permit_closeout_verified: true },
-    }, reviewer)
-    assert.equal(closed.record.status, 'Closed')
-    assert.equal(store.getWorkflowHistory(permit.id, author.projectIds).length, 4)
+    const document = store.permits.getPermit(permit.id, author)
+    assert.equal(document.document.permitType, 'Lifting')
+    assert.equal(document.progress.next.slot, 'request')
+    assert.ok(document.document.checklist.length > 0)
+    assert.equal(store.getWorkflowHistory(permit.id, author.projectIds).length, 0)
   } finally {
     store.close()
   }
@@ -486,7 +460,7 @@ test('department roles receive isolated register, department and capability poli
   assert.equal(canSendWhatsApp('worker'), false)
   assert.equal(canSendWhatsApp('quality_manager'), true)
   assert.equal(canManageUsers('org_admin'), true)
-  assert.equal(canManageUsers('project_admin'), true)
+  assert.equal(canManageUsers('project_admin'), false, 'only the organization admin manages accounts')
   assert.equal(canManageUsers('hr_manager_fake'), false)
   assert.equal(canManageUsers('workforce_admin'), false)
 

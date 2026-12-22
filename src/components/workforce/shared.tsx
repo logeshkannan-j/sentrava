@@ -175,6 +175,15 @@ export function useAttachmentActions() {
 
 const actionBase = 'inline-flex h-8 items-center justify-center gap-1.5 rounded-[0.6rem] border px-2.5 text-[11.5px] font-bold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold disabled:pointer-events-none disabled:opacity-50'
 
+/** Uploader name with role; account ids such as "local-developer" are not names, so only the role is shown for them. */
+function uploaderLabel(attachment: AttachmentMeta): string {
+  const role = attachment.uploaderRole ? actorRoleLabel(attachment.uploaderRole) : ''
+  const value = (attachment.uploaderName || attachment.uploadedBy || '').trim()
+  const isAccountId = !value || (value === attachment.uploadedBy && /^[a-z0-9]+(?:[-_.][a-z0-9]+)+$/.test(value))
+  if (isAccountId) return role || 'Unknown'
+  return role ? `${value} · ${role}` : value
+}
+
 export function AttachmentRow({ attachment, busy, onDownload, onView, onCopy, onDelete, onDownloadLabel }: {
   attachment: AttachmentMeta
   busy?: boolean
@@ -199,7 +208,7 @@ export function AttachmentRow({ attachment, busy, onDownload, onView, onCopy, on
           </div>
           {attachment.label && <div className="mt-0.5 text-[11px] font-semibold text-ink-2">{attachment.label}</div>}
           <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] text-ink-3">
-            <span>Uploaded by <span className="font-bold text-ink-2">{attachment.uploaderName || attachment.uploadedBy || 'Unknown'}</span>{attachment.uploaderRole ? ` · ${actorRoleLabel(attachment.uploaderRole)}` : ''}</span>
+            <span>Uploaded by <span className="font-bold text-ink-2">{uploaderLabel(attachment)}</span></span>
             <span aria-hidden="true">·</span>
             <time dateTime={attachment.createdAt}>{formatDateTime(attachment.createdAt)}</time>
           </div>

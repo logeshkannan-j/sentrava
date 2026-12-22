@@ -18,7 +18,7 @@ export function ChartCard({ title, subtitle, action, children, className, bodyCl
 }
 
 export function ChartEmpty({ message = 'No data in this scope yet', height = 240 }: { message?: string; height?: number }) {
-  return <div style={{ height }} className="grid place-items-center"><EmptyState title={message} description="Data will appear as records are captured in the selected project." className="py-4" /></div>
+  return <div style={{ height }} className="grid place-items-center"><EmptyState title={message} description="It will show here once records are added." className="py-4" /></div>
 }
 
 export const chartTooltipStyle: React.CSSProperties = {

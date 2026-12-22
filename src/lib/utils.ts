@@ -7,7 +7,19 @@ export function cn(...inputs: ClassValue[]) {
 
 export type Tone = 'neutral' | 'gold' | 'success' | 'warning' | 'critical' | 'info' | 'violet'
 
+/** Colours for the workflow steps added in shared/workflows.json, checked before the general rules below. */
+const workflowStatusTones: Record<string, Tone> = {
+  'Action taken': 'info', 'Under investigation': 'warning', 'Corrective actions': 'warning', 'Root cause identified': 'info', 'Action plan': 'info',
+  Implemented: 'info', 'Verified effective': 'success', 'Findings closed': 'success', 'Tagged safe': 'success', 'Tagged unsafe': 'critical',
+  Repaired: 'info', 'Re-inspected': 'success', 'Under review': 'warning', 'Due for review': 'warning', Withdrawn: 'neutral', 'Check due': 'warning',
+  'Out of service': 'critical', Serviced: 'info', 'Changes needed': 'warning', 'Lift in progress': 'info', 'Reorder raised': 'info', Conditional: 'warning',
+  'Meeting held': 'info', 'Minutes approved': 'success', 'Sent for calibration': 'info', Calibrated: 'success', 'Under test': 'info', Accepted: 'success',
+  'Sample sent': 'info', Ordered: 'info', Fit: 'success', Restricted: 'warning', Unfit: 'critical', Inactive: 'neutral', Retired: 'neutral',
+  'Under repair': 'warning', Archived: 'neutral', Disabled: 'neutral', Removed: 'success', Returned: 'success', Cancelled: 'neutral', Failed: 'critical',
+}
+
 export function statusTone(status: string): Tone {
+  if (workflowStatusTones[status]) return workflowStatusTones[status]
   const value = status.toLowerCase()
   if (/(closed|completed|approved|certified|active|inside|valid|compliant|released|received|resolved|published|connected|operational|issued|finalised|checked in|tagged green|available|operating|passed|sent|delivered|on track|verified|complete)/.test(value) && !/(pending|not|due|in review|in progress)/.test(value)) return 'success'
   if (/(expiring|pending|awaiting|in progress|in review|review due|due inspection|scheduled|planned|submitted|draft|low stock|action required|needs attention|scheduled|open|checked out|exited|warning|amber)/.test(value)) {
@@ -209,7 +221,7 @@ export function isDueSoon(date: string, days = 3): boolean {
 }
 
 export function isOverdue(date: string, status?: string): boolean {
-  if (status && /(closed|completed|approved|cancelled|resolved|published|finalised|exited|checked out)/i.test(status)) return false
+  if (status && /(closed|completed|approved|cancelled|resolved|published|finalised|exited|checked out|verified|tagged safe|re-inspected|compliant|certified|calibrated|accepted|received|released|returned|archived|withdrawn|removed|retired|rejected|^fit$)/i.test(status)) return false
   const due = new Date(`${date}T23:59:59`).getTime()
   return !Number.isNaN(due) && due < Date.now()
 }

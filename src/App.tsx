@@ -17,7 +17,6 @@ import { AiDrawer } from './components/ai/AiDrawer'
 import { BiggieCompanion } from './components/ai/BiggieCompanion'
 import { useAiChat } from './components/ai/use-ai-chat'
 import { RecordFormDialog } from './components/records/RecordFormDialog'
-import { RecordDetailSheet } from './components/records/RecordDetailSheet'
 import { Button } from './components/ui/primitives'
 import { useMediaQuery } from './lib/hooks'
 import { DashboardPage } from './pages/DashboardPage'
@@ -48,8 +47,11 @@ import { IdCardControlPage } from './pages/IdCardControlPage'
 import { LegalDocumentsPage } from './pages/LegalDocumentsPage'
 import { InductionDocumentsPage } from './pages/InductionDocumentsPage'
 import { MonthlyReportPage } from './pages/MonthlyReportPage'
+import { PermitChecklistsPage } from './pages/PermitChecklistsPage'
+import { RecordSheetRouter } from './components/permits/RecordSheetRouter'
 import { downloadSectionForNavKey } from './lib/downloads'
 import { LoginPage } from './pages/LoginPage'
+import { GuidedTour } from './components/tour/GuidedTour'
 
 class PageErrorBoundary extends Component<{ children: ReactNode; resetKey: string }, { error: Error | null }> {
   state: { error: Error | null } = { error: null }
@@ -110,7 +112,8 @@ export default function App({ onReady }: { onReady?: () => void }) {
   const [pendingAiPrompt, setPendingAiPrompt] = useState<PendingPrompt | null>(null)
   const [aiOpen, setAiOpen] = useState(false)
   const [pendingRecord, setPendingRecord] = useState<{ id: string; type?: string; module?: string; nonce: number } | null>(null)
-  const [manualLogin, setManualLogin] = useState(false)
+  // An emailed activation link (#activate=CODE) opens the sign-in screen at "Activate your account".
+  const [manualLogin, setManualLogin] = useState(() => typeof window !== 'undefined' && /^#\/?activate\b/.test(window.location.hash))
   const [loginNotice, setLoginNotice] = useState<string | null>(null)
   const readyCalled = useRef(false)
   const promptNonce = useRef(0)
@@ -365,9 +368,9 @@ export default function App({ onReady }: { onReady?: () => void }) {
         <div className="relative w-full max-w-md rounded-[1.6rem] border border-line bg-surface/95 p-7 text-center shadow-[var(--shadow-pop)] sm:p-9">
           <div className="mx-auto mb-5 grid size-14 place-items-center rounded-2xl border border-gold-bright/25 bg-gold-soft"><ShieldMark size={32} /></div>
           <BrandLockup size={32} className="justify-center" />
-          <h1 className="mt-6 font-display text-[22px] font-semibold tracking-tight text-ink">Cannot reach the SENTRAVA API</h1>
-          <p className="mt-2 text-[12.5px] leading-relaxed text-ink-2">The local API server is not responding. Start the full stack with <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[11px] text-gold">npm run dev:full</code> and retry. Your data in <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[11px] text-ink-2">data/sentrava.sqlite</code> has not been changed.</p>
-          <div className="mt-4 rounded-xl border border-line bg-surface-2 px-3.5 py-2.5 text-left font-mono text-[10.5px] leading-relaxed text-ink-3">{((authMeQuery.error ?? contextQuery.error) as Error)?.message ?? 'API unreachable'}</div>
+          <h1 className="mt-6 font-display text-[22px] font-semibold tracking-tight text-ink">Can’t reach SENTRAVA</h1>
+          <p className="mt-2 text-[12.5px] leading-relaxed text-ink-2">SENTRAVA can’t reach its server right now. Check your connection and try again. If it keeps happening, ask your administrator. Nothing you saved has been lost.</p>
+          <details className="mt-4 rounded-xl border border-line bg-surface-2 px-3.5 py-2.5 text-left"><summary className="cursor-pointer text-[11px] font-semibold text-ink-2">Technical details</summary><div className="mt-1.5 font-mono text-[10.5px] leading-relaxed text-ink-3">{((authMeQuery.error ?? contextQuery.error) as Error)?.message ?? 'Server unreachable'}</div></details>
           <Button variant="primary" size="md" className="mt-6 w-full" loading={authMeQuery.isFetching || contextQuery.isFetching} icon={<RefreshCw size={14} />} onClick={retry}>Retry connection</Button>
         </div>
       </div>
@@ -429,6 +432,7 @@ export default function App({ onReady }: { onReady?: () => void }) {
       case 'id-card-control': return <IdCardControlPage />
       case 'legal-documents': return <LegalDocumentsPage />
       case 'induction-documents': return <InductionDocumentsPage />
+      case 'permit-checklists': return <PermitChecklistsPage />
       case 'downloads': return <DownloadsPage section={downloadSectionForNavKey(activeItem.key)} />
       case 'records': return <RecordWorkspacePage item={activeItem} />
       default: return <DashboardPage />
@@ -438,19 +442,20 @@ export default function App({ onReady }: { onReady?: () => void }) {
   return (
     <AppContext.Provider value={contextValue}>
       <div className="app-shell-root min-h-dvh bg-canvas text-ink" style={{ ['--sidebar-w' as string]: effectiveCollapsed ? '78px' : '272px' }}>
+        <div className="contents" inert={locked} aria-hidden={locked || undefined}>
         <a href="#main-content" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[400] focus:rounded-lg focus:bg-gold-bright focus:px-4 focus:py-2 focus:text-[13px] focus:font-bold focus:text-[#13213A]">Skip to main content</a>
 
         <Sidebar mobileOpen={mobileOpen} onCloseMobile={() => setMobileOpen(false)} collapsed={effectiveCollapsed} onToggleCollapsed={() => setCollapsed((current) => !current)} />
 
         <div className={cn('flex min-h-dvh min-w-0 flex-col transition-[padding-left] duration-300 ease-[cubic-bezier(.2,.7,.2,1)]', isDesktop && 'pl-[var(--sidebar-w)]')}>
           <Topbar onOpenSidebar={() => setMobileOpen(true)} />
-          <main id="main-content" tabIndex={-1} className="mx-auto w-full max-w-[1560px] flex-1 px-4 pb-28 pt-5 outline-none sm:px-6 lg:px-7 lg:pb-12">
+          <main id="main-content" tabIndex={-1} className="mx-auto w-full max-w-[1560px] flex-1 px-4 pb-36 pt-5 outline-none sm:px-6 lg:px-7 lg:pb-40">
             <PageErrorBoundary resetKey={`${effectiveNavKey}:${projectId}`}>
               <div key={`${effectiveNavKey}:${projectId}`} className="animate-fade-up">{page}</div>
             </PageErrorBoundary>
             <footer className="mt-10 flex flex-wrap items-center justify-between gap-2 border-t border-line-soft pt-5 text-[10.5px] text-ink-3">
               <span><span className="font-bold tracking-[0.14em] text-ink-2">SENTRAVA</span> · Your Site. Your Team. Your Intelligence.</span>
-              <span>Founded &amp; envisioned by Logesh Kannan · Local SQLite workspace · v2.0</span>
+              <span>Founded &amp; envisioned by Logesh Kannan · v2.0</span>
             </footer>
           </main>
         </div>
@@ -470,16 +475,19 @@ export default function App({ onReady }: { onReady?: () => void }) {
             )
           })}
         </nav>
+        </div>
 
         <BiggieCompanion hidden={effectiveNavKey === 'ai' || locked} />
         <AiDrawer open={aiOpen && !locked} onOpenChange={setAiOpen} chat={aiChat} pendingPrompt={pendingAiPrompt} onConsumePrompt={consumeAiPrompt} onOpenWorkspace={() => { setAiOpen(false); navigate('ai') }} />
         <CommandPalette />
+        <GuidedTour disabled={locked} />
 
         {quickCreate && (
-          <RecordFormDialog open={Boolean(quickCreate)} onClose={() => setQuickCreate(null)} mode="create" config={quickCreate} />
+          <RecordFormDialog open={Boolean(quickCreate)} onClose={() => setQuickCreate(null)} mode="create" config={quickCreate} onSaved={(record) => { if (record.type === 'permit') openRecord({ id: record.id, type: 'permit', module: record.module }) }} />
         )}
         {pendingRecord && (
-          <RecordDetailSheet recordId={pendingRecord.id} open={Boolean(pendingRecord)} onClose={consumePendingRecord} />
+          // Work permits open as the Permit to Work document; other records use the record sheet.
+          <RecordSheetRouter key={pendingRecord.nonce} recordId={pendingRecord.id} type={pendingRecord.type} module={pendingRecord.module} open={Boolean(pendingRecord)} onClose={consumePendingRecord} />
         )}
         {locked && <LockScreen onUnlock={() => setLocked(false)} />}
       </div>

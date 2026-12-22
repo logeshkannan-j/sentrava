@@ -6,6 +6,9 @@ import { fileURLToPath } from 'node:url'
 import { createStore } from './store.mjs'
 import { loadWorkspaceFile } from './workspace.mjs'
 import { createStaticApp } from './static.mjs'
+import { attachmentObjectKey, createObjectStorage, ObjectStorageError } from './object-storage.mjs'
+import { DEFAULT_BACKUP_KEEP, createDatabaseBackup, listCloudBackups, listLocalBackups, readBackupFile } from './backup.mjs'
+import { handleIdCardRoutes, handlePublicIdCardRoutes } from './id-card-routes.mjs'
 import { allowedModules, allowedTypes, validateRecord } from './validation.mjs'
 import {
   allowedTypesForRole, canAccessDepartment, canControlIdCards, canCreateRecord, canDeleteLegalDocs, canEditRecord, canManageLegalDocs,
@@ -15,6 +18,8 @@ import {
   resolveRequestContext, resolveUserContext,
 } from './access.mjs'
 import { getWorkflowActions } from './workflows.mjs'
+import { handlePermitRequest, isPermitRoute, startPermitExpiryTimer } from './permit-routes.mjs'
+import { describeRecordWorkflow } from './document-workflows.mjs'
 import { detectRegisterFocus, generateAiReply } from './ai.mjs'
 import { answerWithDeepSeek, deepSeekStatus } from './deepseek.mjs'
 import { registerFor, registers } from './registers.mjs'
@@ -24,6 +29,9 @@ import { agentConfig, agentStatus } from './agent.mjs'
 import {
   CANCEL_PATTERN, CONFIRM_PATTERN, HISTORY_TURNS, HISTORY_WINDOW_MS, RESET_PATTERN, executePending, pendingIsLive, runWhatsAppAgent,
 } from './whatsapp-agent.mjs'
+import { createAuthRoutes } from './auth-routes.mjs'
+import { passwordProblem } from './auth-policy.mjs'
+import { createMailer } from './mailer.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const databasePath = resolve(root, process.env.SENTRAVA_DB_PATH ?? 'data/sentrava.sqlite')
@@ -41,6 +49,9 @@ if (workspace) {
   if (applied?.backupFile) notes.push(`saved the previous database to ${relative(root, applied.backupFile)}`)
   console.log(`SENTRAVA workspace "${workspace.name}" (${relative(root, workspace.file)}) ${applied?.changed ? 'applied' : 'is up to date'}${notes.length ? `: ${notes.join('; ')}` : ''}.`)
 }
+// Optional free-cloud document storage (S3-compatible). Defaults to local SQLite BLOBs when unset.
+const storage = createObjectStorage(process.env)
+const backupDir = resolve(root, process.env.SENTRAVA_BACKUP_DIR?.trim() || 'data/backups')
 // `npm start` (or SENTRAVA_SERVE_APP=true) also serves the built web app, so SENTRAVA can be hosted as one service.
 const serveApp = process.argv.includes('--serve-app') || process.env.SENTRAVA_SERVE_APP === 'true'
 const staticApp = serveApp ? createStaticApp(resolve(root, 'dist')) : null
@@ -66,10 +77,16 @@ const configuredActor = getConfiguredActor()
 const authRequired = process.env.SENTRAVA_AUTH_REQUIRED === 'true'
 // SENTRAVA_DEMO_SIGN_IN=true lists the demo accounts on the sign-in page, for a hosted public demo.
 const demoSignIn = process.env.SENTRAVA_DEMO_SIGN_IN === 'true'
+// A workspace is a real site, so its sign-in page never lists the sample accounts unless this is set to true.
 const demoCredentialsVisible = process.env.SENTRAVA_SHOW_DEMO_CREDENTIALS !== undefined
   ? process.env.SENTRAVA_SHOW_DEMO_CREDENTIALS === 'true'
-  : !authRequired || demoSignIn
+  : !workspace && (!authRequired || demoSignIn)
 const sessionTtlHours = Number.isInteger(Number(process.env.SENTRAVA_SESSION_HOURS)) && Number(process.env.SENTRAVA_SESSION_HOURS) > 0 ? Number(process.env.SENTRAVA_SESSION_HOURS) : 12
+// Sign-in emails (reset codes, access codes): SMTP_* settings, otherwise saved as text files in SENTRAVA_OUTBOX_DIR (data/outbox).
+const mailer = createMailer({ outboxDir: resolve(root, process.env.SENTRAVA_OUTBOX_DIR?.trim() || 'data/outbox') })
+// Sign-in, forgot password, account activation and access codes (server/auth-routes.mjs).
+// SENTRAVA_TRUST_PROXY=true counts sign-in tries per visitor from X-Forwarded-For (behind a host such as Render).
+const authRoutes = createAuthRoutes({ store, mailer, send, readJson, sessionCookie, isHttpsRequest, sessionTtlHours, authRequired, trustProxy: process.env.SENTRAVA_TRUST_PROXY === 'true' })
 const startedAt = Date.now()
 const GATE_ROLES = new Set(['org_admin', 'project_admin', 'gate_operator', 'supervisor'])
 const ADMIN_ROLES = new Set(['org_admin', 'project_admin'])
@@ -124,6 +141,46 @@ function parseUploadPayload(body) {
     fileName, mimeType: UPLOAD_MIME_BY_EXTENSION[extension], sizeBytes: buffer.length, data: buffer,
     label: textValue(body.label, 120),
   }
+}
+
+/** Report a cloud-storage failure without leaking provider internals to the browser. */
+function storageUnavailable(response, error, action) {
+  console.error(`Cloud document storage could not ${action}:`, error?.message ?? error)
+  const timedOut = error instanceof ObjectStorageError && error.code === 'TIMEOUT'
+  const authIssue = error instanceof ObjectStorageError && (error.status === 401 || error.status === 403)
+  send(response, 502, {
+    error: authIssue
+      ? `Cloud document storage rejected the server's credentials while trying to ${action}. Check the storage access key, secret and bucket permissions.`
+      : timedOut
+        ? `Cloud document storage timed out while trying to ${action}. Try again shortly.`
+        : `Cloud document storage is unavailable right now, so SENTRAVA could not ${action}. Try again shortly or contact your administrator.`,
+  })
+}
+
+/** Fetch the bytes for an attachment, from cloud storage when it was stored there, else from SQLite. */
+async function readAttachmentBytes(attachment) {
+  if (attachment.storageDriver === 's3' && attachment.storageKey) return storage.get(attachment.storageKey)
+  return attachment.content
+}
+
+/** Best-effort removal of cloud objects after their database rows were deleted. */
+async function removeCloudObjects(entries, label = 'attachment') {
+  for (const entry of entries ?? []) {
+    if (!entry || entry.storageDriver !== 's3' || !entry.storageKey) continue
+    try {
+      await storage.remove(entry.storageKey)
+    } catch (error) {
+      console.warn(`Could not remove cloud object for ${label} ${entry.id ?? ''}: ${error?.message ?? error}`)
+    }
+  }
+}
+
+/** Upload `data` to cloud storage when configured, returning the storage columns for the attachment row. */
+async function storeUploadInCloud({ projectId, entityType, attachmentId, fileName, mimeType, data }) {
+  if (!storage.cloud) return { storageDriver: 'sqlite', storageKey: '' }
+  const storageKey = attachmentObjectKey(storage.prefix, { projectId, entityType, attachmentId, fileName })
+  await storage.put(storageKey, data, mimeType || 'application/octet-stream')
+  return { storageDriver: 's3', storageKey }
 }
 
 function cleanUploadHeaders(fileName) {
@@ -425,7 +482,7 @@ function maskPhone(phone) {
   return digits.length <= 4 ? digits : `${digits.slice(0, 2)}•••${digits.slice(-4)}`
 }
 
-const terminalStatusPattern = /(closed|completed|approved|cancelled|rejected|finalised|published|verified|checked out|exited|issued|resolved|passed|delivered|in stock|in service|received|sent)/i
+const terminalStatusPattern = /(closed|completed|approved|cancelled|rejected|finalised|published|verified|checked out|exited|issued|resolved|passed|delivered|in stock|in service|received|sent|tagged safe|re-inspected|compliant|certified|calibrated|accepted|released|returned|archived|withdrawn|removed|retired|inactive|^fit$|restricted|unfit|disabled)/i
 
 /** Merge workflow events with general activity rows for the audit log, filtered to the caller's permitted registers. */
 function mergedAudit(context, limit = 100) {
@@ -465,8 +522,8 @@ function scopedDashboard(dashboard, records, context) {
   const overdue = open.filter((record) => record.date && record.date < today)
   const count = (type) => records.filter((record) => record.type === type)
   const inspections = count('inspection')
-  const inspectionsDone = inspections.filter((record) => ['Completed', 'Closed'].includes(record.status)).length
-  const pending = records.filter((record) => /^(pending|draft|submitted|in review|pending approval|pending verification)/i.test(record.status))
+  const inspectionsDone = inspections.filter((record) => ['Completed', 'Closed', 'Findings closed'].includes(record.status)).length
+  const pending = records.filter((record) => /^(pending|draft|submitted|in review|under review|action taken|pending approval|pending verification)/i.test(record.status))
   return {
     ...dashboard,
     monthlyReport: canSeeMonthlyReports(context) ? dashboard.monthlyReport : null,
@@ -477,12 +534,12 @@ function scopedDashboard(dashboard, records, context) {
       totalWorkforce: count('worker').length,
       workforceInside: count('worker').filter((record) => record.status === 'Inside').length,
       activePermits: count('permit').filter((record) => ['Active', 'Approved', 'Expiring'].includes(record.status)).length,
-      pendingPermitApprovals: count('permit').filter((record) => record.status === 'Pending approval').length,
+      pendingPermitApprovals: count('permit').filter((record) => ['Submitted', 'Pending approval', 'Safety checked'].includes(record.status)).length,
       expiringPermits: count('permit').filter((record) => record.status === 'Expiring').length,
       openObservations: count('observation').filter((record) => record.status !== 'Closed').length,
       openObservationsOverdue: count('observation').filter((record) => record.status !== 'Closed' && record.date < today).length,
       openNcr: count('ncr').filter((record) => record.status !== 'Closed').length,
-      pendingNcr: count('ncr').filter((record) => record.status === 'In progress').length,
+      pendingNcr: count('ncr').filter((record) => !['Open', 'Closed'].includes(record.status)).length,
       closedNcr: count('ncr').filter((record) => record.status === 'Closed').length,
       incidents: count('incident').length,
       openIncidents: count('incident').filter((record) => record.status !== 'Closed').length,
@@ -498,15 +555,15 @@ function scopedDashboard(dashboard, records, context) {
     approvals: pending.slice(0, 8),
     recentRecords: records.slice(0, 7),
     expiringCertificates: count('equipment').filter((record) => ['Due inspection', 'Expiring'].includes(record.status)).slice(0, 5),
-    upcomingInspections: inspections.filter((record) => !['Completed', 'Closed'].includes(record.status)).slice(0, 5),
-    upcomingInductions: count('induction').filter((record) => !['Completed', 'Closed', 'Cancelled'].includes(record.status)).slice(0, 5),
+    upcomingInspections: inspections.filter((record) => !['Completed', 'Closed', 'Findings closed'].includes(record.status)).slice(0, 5),
+    upcomingInductions: count('induction').filter((record) => !['Completed', 'Closed', 'Cancelled', 'Verified'].includes(record.status)).slice(0, 5),
     riskDistribution: ['Critical', 'High', 'Medium', 'Low'].map((priority) => ({ name: priority, value: records.filter((record) => record.priority === priority).length })),
     permitActivity: dashboard.permitActivity?.filter((item) => item.name),
     contractorPerformance: count('contractor').slice(0, 20).map((record) => ({ name: record.name, workers: Number(record.meta?.workers ?? 0), compliance: Number(record.meta?.compliance ?? 0), status: record.status })),
     correctiveActions: [
       { name: 'Closed', value: count('ncr').filter((record) => record.status === 'Closed').length },
-      { name: 'In progress', value: count('ncr').filter((record) => record.status === 'In progress').length },
-      { name: 'Open', value: count('ncr').filter((record) => !['Closed', 'In progress'].includes(record.status)).length },
+      { name: 'In progress', value: count('ncr').filter((record) => !['Open', 'Closed'].includes(record.status)).length },
+      { name: 'Open', value: count('ncr').filter((record) => record.status === 'Open').length },
     ],
   }
 }
@@ -1050,6 +1107,7 @@ const server = createServer(async (request, response) => {
     return
   }
   if (!url.pathname.startsWith('/api/')) {
+    if (/^\/verify(\/|$)/i.test(url.pathname)) response.setHeader('x-robots-tag', 'noindex, nofollow, noarchive')
     if (staticApp?.(request, response, url)) return
     send(response, 404, { error: staticApp ? 'Not found.' : 'API route not found.' })
     return
@@ -1061,22 +1119,8 @@ const server = createServer(async (request, response) => {
     }
 
     // ---------- Public auth routes ----------
-    if (request.method === 'POST' && url.pathname === '/api/auth/login') {
-      const body = await readJson(request)
-      const username = typeof body.username === 'string' ? body.username.trim() : ''
-      const password = typeof body.password === 'string' ? body.password : ''
-      if (!username || !password) { send(response, 400, { error: 'Enter your username and password.' }); return }
-      const user = store.authenticate(username, password)
-      if (!user) {
-        store.logActivity({ actorId: username.slice(0, 60), actorRole: 'unauthenticated', action: 'login_failed', entityType: 'auth', detail: 'Invalid username or password.' })
-        send(response, 401, { error: 'Invalid username or password.' })
-        return
-      }
-      const session = store.createSession(user.id, sessionTtlHours)
-      store.logActivity({ actorId: user.username, actorRole: user.role, action: 'login', entityType: 'auth', entityId: user.id, detail: `${user.displayName} signed in as ${roleDefinition(user.role).label}` })
-      send(response, 200, { user: publicUser(user), token: session.token, expiresAt: session.expiresAt, authRequired }, { 'set-cookie': sessionCookie(session.token, Math.round(sessionTtlHours * 3600), isHttpsRequest(request)) })
-      return
-    }
+    // Sign in (username or email, with short lock-outs), forgot password and account activation.
+    if (await authRoutes.handlePublic(request, response, url)) return
     if (request.method === 'POST' && url.pathname === '/api/auth/logout') {
       const token = extractSessionToken(request)
       if (token) store.deleteSession(token)
@@ -1107,6 +1151,9 @@ const server = createServer(async (request, response) => {
       return
     }
 
+    // ---------- Public ID card check (anyone who scans a card's QR; rate limited) ----------
+    if (await handlePublicIdCardRoutes(request, response, url, store)) return
+
     // ---------- Session / dev-fallback request context ----------
     const sessionToken = extractSessionToken(request)
     const sessionUser = sessionToken ? store.getSessionUser(sessionToken) : null
@@ -1119,6 +1166,9 @@ const server = createServer(async (request, response) => {
     const context = sessionUser
       ? resolveUserContext(request, projects, sessionUser)
       : resolveRequestContext(request, projects, configuredRole)
+    // Site access codes (organization admin) and the first-time guide (server/auth-routes.mjs).
+    if (await authRoutes.handleSignedIn(request, response, url, context, sessionUser)) return
+    if (await handleIdCardRoutes(request, response, url, context, store)) return
 
     if (request.method === 'GET' && pathname === '/api/projects') {
       send(response, 200, { projects: store.listProjects(context.permittedProjectIds) })
@@ -1158,12 +1208,12 @@ const server = createServer(async (request, response) => {
       return
     }
     if (request.method === 'GET' && pathname === '/api/users') {
-      if (!canManageUsers(context.role)) { send(response, 403, { error: 'Only organization or project administrators can manage users.' }); return }
-      send(response, 200, { users: store.listUsers().map(publicUserRecord) })
+      if (!canManageUsers(context.role)) { send(response, 403, { error: 'Only the organization admin can manage users.' }); return }
+      send(response, 200, { users: store.listUsers().map(publicUserRecord), email: authRoutes.mailStatus() })
       return
     }
     if (request.method === 'POST' && pathname === '/api/users') {
-      if (!canManageUsers(context.role)) { send(response, 403, { error: 'Only organization or project administrators can manage users.' }); return }
+      if (!canManageUsers(context.role)) { send(response, 403, { error: 'Only the organization admin can manage users.' }); return }
       const body = await readJson(request)
       const username = typeof body.username === 'string' ? body.username.trim() : ''
       const displayName = typeof body.displayName === 'string' ? body.displayName.trim() : ''
@@ -1177,11 +1227,15 @@ const server = createServer(async (request, response) => {
       if (phoneRaw && !phone) { send(response, 400, { error: 'Phone must contain 8–15 digits including country code.' }); return }
       if (phone && store.getUserByPhone(phone)) { send(response, 409, { error: 'That phone number is already linked to another user.' }); return }
       const projectIds = normalizeUserProjects(body.projectIds, projects)
+      const email = authRoutes.userEmailFromBody(body)
+      const passwordIssue = passwordProblem(body.password)
+      if (passwordIssue) { send(response, 400, { error: passwordIssue }); return }
       try {
-        const user = store.createUser({
+        let user = store.createUser({
           username, displayName, department, role, password: typeof body.password === 'string' ? body.password : '',
           phone, projectIds, active: body.active === undefined ? true : Boolean(body.active),
         })
+        if (email) user = store.setUserEmail(user.id, email)
         store.logActivity({ actorId: context.actorId, actorRole: context.role, action: 'user_created', entityType: 'user', entityId: user.id, detail: `${user.displayName} (${user.username}) · ${roleDefinition(role).label} · ${departmentDefinition(department).label}` })
         send(response, 201, { user: publicUserRecord(user) })
       } catch (error) {
@@ -1192,7 +1246,7 @@ const server = createServer(async (request, response) => {
     }
     const userMatch = pathname.match(/^\/api\/users\/([^/]+)$/)
     if (userMatch && request.method === 'PATCH') {
-      if (!canManageUsers(context.role)) { send(response, 403, { error: 'Only organization or project administrators can manage users.' }); return }
+      if (!canManageUsers(context.role)) { send(response, 403, { error: 'Only the organization admin can manage users.' }); return }
       const id = decodeId(userMatch[1])
       const existing = store.getUser(id)
       if (!existing) { send(response, 404, { error: 'User not found.' }); return }
@@ -1230,10 +1284,13 @@ const server = createServer(async (request, response) => {
         patch.active = Boolean(body.active)
       }
       if (body.password !== undefined) {
-        if (typeof body.password !== 'string' || body.password.length < 8) { send(response, 400, { error: 'Password must be at least 8 characters.' }); return }
+        const passwordIssue = passwordProblem(body.password)
+        if (passwordIssue) { send(response, 400, { error: passwordIssue }); return }
         patch.password = body.password
       }
-      const updated = store.updateUser(id, patch)
+      const email = authRoutes.userEmailFromBody(body, { userId: id })
+      let updated = store.updateUser(id, patch)
+      if (email !== undefined && email !== updated.email) updated = store.setUserEmail(id, email)
       store.logActivity({
         actorId: context.actorId, actorRole: context.role, action: 'user_updated', entityType: 'user', entityId: id,
         detail: patch.password ? `${updated.displayName} updated (password reset)` : `${updated.displayName} updated · ${roleDefinition(updated.role).label}`,
@@ -1316,6 +1373,8 @@ const server = createServer(async (request, response) => {
       }
       return
     }
+    // Permit to Work documents, e-signatures and company checklists (server/permit-routes.mjs).
+    if (isPermitRoute(pathname) && await handlePermitRequest({ request, response, pathname, context, store, send, readJson })) return
     if (request.method === 'GET' && (pathname === '/api/records' || pathname === '/api/search')) {
       const limit = Number(url.searchParams.get('limit') ?? 100)
       const offset = Number(url.searchParams.get('offset') ?? 0)
@@ -1401,6 +1460,19 @@ const server = createServer(async (request, response) => {
       if (!record) { send(response, 404, { error: 'Record not found in the selected project scope.' }); return }
       if (!recordVisible(context, record)) { send(response, 403, { error: 'Your role is not permitted to view this record type.' }); return }
       send(response, 200, { events: store.getWorkflowHistory(id, context.projectIds) })
+      return
+    }
+    const workflowMatch = pathname.match(/^\/api\/records\/([^/]+)\/workflow$/)
+    if (request.method === 'GET' && workflowMatch) {
+      const id = decodeId(workflowMatch[1])
+      const record = store.getRecord(id, context.projectIds)
+      if (!record) { send(response, 404, { error: 'Record not found in the selected project scope.' }); return }
+      if (!recordVisible(context, record)) { send(response, 403, { error: 'Your role is not permitted to view this record type.' }); return }
+      const workflow = describeRecordWorkflow(record, {
+        role: context.role, actorId: context.actorId, events: store.getWorkflowHistory(id, context.projectIds), details: store.getWorkflowStepDetails(id),
+        canAct: context.projectId !== 'all', canPerform: (action) => store.canPerformWorkflowAction(id, action, context.actorId),
+      })
+      send(response, 200, { workflow })
       return
     }
     const transitionMatch = pathname.match(/^\/api\/records\/([^/]+)\/transitions$/)
@@ -1568,7 +1640,7 @@ const server = createServer(async (request, response) => {
     if (request.method === 'GET' && pathname === '/api/id-card-control') {
       if (!canViewIdCardControl(context.role)) { send(response, 403, { error: 'Your role cannot view the ID card control register.' }); return }
       const statusFilter = ['Active', 'Approved', 'Pending', 'Rejected'].includes(url.searchParams.get('status') ?? '') ? url.searchParams.get('status') : undefined
-      const result = store.listIdCardControl(context.projectIds, { q: url.searchParams.get('q') ?? '', status: statusFilter })
+      const result = store.listIdCardControl(context.projectIds, { q: store.idCards.searchTermFor(url.searchParams.get('q') ?? ''), status: statusFilter })
       send(response, 200, { ...result, canControl: canControlIdCards(context.role) })
       return
     }
@@ -1636,8 +1708,40 @@ const server = createServer(async (request, response) => {
       if (!sourceId) { send(response, 400, { error: 'attachmentId is required.' }); return }
       const source = store.getAttachment(sourceId, context.projectIds)
       if (!source || source.entityType !== 'legal_document') { send(response, 404, { error: 'Source copy not found in the legal vault.' }); return }
-      const copied = store.copyAttachment(sourceId, { entityType: 'legal_document', entityId: document.id, projectId: document.projectId, label: typeof body.label === 'string' ? body.label : '' }, { ...context, actorRole: context.role })
-      if (copied.error) { send(response, copied.status, { error: copied.error }); return }
+      let sourceBytes
+      try {
+        sourceBytes = await readAttachmentBytes(source)
+      } catch (error) {
+        if (error instanceof ObjectStorageError && error.status === 404) { send(response, 502, { error: 'The source copy is missing from cloud storage and cannot be duplicated.' }); return }
+        storageUnavailable(response, error, 'read the source copy from cloud storage')
+        return
+      }
+      const copyId = randomUUID()
+      let copyStorage = { storageDriver: 'sqlite', storageKey: '' }
+      if (storage.cloud) {
+        // A copied attachment always gets its own object, so deleting one copy never removes the source's file.
+        try {
+          copyStorage = await storeUploadInCloud({ projectId: document.projectId, entityType: 'legal_document', attachmentId: copyId, fileName: source.fileName, mimeType: source.mimeType, data: sourceBytes })
+        } catch (error) {
+          storageUnavailable(response, error, 'store the copied file in cloud storage')
+          return
+        }
+      }
+      let copied
+      try {
+        copied = store.copyAttachment(sourceId, {
+          id: copyId, entityType: 'legal_document', entityId: document.id, projectId: document.projectId,
+          label: typeof body.label === 'string' ? body.label : '', sourceData: sourceBytes, ...copyStorage,
+        }, { ...context, actorRole: context.role })
+      } catch (error) {
+        await removeCloudObjects([{ id: copyId, ...copyStorage }], 'legal copy')
+        throw error
+      }
+      if (copied.error) {
+        await removeCloudObjects([{ id: copyId, ...copyStorage }], 'legal copy')
+        send(response, copied.status, { error: copied.error })
+        return
+      }
       store.logActivity({ projectId: document.projectId, actorId: context.actorId, actorRole: context.role, action: 'legal_copy_attached', entityType: 'legal_document', entityId: document.id, detail: `Copy of ${copied.attachment.fileName} attached to ${document.title}` })
       send(response, 201, { document: store.getLegalDocument(document.id, context.projectIds) })
       return
@@ -1650,8 +1754,10 @@ const server = createServer(async (request, response) => {
       const attachmentId = decodeId(legalAttachmentDeleteMatch[2])
       const document = store.getLegalDocument(id, context.projectIds)
       if (!document) { send(response, 404, { error: 'Legal document not found in the selected project scope.' }); return }
+      const existingAttachment = store.getAttachment(attachmentId, context.projectIds)
       const removed = store.deleteAttachment(attachmentId, { entityType: 'legal_document', entityId: document.id, projectIds: context.projectIds })
       if (!removed) { send(response, 404, { error: 'Attached copy not found on this legal document.' }); return }
+      await removeCloudObjects([existingAttachment], 'legal copy')
       store.logActivity({ projectId: document.projectId, actorId: context.actorId, actorRole: context.role, action: 'legal_copy_removed', entityType: 'legal_document', entityId: document.id, detail: `An attached copy was removed from ${document.title}` })
       send(response, 200, { document: store.getLegalDocument(document.id, context.projectIds) })
       return
@@ -1665,7 +1771,20 @@ const server = createServer(async (request, response) => {
       if (!document) { send(response, 404, { error: 'Legal document not found in the selected project scope.' }); return }
       const body = await readJson(request, { maxBytes: UPLOAD_JSON_MAX_BYTES })
       const upload = parseUploadPayload(body)
-      store.insertAttachment({ projectId: document.projectId, entityType: 'legal_document', entityId: document.id, ...upload }, { ...context, actorRole: context.role })
+      const attachmentId = randomUUID()
+      let attachmentStorage
+      try {
+        attachmentStorage = await storeUploadInCloud({ projectId: document.projectId, entityType: 'legal_document', attachmentId, fileName: upload.fileName, mimeType: upload.mimeType, data: upload.data })
+      } catch (error) {
+        storageUnavailable(response, error, 'store the uploaded file in cloud storage')
+        return
+      }
+      try {
+        store.insertAttachment({ id: attachmentId, projectId: document.projectId, entityType: 'legal_document', entityId: document.id, ...upload, ...attachmentStorage }, { ...context, actorRole: context.role })
+      } catch (error) {
+        await removeCloudObjects([{ id: attachmentId, ...attachmentStorage }], 'legal copy')
+        throw error
+      }
       store.logActivity({ projectId: document.projectId, actorId: context.actorId, actorRole: context.role, action: 'legal_copy_attached', entityType: 'legal_document', entityId: document.id, detail: `Copy ${upload.fileName} (${upload.sizeBytes} bytes) attached to ${document.title}` })
       send(response, 201, { document: store.getLegalDocument(document.id, context.projectIds) })
       return
@@ -1694,7 +1813,9 @@ const server = createServer(async (request, response) => {
       const id = decodeId(legalMatch[1])
       const existing = store.getLegalDocument(id, context.projectIds)
       if (!existing) { send(response, 404, { error: 'Legal document not found in the selected project scope.' }); return }
+      const cloudObjects = store.listAttachmentStorage('legal_document', id)
       store.deleteLegalDocument(id, context.projectIds)
+      await removeCloudObjects(cloudObjects, 'legal document')
       store.logActivity({ projectId: existing.projectId, actorId: context.actorId, actorRole: context.role, action: 'legal_document_deleted', entityType: 'legal_document', entityId: id, detail: `${existing.title} deleted from the legal vault` })
       send(response, 200, { ok: true })
       return
@@ -1707,10 +1828,22 @@ const server = createServer(async (request, response) => {
       const permitted = attachment.entityType === 'legal_document' ? canViewLegalDocs(context.role)
         : attachment.entityType === 'induction_document' ? canViewInductionDocs(context.role) : false
       if (!permitted) { send(response, 403, { error: 'Your role cannot download this attachment.' }); return }
+      let bytes
+      try {
+        bytes = await readAttachmentBytes(attachment)
+      } catch (error) {
+        if (error instanceof ObjectStorageError && error.status === 404) {
+          console.error(`Attachment ${attachment.id} is missing from cloud storage:`, error.message)
+          send(response, 502, { error: 'The stored file could not be found in cloud storage. Contact your administrator.' })
+          return
+        }
+        storageUnavailable(response, error, 'retrieve the file from cloud storage')
+        return
+      }
       const wantsInline = url.searchParams.get('disposition') === 'inline' && INLINE_PREVIEW_MIME.has(attachment.mimeType)
-      sendBuffer(response, 200, attachment.content, {
+      sendBuffer(response, 200, bytes, {
         'content-type': attachment.mimeType,
-        'content-length': String(attachment.sizeBytes),
+        'content-length': String(bytes.length),
         'content-disposition': `${wantsInline ? 'inline' : 'attachment'}; ${cleanUploadHeaders(attachment.fileName)}`,
         'x-content-type-options': 'nosniff',
       })
@@ -1745,11 +1878,29 @@ const server = createServer(async (request, response) => {
       if (body.title !== undefined && (typeof body.title !== 'string' || body.title.trim().length > 160)) { send(response, 400, { error: 'Document title must be 160 characters or fewer.' }); return }
       if (body.notes !== undefined && (typeof body.notes !== 'string' || body.notes.trim().length > 600)) { send(response, 400, { error: 'Notes must be 600 characters or fewer.' }); return }
       const upload = parseUploadPayload(body)
-      const result = store.createInductionDocument({
-        workerId, documentType, title: typeof body.title === 'string' ? body.title.trim() : '',
-        notes: typeof body.notes === 'string' ? body.notes.trim() : '', inductionRef: textValue(body.inductionRef, 60),
-      }, upload, { ...context, actorRole: context.role })
-      if (result.error) { send(response, result.status, { error: result.error }); return }
+      const attachmentId = randomUUID()
+      let attachmentStorage
+      try {
+        attachmentStorage = await storeUploadInCloud({ projectId: context.projectId, entityType: 'induction_document', attachmentId, fileName: upload.fileName, mimeType: upload.mimeType, data: upload.data })
+      } catch (error) {
+        storageUnavailable(response, error, 'store the induction document in cloud storage')
+        return
+      }
+      let result
+      try {
+        result = store.createInductionDocument({
+          workerId, documentType, title: typeof body.title === 'string' ? body.title.trim() : '',
+          notes: typeof body.notes === 'string' ? body.notes.trim() : '', inductionRef: textValue(body.inductionRef, 60),
+        }, { ...upload, id: attachmentId, ...attachmentStorage }, { ...context, actorRole: context.role })
+      } catch (error) {
+        await removeCloudObjects([{ id: attachmentId, ...attachmentStorage }], 'induction document')
+        throw error
+      }
+      if (result.error) {
+        await removeCloudObjects([{ id: attachmentId, ...attachmentStorage }], 'induction document')
+        send(response, result.status, { error: result.error })
+        return
+      }
       const document = result.document
       store.logActivity({ projectId: document.projectId, actorId: context.actorId, actorRole: context.role, action: 'induction_document_uploaded', entityType: 'induction_document', entityId: document.id, detail: `${document.documentType} uploaded for ${document.workerName} (${document.workerCode}) · ${upload.fileName}` })
       send(response, 201, { document })
@@ -1779,7 +1930,9 @@ const server = createServer(async (request, response) => {
       const id = decodeId(inductionMatch[1])
       const existing = store.getInductionDocument(id, context.projectIds)
       if (!existing) { send(response, 404, { error: 'Induction document not found in the selected project scope.' }); return }
+      const cloudObjects = store.listAttachmentStorage('induction_document', id)
       store.deleteInductionDocument(id, context.projectIds)
+      await removeCloudObjects(cloudObjects, 'induction document')
       store.logActivity({ projectId: existing.projectId, actorId: context.actorId, actorRole: context.role, action: 'induction_document_deleted', entityType: 'induction_document', entityId: id, detail: `${existing.documentType} for ${existing.workerName} removed` })
       send(response, 200, { ok: true })
       return
@@ -1824,7 +1977,7 @@ const server = createServer(async (request, response) => {
       const scan = store.getGateScan(body.code, context.projectIds)
       if (!scan.found && body.logDenied) {
         const activeProject = context.projectId === 'all' ? context.projectIds[0] : context.projectId
-        store.gateScanLog(body.code.trim().toUpperCase(), 'Invalid ID — not registered', [activeProject], typeof body.gate === 'string' ? body.gate : 'North Gate', body.direction === 'OUT' ? 'OUT' : 'IN')
+        store.gateScanLog(String(scan.code || body.code.trim()).toUpperCase(), scan.logReason || 'Invalid ID — not registered', [activeProject], typeof body.gate === 'string' ? body.gate : 'North Gate', body.direction === 'OUT' ? 'OUT' : 'IN')
       }
       send(response, 200, scan)
       return
@@ -1885,7 +2038,9 @@ const server = createServer(async (request, response) => {
       const records = store.listRecords({ projectIds: [conversation.projectId], limit: 500, types: allowed ?? undefined }).records
       const dashboard = scopedDashboard(store.getDashboard([conversation.projectId]), records, context)
       const project = store.getProject(conversation.projectId, context.projectIds)
-      const result = generateAiReply({ message: body.message.trim(), language: body.language ?? 'auto', dashboard, records, projectName: project?.name ?? 'the selected project', focusType })
+      // Account ids such as "local-developer" are not names: without a sign-in the record owner is the role.
+      const ownerName = context.authMode === 'session' ? (context.name || context.roleLabel) : context.roleLabel
+      const result = generateAiReply({ message: body.message.trim(), language: body.language ?? 'auto', dashboard, records, projectName: project?.name ?? 'the selected project', focusType, ownerName })
       const proposalType = result.meta?.proposal?.kind === 'create_record' ? result.meta.proposal.payload?.type : null
       if (proposalType && !canCreateRecord(context.role, proposalType)) {
         result.content = `Your role (${context.roleLabel}) cannot create ${registerFor(proposalType)?.label ?? proposalType} records. Ask a colleague in the responsible department, or an organization administrator, to raise it.`
@@ -1938,19 +2093,80 @@ const server = createServer(async (request, response) => {
       send(response, 200, { events: mergedAudit(context, limitValue), gateEvents: gate.events })
       return
     }
+    // Database snapshots: local VACUUM INTO copy, uploaded to cloud storage when configured.
+    if (request.method === 'POST' && pathname === '/api/system/backup') {
+      if (!ADMIN_ROLES.has(context.role)) { send(response, 403, { error: 'Only organization or project administrators can back up the database.' }); return }
+      const result = await createDatabaseBackup({ store, storage, backupDir, keep: DEFAULT_BACKUP_KEEP })
+      if (result.uploadError) {
+        console.error('Database backup upload failed:', result.uploadError)
+        send(response, 502, {
+          error: `A local snapshot was created, but uploading it to cloud storage failed. ${result.uploadError}`,
+          localBackupCreated: true, fileName: result.fileName,
+        })
+        return
+      }
+      store.logActivity({
+        projectId: context.projectId !== 'all' ? context.projectId : '', actorId: context.actorId, actorRole: context.role,
+        action: result.uploaded ? 'database_backup_uploaded' : 'database_backup_created', entityType: 'system', entityId: result.fileName,
+        detail: `${result.fileName} (${result.sizeBytes} bytes) ${result.uploaded ? `backed up to cloud storage (${result.key})` : 'saved locally — cloud storage is not configured'}`,
+      })
+      send(response, 201, {
+        backup: { fileName: result.fileName, sizeBytes: result.sizeBytes, createdAt: result.createdAt, uploaded: result.uploaded, location: result.uploaded ? 'cloud' : 'local' },
+      })
+      return
+    }
+    if (request.method === 'GET' && pathname === '/api/system/backups') {
+      if (!ADMIN_ROLES.has(context.role)) { send(response, 403, { error: 'Only organization or project administrators can view database backups.' }); return }
+      const local = listLocalBackups(backupDir)
+      let cloud = []
+      let warning = ''
+      if (storage.cloud) {
+        try {
+          cloud = await listCloudBackups(storage)
+        } catch (error) {
+          console.error('Cloud backup list failed:', error?.message ?? error)
+          warning = error instanceof ObjectStorageError && (error.status === 401 || error.status === 403)
+            ? 'Cloud storage rejected the server credentials, so cloud backups could not be listed.'
+            : 'Cloud storage is unavailable right now, so only local snapshots are listed.'
+        }
+      }
+      send(response, 200, { cloudConfigured: storage.cloud, cloud, local, warning })
+      return
+    }
+    const backupDownloadMatch = pathname.match(/^\/api\/system\/backups\/([^/]+)\/download$/)
+    if (backupDownloadMatch && request.method === 'GET') {
+      if (!ADMIN_ROLES.has(context.role)) { send(response, 403, { error: 'Only organization or project administrators can download database backups.' }); return }
+      const fileName = decodeId(backupDownloadMatch[1])
+      let file = null
+      try {
+        file = await readBackupFile({ storage, backupDir, fileName })
+      } catch (error) {
+        storageUnavailable(response, error, 'download the backup from cloud storage')
+        return
+      }
+      if (!file) { send(response, 404, { error: 'Backup file not found.' }); return }
+      sendBuffer(response, 200, file.bytes, {
+        'content-type': 'application/vnd.sqlite3', 'content-length': String(file.bytes.length),
+        'content-disposition': `attachment; filename="${file.fileName}"`,
+      })
+      return
+    }
     if (request.method === 'GET' && pathname === '/api/system') {
       let fileSize = 0
       try { fileSize = statSync(databasePath).size } catch { fileSize = 0 }
+      const attachmentStats = store.getAttachmentStorageStats()
       send(response, 200, {
         status: 'operational', version: '2.0.0', dataset: store.getDashboard().dataset,
         uptimeSeconds: Math.round((Date.now() - startedAt) / 1000), startedAt: new Date(startedAt).toISOString(),
         node: process.version, platform: process.platform, actorId: context.actorId, role: context.role, authMode: context.authMode,
         database: { engine: 'SQLite (node:sqlite)', mode: 'local embedded', fileSizeBytes: fileSize },
+        storage: { ...storage.describe(), attachments: attachmentStats, backupKeep: DEFAULT_BACKUP_KEEP },
         stats: store.getStats(), memory: { rssMb: Math.round(process.memoryUsage().rss / 1048576), heapMb: Math.round(process.memoryUsage().heapUsed / 1048576) },
         ai: deepSeekStatus(),
         checks: [
           { name: 'API gateway', status: 'operational', detail: 'Responding normally' },
           { name: 'SQLite datastore', status: 'operational', detail: 'WAL-ready embedded database' },
+          { name: 'Document storage', status: 'operational', detail: storage.cloud ? `Cloud object storage · bucket "${storage.bucket}"` : 'Local SQLite BLOB storage · cloud optional' },
           { name: 'Biggie engine', status: 'operational', detail: deepSeekStatus().label },
           { name: 'Gate scanner bridge', status: 'operational', detail: 'Manual & camera QR input available' },
         ],
@@ -1992,12 +2208,17 @@ server.listen(port, host, () => {
   console.log(`SENTRAVA API listening on http://${host}:${port}`)
   if (staticApp) console.log('Web app: serving the built app from dist/')
   console.log(`SQLite database: ${databasePath}`)
+  console.log(storage.cloud
+    ? `Document storage: cloud object storage (bucket "${storage.bucket}" at ${storage.describe().endpointHost}, prefix "${storage.prefix}")`
+    : 'Document storage: local SQLite BLOBs (set SENTRAVA_STORAGE_DRIVER=s3 to use free cloud object storage)')
   console.log(`WhatsApp agent: ${agentStatus().label}`)
 })
 server.on('error', (error) => {
   console.error(`SENTRAVA API could not start on port ${port}: ${error.message}`)
   process.exit(1)
 })
+// Permits whose end time has passed move to Expired (checked at start-up and every minute).
+startPermitExpiryTimer(store)
 
 // Webhook-only listener: point a public tunnel here so only /api/whatsapp/webhook is reachable from the internet.
 const webhookServer = webhookPort

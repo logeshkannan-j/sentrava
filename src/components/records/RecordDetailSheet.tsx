@@ -1,31 +1,67 @@
 import { useQuery } from '@tanstack/react-query'
-import { ArrowRight, Clock3, History, Info, Pencil, ShieldCheck, Workflow, X } from 'lucide-react'
-import { useState } from 'react'
+import { ArrowRight, Check, Clock3, History, Info, Minus, Pencil, ShieldCheck, Workflow, X } from 'lucide-react'
+import { useState, type ReactNode } from 'react'
 import { useApp } from '../../lib/app-context'
-import { getRecord, getWorkflowHistory } from '../../lib/api'
+import { getRecord, getRecordWorkflow, getWorkflowHistory } from '../../lib/api'
+import { asChecklist, displayScalar, fieldLabel, humanizeKey, isSensitiveField } from '../../lib/record-display'
 import { recordTypeLabel } from '../../lib/record-meta'
 import { registerFieldsForType } from '../../lib/registers'
 import type { RecordRow, WorkflowAction } from '../../lib/types'
-import { cn, evidenceLabel, formatDate, formatDateTime, formatRelative, humanizeAction, priorityTone, roleLabel, statusTone, titleCase } from '../../lib/utils'
+import { cn, evidenceLabel, formatDate, formatDateTime, formatRelative, humanizeAction, priorityTone, roleLabel, statusTone } from '../../lib/utils'
+import type { WorkflowStepAction } from '../../lib/workflow-types'
 import { Badge, Button, IconButton } from '../ui/primitives'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../ui/dialog'
 import { DetailGrid, Tabs } from '../ui/tabs'
 import { EmptyState, ErrorState, Skeleton } from '../ui/states'
 import { RecordFormDialog } from './RecordFormDialog'
+import { WorkflowHistoryList, WorkflowPanel } from './WorkflowPanel'
+import { WorkflowStepDialog } from './WorkflowStepDialog'
 import { WorkflowTransitionDialog } from './WorkflowTransitionDialog'
+import { WorkerPhotoSection } from '../idcards/PersonPhoto'
 
-function metaLabel(type: string, key: string): string {
-  const fromCatalog = registerFieldsForType(type).find((field) => field.key === key)?.label
-  if (fromCatalog) return fromCatalog
-  const map: Record<string, string> = { workParty: 'Work party', validFrom: 'Valid from', validTo: 'Valid to', capaOwner: 'CAPA owner', bloodGroup: 'Blood group', emergencyContact: 'Emergency contact', idNumber: 'Government ID reference', validUntil: 'Valid until', docType: 'Document type', minStock: 'Minimum stock', nextInspection: 'Next inspection' }
-  return map[key] ?? titleCase(key.replace(/([a-z])([A-Z])/g, '$1 $2'))
-}
-
-function renderMetaValue(value: unknown): string {
-  if (value === null || value === undefined || value === '') return '—'
-  if (typeof value === 'boolean') return value ? 'Yes' : 'No'
-  if (typeof value === 'object') return JSON.stringify(value)
-  return String(value)
+/** One record detail: dates in the app format, IDs masked, lists and checklists as readable rows instead of raw data. */
+function MetaValue({ type, fieldKey, value, meta, depth = 0 }: { type: string; fieldKey: string; value: unknown; meta: Record<string, unknown>; depth?: number }): ReactNode {
+  const fieldType = registerFieldsForType(type).find((field) => field.key === fieldKey)?.type
+  if (Array.isArray(value)) {
+    if (!value.length) return '—'
+    if (value.every((item) => item === null || typeof item !== 'object')) return value.map((item) => displayScalar(item)).join(', ')
+    const checklist = asChecklist(value)
+    if (checklist) {
+      return (
+        <ul className="space-y-1">
+          {checklist.map((entry, index) => (
+            <li key={`${entry.label}-${index}`} className="flex items-start gap-1.5">
+              <span className={cn('mt-[2px] grid size-4 shrink-0 place-items-center rounded-full', entry.state === 'yes' ? 'bg-success-soft text-success' : entry.state === 'no' ? 'bg-critical-soft text-critical' : 'bg-surface-3 text-ink-3')} aria-hidden>
+                {entry.state === 'yes' ? <Check size={10} strokeWidth={3} /> : entry.state === 'no' ? <X size={10} strokeWidth={3} /> : <Minus size={10} />}
+              </span>
+              <span><span className="sr-only">{entry.state === 'yes' ? 'Yes: ' : entry.state === 'no' ? 'No: ' : ''}</span>{entry.label}{entry.note && <span className="text-ink-3"> — {entry.note}</span>}</span>
+            </li>
+          ))}
+        </ul>
+      )
+    }
+    return (
+      <div className="space-y-1.5">
+        {value.map((item, index) => <MetaValue key={index} type={type} fieldKey={fieldKey} value={item} meta={meta} depth={depth + 1} />)}
+      </div>
+    )
+  }
+  if (value && typeof value === 'object') {
+    const entries = Object.entries(value as Record<string, unknown>).filter(([, item]) => item !== '' && item !== null && item !== undefined)
+    if (!entries.length) return '—'
+    if (depth > 2) return entries.map(([key, item]) => `${humanizeKey(key)}: ${typeof item === 'object' ? '…' : displayScalar(item)}`).join(' · ')
+    return (
+      <dl className="space-y-1 rounded-lg border border-line-soft bg-surface px-2.5 py-1.5">
+        {entries.map(([key, item]) => (
+          <div key={key} className="flex flex-wrap gap-x-1.5">
+            <dt className="text-[10.5px] font-bold text-ink-2">{humanizeKey(key)}:</dt>
+            <dd className="text-[11.5px]"><MetaValue type={type} fieldKey={key} value={item} meta={value as Record<string, unknown>} depth={depth + 1} /></dd>
+          </div>
+        ))}
+      </dl>
+    )
+  }
+  return displayScalar(value, { type: fieldType, sensitive: isSensitiveField(fieldKey, meta) })
 }
 
 export function RecordDetailSheet({ recordId, open, onClose }: { recordId: string; open: boolean; onClose: () => void }) {
@@ -33,6 +69,7 @@ export function RecordDetailSheet({ recordId, open, onClose }: { recordId: strin
   const [tab, setTab] = useState('overview')
   const [editOpen, setEditOpen] = useState(false)
   const [pendingAction, setPendingAction] = useState<WorkflowAction | null>(null)
+  const [pendingStep, setPendingStep] = useState<WorkflowStepAction | null>(null)
 
   const recordQuery = useQuery({
     queryKey: ['record', recordId, projectId],
@@ -46,6 +83,12 @@ export function RecordDetailSheet({ recordId, open, onClose }: { recordId: strin
     enabled: open && Boolean(recordId),
   })
   const events = historyQuery.data?.events ?? []
+  const workflowQuery = useQuery({
+    queryKey: ['record', recordId, projectId, 'workflow'],
+    queryFn: ({ signal }) => getRecordWorkflow(recordId, signal),
+    enabled: open && Boolean(recordId),
+  })
+  const workflow = workflowQuery.data?.workflow
   const readOnly = projectId === 'all'
   const project = projects.find((item) => item.id === record?.projectId)
 
@@ -70,6 +113,14 @@ export function RecordDetailSheet({ recordId, open, onClose }: { recordId: strin
               record={record} events={events} eventsLoading={historyQuery.isLoading} projectName={project?.name ?? record.projectId}
               tab={tab} setTab={setTab} readOnly={readOnly} onClose={onClose}
               onEdit={() => setEditOpen(true)} onAction={(action) => setPendingAction(action)}
+              workflowPanel={(
+                <WorkflowPanel
+                  workflow={workflow} loading={workflowQuery.isLoading} error={workflowQuery.error as Error | null} onRetry={() => workflowQuery.refetch()}
+                  readOnly={readOnly} onStepAction={(action) => setPendingStep(action)} onBuiltinAction={(action) => setPendingAction(action)}
+                />
+              )}
+              workflowHistory={workflow ? <WorkflowHistoryList items={workflow.history} /> : null}
+              nextStepCount={workflow ? workflow.actions.filter((action) => action.allowed).length : undefined}
             />
           )}
         </DialogContent>
@@ -83,11 +134,18 @@ export function RecordDetailSheet({ recordId, open, onClose }: { recordId: strin
           onDone={() => { setTab('history') }}
         />
       )}
+      {record && (
+        <WorkflowStepDialog
+          open={Boolean(pendingStep)} onClose={() => setPendingStep(null)} record={record} action={pendingStep}
+          currentLabel={workflow?.current?.label ?? record.status}
+          procedure={workflow?.steps.find((step) => step.status === 'current')?.procedure}
+        />
+      )}
     </>
   )
 }
 
-function RecordBody({ record, events, eventsLoading, projectName, tab, setTab, readOnly, onClose, onEdit, onAction }: {
+function RecordBody({ record, events, eventsLoading, projectName, tab, setTab, readOnly, onClose, onEdit, onAction, workflowPanel, workflowHistory, nextStepCount }: {
   record: RecordRow
   events: Array<{ id: string; action: string; fromStatus: string; toStatus: string; actorId: string; actorRole: string; reason: string; evidence: Record<string, unknown>; createdAt: string }>
   eventsLoading: boolean
@@ -98,8 +156,11 @@ function RecordBody({ record, events, eventsLoading, projectName, tab, setTab, r
   onClose: () => void
   onEdit: () => void
   onAction: (action: WorkflowAction) => void
+  workflowPanel?: ReactNode
+  workflowHistory?: ReactNode
+  nextStepCount?: number
 }) {
-  const metaEntries = Object.entries(record.meta ?? {}).filter(([, value]) => value !== '' && value !== null && value !== undefined)
+  const metaEntries = Object.entries(record.meta ?? {}).filter(([key, value]) => key !== 'photoDataUrl' && value !== '' && value !== null && value !== undefined)
   const actions = record.workflowActions ?? []
 
   return (
@@ -121,7 +182,7 @@ function RecordBody({ record, events, eventsLoading, projectName, tab, setTab, r
             className="w-fit"
             tabs={[
               { id: 'overview', label: 'Overview', icon: <Info size={12} /> },
-              { id: 'workflow', label: 'Workflow', icon: <Workflow size={12} />, count: actions.length },
+              { id: 'workflow', label: 'Workflow', icon: <Workflow size={12} />, count: nextStepCount ?? actions.length },
               { id: 'history', label: 'History', icon: <History size={12} />, count: events.length },
             ]}
           />
@@ -132,6 +193,7 @@ function RecordBody({ record, events, eventsLoading, projectName, tab, setTab, r
         {tab === 'overview' && (
           <div className="space-y-5">
             {readOnly && <div className="rounded-xl border border-warning/25 bg-warning-soft px-3.5 py-2.5 text-[11.5px] leading-relaxed text-warning">Portfolio scope is read-only. Select a specific project to edit this record or run workflow actions.</div>}
+            {record.type === 'worker' && <WorkerPhotoSection workerId={record.id} name={record.name} code={record.code} projectId={record.projectId} />}
             {record.description && (
               <div>
                 <div className="eyebrow mb-1.5">Description</div>
@@ -158,8 +220,8 @@ function RecordBody({ record, events, eventsLoading, projectName, tab, setTab, r
                   <dl className="divide-y divide-line-soft">
                     {metaEntries.map(([key, value]) => (
                       <div key={key} className="grid grid-cols-[40%_60%] gap-3 bg-surface-2/40 px-3.5 py-2.5">
-                        <dt className="text-[11px] font-bold text-ink-2">{metaLabel(record.type, key)}</dt>
-                        <dd className="break-words text-[12px] font-medium text-ink">{renderMetaValue(value)}</dd>
+                        <dt className="text-[11px] font-bold text-ink-2">{fieldLabel(record.type, key)}</dt>
+                        <dd className="break-words text-[12px] font-medium text-ink"><MetaValue type={record.type} fieldKey={key} value={value} meta={record.meta ?? {}} /></dd>
                       </div>
                     ))}
                   </dl>
@@ -168,14 +230,16 @@ function RecordBody({ record, events, eventsLoading, projectName, tab, setTab, r
             )}
             <div className="flex items-start gap-2 rounded-xl border border-line-soft bg-surface-2/40 px-3.5 py-2.5 text-[11px] leading-relaxed text-ink-3">
               <ShieldCheck size={14} className="mt-0.5 shrink-0 text-success" />
-              <span>Record ID <span className="font-mono text-[10.5px] text-ink-2">{record.id}</span> · Status changes are only made through workflow transitions with evidence, and every change is stored in the audit trail.</span>
+              <span>The status only changes through the workflow steps, and every step is kept in the history with who did it and when.</span>
             </div>
           </div>
         )}
 
-        {tab === 'workflow' && (
+        {tab === 'workflow' && workflowPanel}
+
+        {tab === 'workflow' && !workflowPanel && (
           <div className="space-y-3">
-            <p className="text-[12px] leading-relaxed text-ink-2">Available actions are derived from the workflow state machine, your configured role (<span className="font-semibold text-ink">local-developer · org_admin</span>) and separation-of-duties rules.</p>
+            <p className="text-[12px] leading-relaxed text-ink-2">The next steps depend on where this record is in its workflow and on your role.</p>
             {actions.length === 0 ? (
               <EmptyState
                 icon={<Workflow size={21} />}
@@ -209,7 +273,9 @@ function RecordBody({ record, events, eventsLoading, projectName, tab, setTab, r
           </div>
         )}
 
-        {tab === 'history' && (
+        {tab === 'history' && workflowHistory}
+
+        {tab === 'history' && !workflowHistory && (
           <div>
             {eventsLoading ? (
               <div className="space-y-3">{[...Array(4)].map((_, index) => <div key={index} className="surface-flat p-4"><Skeleton className="h-3 w-32" /><Skeleton className="mt-2 h-2.5 w-48" /><Skeleton className="mt-2 h-2.5 w-full" /></div>)}</div>

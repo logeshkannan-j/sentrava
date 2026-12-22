@@ -1,0 +1,1050 @@
+{
+  "$comment": "Workflow for every record type. A state id is the status stored on the record. 'aliases' map old statuses to a state so older records stay valid. Transitions: roles may use roleGroups names; 'confirm' = tick-box confirmations; 'reason' = note required (true or the question to ask); 'requires' = fields that must have a value before the step; 'asks' = optional fields offered in the step; 'sets' = values written on the record; 'checks' = value rules; 'independentOf' = actions this person must not have done on the same record; 'when' = only for records whose field matches. Permit, worker and gate pass keep their built-in steps in server/workflows.mjs; 'builtin' only describes their stepper.",
+  "version": 1,
+  "roleGroups": {
+    "admins": ["org_admin", "project_admin"],
+    "safetyLead": ["org_admin", "project_admin", "safety_manager"],
+    "safetyTeam": ["org_admin", "project_admin", "safety_manager", "safety_officer"],
+    "siteTeam": ["org_admin", "project_admin", "safety_manager", "safety_officer", "supervisor"],
+    "hr": ["org_admin", "project_admin", "workforce_admin"],
+    "hrSafety": ["org_admin", "project_admin", "workforce_admin", "safety_manager", "safety_officer"],
+    "hrSafetyLead": ["org_admin", "project_admin", "workforce_admin", "safety_manager"],
+    "engineering": ["org_admin", "project_admin", "engineering_manager"],
+    "quality": ["org_admin", "project_admin", "quality_manager"],
+    "qualitySafety": ["org_admin", "project_admin", "quality_manager", "safety_manager", "safety_officer"],
+    "qualitySafetyLead": ["org_admin", "project_admin", "quality_manager", "safety_manager"],
+    "security": ["org_admin", "project_admin", "gate_operator"],
+    "procurement": ["org_admin", "project_admin", "procurement_manager"],
+    "requesters": ["org_admin", "project_admin", "safety_manager", "safety_officer", "supervisor", "procurement_manager"],
+    "requestApprovers": ["org_admin", "project_admin", "safety_manager", "procurement_manager"],
+    "everyone": ["org_admin", "project_admin", "safety_manager", "safety_officer", "workforce_admin", "supervisor", "gate_operator", "engineering_manager", "quality_manager", "procurement_manager"]
+  },
+  "confirmations": {
+    "identity_checked": "Identity documents checked against original",
+    "eligibility_reviewed": "Eligibility and right-to-work reviewed",
+    "risk_assessment_complete": "Risk assessment is complete and attached",
+    "controls_verified": "Control measures verified on site",
+    "site_controls_verified": "Site controls verified at location",
+    "isolations_confirmed": "Isolations confirmed and locked out",
+    "permit_closeout_verified": "Work area close-out verified",
+    "active_worker_confirmed": "Active worker confirmed in this project",
+    "induction_completed": "Induction completed and attendance signed",
+    "corrective_action_assigned": "Corrective action owner and due date assigned",
+    "corrective_action_verified": "Corrective action checked on site and it works",
+    "immediate_controls_in_place": "Immediate controls in place — the area is safe",
+    "investigation_complete": "Investigation finished and findings written down",
+    "corrective_actions_completed": "All corrective actions are done and checked",
+    "containment_in_place": "Affected work or material is held back",
+    "effectiveness_checked": "Checked on site that the problem has not come back",
+    "hazards_reviewed": "Hazards and controls talked through with the work crew",
+    "attendance_recorded": "Attendance sheet signed by everyone present",
+    "training_records_checked": "Attendance sheet and test results checked",
+    "lessons_shared": "Lessons shared with the crew",
+    "inspection_checklist_done": "Inspection checklist filled in on site",
+    "tag_fixed": "Tag fixed on the item",
+    "taken_out_of_use": "Item taken out of use and tagged — do not use",
+    "pre_lift_checks_done": "Crane, rigging and lifting area checked before the lift",
+    "minutes_shared": "Minutes shared with all members",
+    "id_checked": "Photo ID checked at the gate",
+    "safety_briefing_given": "Safety briefing given and PPE issued",
+    "badge_returned": "Visitor badge and PPE returned",
+    "vehicle_checked": "Driver licence, vehicle papers and condition checked",
+    "exit_checked": "Vehicle and load checked at exit",
+    "material_checked": "Material counted and matched with the pass",
+    "documents_checked": "Documents checked against the originals",
+    "certificate_seen": "Doctor's certificate seen and filed",
+    "zero_energy_tested": "Tested — the equipment cannot start (zero energy)",
+    "workers_clear": "All workers clear and guards refitted",
+    "items_checked": "Items received and checked against the request",
+    "equipment_tested": "Equipment tested and safe to use",
+    "sample_labelled": "Sample labelled and sent with a test request",
+    "data_checked": "Figures checked against site registers"
+  },
+  "fields": {
+    "actionTaken": { "label": "What was done to fix it", "type": "textarea" },
+    "correctiveActions": { "label": "Corrective actions", "type": "textarea" },
+    "correctiveAction": { "label": "Corrective action plan", "type": "textarea" },
+    "rootCause": { "label": "Root cause", "type": "textarea" },
+    "repairDetails": { "label": "What was repaired", "type": "textarea" },
+    "issues": { "label": "Problem found", "type": "textarea" },
+    "poNumber": { "label": "Purchase order number", "type": "text" },
+    "resolution": { "label": "How it was fixed", "type": "textarea" }
+  },
+  "templates": {
+    "finding": {
+      "states": [
+        { "id": "Open", "step": 1 },
+        { "id": "In progress", "label": "Action assigned", "step": 2 },
+        { "id": "Action taken", "step": 3 },
+        { "id": "Verified", "step": 4, "tone": "good" },
+        { "id": "Closed", "step": 5, "end": true, "tone": "good" }
+      ],
+      "aliases": { "Completed": "Closed", "Submitted": "Open", "Draft": "Open" },
+      "transitions": [
+        { "action": "assign_corrective_action", "label": "Assign action", "from": "Open", "to": "In progress", "roles": ["siteTeam"], "confirm": ["corrective_action_assigned"], "asks": ["owner", "date"], "hint": "Name the person who will fix it and the date it must be fixed by." },
+        { "action": "record_action_taken", "label": "Mark action taken", "from": "In progress", "to": "Action taken", "roles": ["siteTeam"], "requires": ["actionTaken"] },
+        { "action": "send_back", "label": "Send back", "from": "Action taken", "to": "In progress", "roles": ["safetyTeam"], "reason": "What still needs to be fixed?", "tone": "neutral" },
+        { "action": "verify_corrective_action", "label": "Verify the fix", "from": "Action taken", "to": "Verified", "roles": ["safetyTeam"], "confirm": ["corrective_action_verified"], "reason": "What did you check on site?", "independentOf": ["record_action_taken"] },
+        { "action": "close_record", "label": "Close", "from": "Verified", "to": "Closed", "roles": ["safetyTeam"] }
+      ]
+    },
+    "investigation": {
+      "states": [
+        { "id": "Open", "label": "Reported", "step": 1 },
+        { "id": "Under investigation", "step": 2 },
+        { "id": "Corrective actions", "label": "Actions in progress", "step": 3 },
+        { "id": "Closed", "step": 4, "end": true, "tone": "good" }
+      ],
+      "aliases": { "Under review": "Under investigation", "In progress": "Under investigation", "In review": "Under investigation", "Completed": "Corrective actions", "Draft": "Open", "Submitted": "Open" },
+      "transitions": [
+        { "action": "start_investigation", "label": "Start investigation", "from": "Open", "to": "Under investigation", "roles": ["safetyTeam"], "confirm": ["immediate_controls_in_place"], "requires": ["immediateAction"] },
+        { "action": "record_corrective_actions", "label": "Record cause and actions", "from": "Under investigation", "to": "Corrective actions", "roles": ["safetyTeam"], "confirm": ["investigation_complete"], "requires": ["rootCause", "correctiveActions"], "asks": ["owner", "date"] },
+        { "action": "reopen_investigation", "label": "Send back", "from": "Corrective actions", "to": "Under investigation", "roles": ["safetyLead"], "reason": "What does the investigation still need?", "tone": "neutral" },
+        { "action": "close_investigation", "label": "Close", "from": "Corrective actions", "to": "Closed", "roles": ["safetyLead"], "confirm": ["corrective_actions_completed"], "reason": "Closing note", "independentOf": ["start_investigation"] }
+      ]
+    },
+    "capa": {
+      "states": [
+        { "id": "Open", "label": "Raised", "step": 1 },
+        { "id": "Root cause identified", "step": 2 },
+        { "id": "Action plan", "label": "Action plan agreed", "step": 3 },
+        { "id": "Implemented", "step": 4 },
+        { "id": "Verified effective", "step": 5, "tone": "good" },
+        { "id": "Closed", "step": 6, "end": true, "tone": "good" }
+      ],
+      "aliases": { "In progress": "Action plan", "Completed": "Implemented", "Submitted": "Open", "Draft": "Open", "In review": "Root cause identified" },
+      "transitions": [
+        { "action": "record_root_cause", "label": "Record root cause", "from": "Open", "to": "Root cause identified", "roles": ["qualitySafety"], "requires": ["rootCause"] },
+        { "action": "agree_action_plan", "label": "Agree action plan", "from": "Root cause identified", "to": "Action plan", "roles": ["qualitySafety"], "requires": ["correctiveAction"], "asks": ["owner", "date"] },
+        { "action": "mark_implemented", "label": "Mark implemented", "from": "Action plan", "to": "Implemented", "roles": ["qualitySafety"], "reason": "What was done?" },
+        { "action": "verify_capa_effectiveness", "label": "Verify it worked", "from": "Implemented", "to": "Verified effective", "roles": ["qualitySafetyLead"], "confirm": ["effectiveness_checked"], "requires": ["verification"], "independentOf": ["mark_implemented"] },
+        { "action": "reopen_action_plan", "label": "Not effective — back to plan", "from": "Implemented", "to": "Action plan", "roles": ["qualitySafetyLead"], "reason": "Why did it not work?", "tone": "neutral" },
+        { "action": "close_record", "label": "Close", "from": "Verified effective", "to": "Closed", "roles": ["qualitySafetyLead"] }
+      ]
+    },
+    "findingsCheck": {
+      "states": [
+        { "id": "Scheduled", "step": 1 },
+        { "id": "In progress", "step": 2 },
+        { "id": "Completed", "label": "Completed — findings open", "step": 3 },
+        { "id": "Findings closed", "step": 4, "end": true, "tone": "good" }
+      ],
+      "aliases": { "Pending": "Scheduled", "Planned": "Scheduled", "Due": "Scheduled", "Draft": "Scheduled", "Closed": "Findings closed" },
+      "transitions": [
+        { "action": "start_inspection", "label": "Start inspection", "from": "Scheduled", "to": "In progress", "roles": ["siteTeam"] },
+        { "action": "complete_inspection", "label": "Complete inspection", "from": "In progress", "to": "Completed", "roles": ["siteTeam"], "confirm": ["inspection_checklist_done"], "requires": ["score", "findings"], "asks": ["area"] },
+        { "action": "close_findings", "label": "Close findings", "from": "Completed", "to": "Findings closed", "roles": ["safetyTeam"], "requires": ["closedFindings"], "checks": [{ "field": "closedFindings", "atLeast": { "field": "findings" }, "message": "Close every finding first: the number of findings closed must match the number of findings." }] }
+      ]
+    },
+    "tagCheck": {
+      "states": [
+        { "id": "Inspection due", "step": 1 },
+        { "id": "Tagged safe", "step": 2, "end": true, "tone": "good" },
+        { "id": "Tagged unsafe", "step": 2, "tone": "bad" },
+        { "id": "Repaired", "step": 3, "optional": true },
+        { "id": "Re-inspected", "label": "Re-inspected — safe", "step": 4, "optional": true, "end": true, "tone": "good" }
+      ],
+      "cycle": true,
+      "aliases": { "In progress": "Inspection due", "Completed": "Inspection due", "Scheduled": "Inspection due", "Pending": "Inspection due", "Due": "Inspection due" },
+      "transitions": [
+        { "action": "tag_safe", "label": "Tag safe", "from": "Inspection due", "to": "Tagged safe", "roles": ["safetyTeam"], "confirm": ["inspection_checklist_done", "tag_fixed"] },
+        { "action": "tag_unsafe", "label": "Tag unsafe", "from": "Inspection due", "to": "Tagged unsafe", "roles": ["safetyTeam"], "confirm": ["taken_out_of_use"], "reason": "What is wrong with it?", "tone": "danger" },
+        { "action": "mark_repaired", "label": "Mark repaired", "from": "Tagged unsafe", "to": "Repaired", "roles": ["safetyTeam"], "requires": ["repairDetails"] },
+        { "action": "reinspect_safe", "label": "Re-inspect — safe", "from": "Repaired", "to": "Re-inspected", "roles": ["safetyTeam"], "confirm": ["inspection_checklist_done", "tag_fixed"], "independentOf": ["mark_repaired"] },
+        { "action": "reinspect_unsafe", "label": "Re-inspect — still unsafe", "from": "Repaired", "to": "Tagged unsafe", "roles": ["safetyTeam"], "confirm": ["taken_out_of_use"], "reason": "What is still wrong?", "tone": "danger" },
+        { "action": "next_inspection_due", "label": "Next inspection due", "from": ["Tagged safe", "Re-inspected"], "to": "Inspection due", "roles": ["safetyTeam"], "asks": ["date"], "tone": "neutral" }
+      ]
+    },
+    "resultCheck": {
+      "states": [
+        { "id": "Scheduled", "label": "Inspection due", "step": 1 },
+        { "id": "Passed", "step": 2, "end": true, "tone": "good" },
+        { "id": "Failed", "step": 2, "tone": "bad" },
+        { "id": "Repaired", "label": "Defects fixed", "step": 3, "optional": true },
+        { "id": "Re-inspected", "label": "Re-inspected — passed", "step": 4, "optional": true, "end": true, "tone": "good" }
+      ],
+      "aliases": { "In progress": "Scheduled", "Completed": "Scheduled", "Pending": "Scheduled", "Planned": "Scheduled", "Due": "Scheduled", "Draft": "Scheduled" },
+      "transitions": [
+        { "action": "pass_inspection", "label": "Passed", "from": "Scheduled", "to": "Passed", "roles": ["safetyTeam"], "confirm": ["inspection_checklist_done"], "requires": ["result"], "checks": [{ "field": "result", "in": ["Pass", "Pass with observations"] }] },
+        { "action": "fail_inspection", "label": "Failed", "from": "Scheduled", "to": "Failed", "roles": ["safetyTeam"], "confirm": ["taken_out_of_use"], "requires": ["defects"], "sets": { "result": "Fail" }, "tone": "danger" },
+        { "action": "mark_repaired", "label": "Mark defects fixed", "from": "Failed", "to": "Repaired", "roles": ["safetyTeam"], "requires": ["repairDetails"] },
+        { "action": "reinspect_pass", "label": "Re-inspect — passed", "from": "Repaired", "to": "Re-inspected", "roles": ["safetyTeam"], "confirm": ["inspection_checklist_done"], "requires": ["result"], "checks": [{ "field": "result", "in": ["Pass", "Pass with observations"] }], "independentOf": ["mark_repaired"] },
+        { "action": "reinspect_fail", "label": "Re-inspect — still failing", "from": "Repaired", "to": "Failed", "roles": ["safetyTeam"], "reason": "What is still wrong?", "sets": { "result": "Fail" }, "tone": "danger" }
+      ]
+    },
+    "inService": {
+      "states": [
+        { "id": "In service", "step": 1, "tone": "good" },
+        { "id": "Check due", "step": 2 },
+        { "id": "Out of service", "step": 3, "optional": true, "tone": "bad" },
+        { "id": "Serviced", "label": "Serviced — awaiting check", "step": 4, "optional": true }
+      ],
+      "cycle": true,
+      "aliases": { "Due": "Check due", "Scheduled": "Check due", "In progress": "Check due", "Completed": "In service", "Active": "In service" },
+      "transitions": [
+        { "action": "check_due", "label": "Check due", "from": "In service", "to": "Check due", "roles": ["safetyTeam"], "asks": ["date"], "tone": "neutral" },
+        { "action": "pass_check", "label": "Passed check", "from": "Check due", "to": "In service", "roles": ["safetyTeam"], "confirm": ["inspection_checklist_done"] },
+        { "action": "take_out_of_service", "label": "Take out of service", "from": ["Check due", "In service"], "to": "Out of service", "roles": ["safetyTeam"], "confirm": ["taken_out_of_use"], "reason": "What is wrong with it?", "tone": "danger" },
+        { "action": "mark_serviced", "label": "Mark serviced", "from": "Out of service", "to": "Serviced", "roles": ["safetyTeam"], "requires": ["repairDetails"] },
+        { "action": "return_to_service", "label": "Return to service", "from": "Serviced", "to": "In service", "roles": ["safetyTeam"], "confirm": ["inspection_checklist_done"], "independentOf": ["mark_serviced"] }
+      ]
+    },
+    "assessment": {
+      "states": [
+        { "id": "Draft", "step": 1 },
+        { "id": "Under review", "step": 2 },
+        { "id": "Approved", "step": 3, "tone": "good" },
+        { "id": "Due for review", "step": 4 },
+        { "id": "Withdrawn", "step": 4, "end": true, "optional": true }
+      ],
+      "cycle": true,
+      "aliases": { "Pending review": "Under review", "In review": "Under review", "Submitted": "Under review", "Pending": "Under review", "Review due": "Due for review", "Closed": "Withdrawn" },
+      "transitions": [
+        { "action": "submit_for_review", "label": "Submit for review", "from": "Draft", "to": "Under review", "roles": ["siteTeam"], "confirm": ["hazards_reviewed"], "requires": ["hazards", "controls", "risk"] },
+        { "action": "approve_assessment", "label": "Approve", "from": "Under review", "to": "Approved", "roles": ["safetyLead"], "reason": "Approval note", "independentOf": ["submit_for_review"] },
+        { "action": "return_for_changes", "label": "Return for changes", "from": "Under review", "to": "Draft", "roles": ["safetyLead"], "reason": "What must change?", "tone": "neutral" },
+        { "action": "mark_due_for_review", "label": "Mark due for review", "from": "Approved", "to": "Due for review", "roles": ["safetyTeam"], "reason": "Why is a review needed?", "tone": "neutral" },
+        { "action": "start_revision", "label": "Start revision", "from": "Due for review", "to": "Draft", "roles": ["siteTeam"] },
+        { "action": "withdraw_assessment", "label": "Withdraw", "from": ["Approved", "Due for review"], "to": "Withdrawn", "roles": ["safetyLead"], "reason": "Why is it withdrawn?", "tone": "danger" }
+      ]
+    },
+    "training": {
+      "states": [
+        { "id": "Planned", "step": 1 },
+        { "id": "Completed", "label": "Completed — awaiting check", "step": 2 },
+        { "id": "Verified", "step": 3, "end": true, "tone": "good" },
+        { "id": "Cancelled", "step": 2, "end": true, "optional": true, "tone": "bad" }
+      ],
+      "aliases": { "Scheduled": "Planned", "In progress": "Planned", "Draft": "Planned", "Closed": "Verified" },
+      "transitions": [
+        { "action": "record_completion", "label": "Record completion", "from": "Planned", "to": "Completed", "roles": ["hrSafety"], "confirm": ["attendance_recorded"], "requires": ["trainer", "enrolled"] },
+        { "action": "verify_training", "label": "Verify records", "from": "Completed", "to": "Verified", "roles": ["hrSafetyLead"], "confirm": ["training_records_checked"], "independentOf": ["record_completion"] },
+        { "action": "cancel_session", "label": "Cancel", "from": "Planned", "to": "Cancelled", "roles": ["hrSafety"], "reason": "Why is it cancelled?", "tone": "neutral" }
+      ]
+    },
+    "submitApprove": {
+      "states": [
+        { "id": "Draft", "step": 1 },
+        { "id": "Submitted", "step": 2 },
+        { "id": "Approved", "step": 3, "end": true, "tone": "good" }
+      ],
+      "aliases": { "In review": "Submitted", "Pending": "Submitted", "Closed": "Approved" },
+      "transitions": [
+        { "action": "submit_record", "label": "Submit", "from": "Draft", "to": "Submitted", "roles": ["everyone"] },
+        { "action": "approve_record", "label": "Approve", "from": "Submitted", "to": "Approved", "roles": ["admins"], "independentOf": ["submit_record"] },
+        { "action": "return_for_changes", "label": "Return for changes", "from": "Submitted", "to": "Draft", "roles": ["admins"], "reason": "What must change?", "tone": "neutral" }
+      ]
+    },
+    "document": {
+      "states": [
+        { "id": "Draft", "step": 1 },
+        { "id": "In review", "label": "Under review", "step": 2 },
+        { "id": "Approved", "step": 3, "tone": "good" },
+        { "id": "Published", "step": 4, "end": true, "tone": "good" },
+        { "id": "Archived", "step": 5, "end": true, "optional": true }
+      ],
+      "aliases": { "Submitted": "In review", "Pending": "In review", "Under review": "In review", "Closed": "Archived" },
+      "transitions": [
+        { "action": "submit_for_review", "label": "Submit for review", "from": "Draft", "to": "In review", "roles": ["everyone"] },
+        { "action": "approve_document", "label": "Approve", "from": "In review", "to": "Approved", "roles": ["admins"], "reason": "Approval note", "independentOf": ["submit_for_review"] },
+        { "action": "return_for_changes", "label": "Return for changes", "from": "In review", "to": "Draft", "roles": ["admins"], "reason": "What must change?", "tone": "neutral" },
+        { "action": "publish_document", "label": "Publish", "from": "Approved", "to": "Published", "roles": ["admins"] },
+        { "action": "archive_document", "label": "Archive", "from": ["Approved", "Published"], "to": "Archived", "roles": ["admins"], "reason": "Why is it archived?", "tone": "neutral" }
+      ]
+    },
+    "verifyDoc": {
+      "states": [
+        { "id": "Pending", "label": "Waiting for check", "step": 1 },
+        { "id": "Verified", "step": 2, "end": true, "tone": "good" },
+        { "id": "Rejected", "step": 2, "tone": "bad" }
+      ],
+      "aliases": { "In review": "Pending", "Submitted": "Pending", "Draft": "Pending", "Approved": "Verified", "Closed": "Verified" },
+      "transitions": [
+        { "action": "verify_document", "label": "Verify", "from": "Pending", "to": "Verified", "roles": ["hr"], "confirm": ["documents_checked"], "requires": ["number"], "sets": { "verified": "Yes" } },
+        { "action": "reject_document", "label": "Reject", "from": "Pending", "to": "Rejected", "roles": ["hr"], "reason": "What is wrong with it?", "sets": { "verified": "No" }, "tone": "danger" },
+        { "action": "resubmit_document", "label": "Resubmit", "from": "Rejected", "to": "Pending", "roles": ["hr"], "requires": ["number"], "sets": { "verified": "Pending" } }
+      ]
+    },
+    "asset": {
+      "states": [
+        { "id": "Active", "step": 1, "tone": "good" },
+        { "id": "Needs attention", "step": 2, "tone": "bad" },
+        { "id": "Under repair", "step": 3 },
+        { "id": "Retired", "label": "Retired / closed", "step": 4, "end": true, "optional": true }
+      ],
+      "cycle": true,
+      "aliases": { "Closed": "Retired", "Inactive": "Retired", "In progress": "Under repair", "Completed": "Active", "Approved": "Active" },
+      "transitions": [
+        { "action": "record_check", "label": "Record routine check", "from": "Active", "to": "Active", "roles": ["admins"], "reason": "What did you check?", "tone": "neutral" },
+        { "action": "report_issue", "label": "Report a problem", "from": "Active", "to": "Needs attention", "roles": ["admins"], "requires": ["issues"], "sets": { "condition": "Needs attention" }, "tone": "danger" },
+        { "action": "start_repair", "label": "Start repair", "from": "Needs attention", "to": "Under repair", "roles": ["admins"], "asks": ["owner", "date"] },
+        { "action": "mark_fixed", "label": "Mark fixed", "from": "Under repair", "to": "Active", "roles": ["admins"], "reason": "What was fixed?", "sets": { "condition": "Good" } },
+        { "action": "retire", "label": "Retire", "from": ["Active", "Needs attention"], "to": "Retired", "roles": ["admins"], "reason": "Why is it retired?", "tone": "neutral" }
+      ]
+    },
+    "checkResult": {
+      "states": [
+        { "id": "Open", "label": "Check due", "step": 1 },
+        { "id": "Compliant", "step": 2, "end": true, "tone": "good" },
+        { "id": "Action required", "step": 2, "tone": "bad" },
+        { "id": "Action taken", "step": 3, "optional": true },
+        { "id": "Closed", "label": "Re-checked — OK", "step": 4, "optional": true, "end": true, "tone": "good" }
+      ],
+      "aliases": { "In progress": "Open", "Scheduled": "Open", "Pending": "Open", "Completed": "Compliant" },
+      "transitions": [
+        { "action": "record_compliant", "label": "Within limits", "from": "Open", "to": "Compliant", "roles": ["safetyTeam"], "requires": ["parameter", "reading", "limit"] },
+        { "action": "record_action_required", "label": "Not within limits", "from": "Open", "to": "Action required", "roles": ["safetyTeam"], "requires": ["parameter", "reading", "limit"], "reason": "What is wrong?", "tone": "danger" },
+        { "action": "record_action_taken", "label": "Mark action taken", "from": "Action required", "to": "Action taken", "roles": ["safetyTeam"], "requires": ["actionTaken"] },
+        { "action": "recheck_ok", "label": "Re-check — OK", "from": "Action taken", "to": "Closed", "roles": ["safetyTeam"], "requires": ["reading"], "independentOf": ["record_action_taken"] },
+        { "action": "recheck_failed", "label": "Re-check — still not OK", "from": "Action taken", "to": "Action required", "roles": ["safetyTeam"], "reason": "What is still wrong?", "tone": "danger" }
+      ]
+    }
+  },
+  "workflows": {
+    "observation": {
+      "template": "finding",
+      "override": { "record_action_taken": { "asks": ["correctedBy"] } }
+    },
+    "unsafe_act": {
+      "template": "finding",
+      "override": { "record_action_taken": { "asks": ["corrected"] } }
+    },
+    "unsafe_condition": {
+      "template": "finding",
+      "override": { "assign_corrective_action": { "asks": ["owner", "date", "barricaded"] } }
+    },
+    "incident": {
+      "template": "investigation",
+      "actionIds": { "start_investigation": "start_incident_review" },
+      "override": {
+        "start_incident_review": { "requires": ["immediateAction", "investigationOwner"], "asks": ["injured", "lostTimeDays"] },
+        "close_investigation": { "independentOf": ["start_incident_review"] }
+      }
+    },
+    "near_miss": { "template": "investigation", "override": { "start_investigation": { "asks": ["witness"] } } },
+    "security_incident": {
+      "template": "investigation",
+      "roles": ["security"],
+      "override": {
+        "start_investigation": { "requires": ["actionTaken"], "confirm": ["immediate_controls_in_place"] },
+        "record_corrective_actions": { "requires": ["rootCause", "correctiveActions"], "asks": ["policeReport"] },
+        "close_investigation": { "asks": ["closedBy"] }
+      }
+    },
+    "ncr": {
+      "$comment": "Root cause and action plan share one step so the quick WhatsApp commands 'start work' and 'complete' keep working; the root cause and plan are required before the fix can be verified.",
+      "states": [
+        { "id": "Open", "label": "Raised", "step": 1 },
+        { "id": "In progress", "label": "Root cause and action plan", "step": 2 },
+        { "id": "Completed", "label": "Implemented", "step": 3 },
+        { "id": "Verified effective", "step": 4, "tone": "good" },
+        { "id": "Closed", "step": 5, "end": true, "tone": "good" }
+      ],
+      "aliases": { "Submitted": "Open", "Draft": "Open", "In review": "In progress", "Root cause identified": "In progress", "Action plan": "In progress", "Implemented": "Completed" },
+      "transitions": [
+        { "action": "start_work", "label": "Start root cause analysis", "from": "Open", "to": "In progress", "roles": ["qualitySafety"], "asks": ["containment", "capaOwner"] },
+        { "action": "complete_record", "label": "Mark implemented", "from": "In progress", "to": "Completed", "roles": ["qualitySafety"], "asks": ["rootCause", "correctiveAction", "capaOwner"], "reason": "What was done?" },
+        { "action": "verify_capa_effectiveness", "label": "Verify it worked", "from": "Completed", "to": "Verified effective", "roles": ["qualitySafetyLead"], "confirm": ["effectiveness_checked"], "requires": ["rootCause", "correctiveAction", "verification"], "independentOf": ["complete_record"] },
+        { "action": "reopen_action_plan", "label": "Not effective — back to plan", "from": "Completed", "to": "In progress", "roles": ["qualitySafetyLead"], "reason": "Why did it not work?", "tone": "neutral" },
+        { "action": "close_record", "label": "Close", "from": "Verified effective", "to": "Closed", "roles": ["qualitySafetyLead"] }
+      ]
+    },
+    "capa": {
+      "template": "capa",
+      "override": { "agree_action_plan": { "requires": ["correctiveAction", "preventiveAction"] } }
+    },
+    "corrective_action": {
+      "template": "capa",
+      "roles": ["quality"],
+      "override": {
+        "agree_action_plan": { "requires": ["action"] },
+        "verify_capa_effectiveness": { "sets": { "effectiveness": "Effective" } },
+        "reopen_action_plan": { "sets": { "effectiveness": "Not effective" } }
+      }
+    },
+    "inspection": { "template": "findingsCheck" },
+    "audit": {
+      "template": "findingsCheck",
+      "roles": ["safetyTeam"],
+      "rename": { "Scheduled": "Planned" },
+      "actionIds": { "start_inspection": "start_audit", "complete_inspection": "complete_audit" },
+      "labels": { "In progress": "Audit in progress" },
+      "aliases": { "Scheduled": "Planned", "Pending": "Planned", "Due": "Planned", "Draft": "Planned", "Closed": "Findings closed" },
+      "override": {
+        "start_audit": { "label": "Start audit" },
+        "complete_audit": { "label": "Complete audit", "requires": ["auditor", "score", "findings"], "asks": [] }
+      }
+    },
+    "quality_audit": {
+      "template": "findingsCheck",
+      "roles": ["quality"],
+      "rename": { "Scheduled": "Planned" },
+      "actionIds": { "start_inspection": "start_audit", "complete_inspection": "complete_audit" },
+      "labels": { "In progress": "Audit in progress" },
+      "aliases": { "Scheduled": "Planned", "Pending": "Planned", "Due": "Planned", "Draft": "Planned", "Closed": "Findings closed" },
+      "override": {
+        "start_audit": { "label": "Start audit" },
+        "complete_audit": { "label": "Complete audit", "requires": ["auditor", "score", "findings"], "asks": [] }
+      }
+    },
+    "scaffolding": {
+      "template": "tagCheck",
+      "aliases": { "Tagged green": "Tagged safe", "Tagged red": "Tagged unsafe" },
+      "override": {
+        "tag_safe": { "requires": ["inspector"], "sets": { "tag": "Green" } },
+        "tag_unsafe": { "sets": { "tag": "Red" } },
+        "reinspect_safe": { "requires": ["inspector"], "sets": { "tag": "Green" } },
+        "reinspect_unsafe": { "sets": { "tag": "Red" } }
+      }
+    },
+    "lifting_tools": {
+      "template": "tagCheck",
+      "rename": { "Inspection due": "Scheduled" },
+      "labels": { "Scheduled": "Inspection due" },
+      "aliases": { "In progress": "Scheduled", "Completed": "Scheduled", "Pending": "Scheduled", "Due": "Scheduled", "Inspection due": "Scheduled" },
+      "override": {
+        "tag_safe": { "requires": ["result", "lastInspection"], "checks": [{ "field": "result", "in": ["Pass", "Pass with observations"] }] },
+        "tag_unsafe": { "sets": { "result": "Fail" } },
+        "reinspect_safe": { "requires": ["result"], "checks": [{ "field": "result", "in": ["Pass", "Pass with observations"] }] },
+        "reinspect_unsafe": { "sets": { "result": "Fail" } }
+      }
+    },
+    "tower_crane": {
+      "template": "tagCheck",
+      "roles": ["engineering"],
+      "rename": { "Inspection due": "Scheduled" },
+      "labels": { "Scheduled": "Inspection due" },
+      "aliases": { "In progress": "Scheduled", "Completed": "Scheduled", "Pending": "Scheduled", "Due": "Scheduled", "Inspection due": "Scheduled" },
+      "override": {
+        "tag_safe": { "requires": ["result", "lastInspection", "loadTest"], "checks": [{ "field": "result", "in": ["Pass", "Pass with observations"] }, { "field": "loadTest", "in": ["Pass", "Not due"] }] },
+        "tag_unsafe": { "requires": ["defects"], "reason": false, "sets": { "result": "Fail" } },
+        "reinspect_safe": { "requires": ["result"], "checks": [{ "field": "result", "in": ["Pass", "Pass with observations"] }] },
+        "reinspect_unsafe": { "sets": { "result": "Fail" } }
+      }
+    },
+    "hoist": {
+      "template": "tagCheck",
+      "roles": ["engineering"],
+      "rename": { "Inspection due": "Scheduled" },
+      "labels": { "Scheduled": "Inspection due" },
+      "aliases": { "In progress": "Scheduled", "Completed": "Scheduled", "Pending": "Scheduled", "Due": "Scheduled", "Inspection due": "Scheduled" },
+      "override": {
+        "tag_safe": { "requires": ["result", "lastInspection", "loadTest"], "checks": [{ "field": "result", "in": ["Pass", "Pass with observations"] }, { "field": "loadTest", "in": ["Pass", "Not due"] }] },
+        "tag_unsafe": { "sets": { "result": "Fail" } },
+        "reinspect_safe": { "requires": ["result"], "checks": [{ "field": "result", "in": ["Pass", "Pass with observations"] }] },
+        "reinspect_unsafe": { "sets": { "result": "Fail" } }
+      }
+    },
+    "equipment": {
+      "template": "tagCheck",
+      "roles": ["engineering"],
+      "rename": { "Inspection due": "Due inspection" },
+      "extraStates": [{ "id": "Available", "label": "Available — check before use", "step": 1 }],
+      "aliases": { "Certified": "Tagged safe", "Operating": "Tagged safe", "In progress": "Due inspection", "Completed": "Due inspection", "Scheduled": "Due inspection", "Inspection due": "Due inspection", "Expiring": "Due inspection" },
+      "override": {
+        "tag_safe": { "from": ["Available", "Due inspection"], "requires": ["lastInspection"] },
+        "tag_unsafe": { "from": ["Available", "Due inspection"] }
+      }
+    },
+    "fire_equipment": {
+      "template": "resultCheck",
+      "override": { "pass_inspection": { "requires": ["result", "lastInspection"] } }
+    },
+    "equipment_inspection": { "template": "resultCheck", "roles": ["engineering"] },
+    "electrical_inspection": {
+      "template": "resultCheck",
+      "roles": ["engineering"],
+      "override": {
+        "pass_inspection": { "asks": ["earthing", "insulation", "rcd"] },
+        "fail_inspection": { "requires": [], "reason": "What failed?" }
+      }
+    },
+    "earthing": {
+      "template": "resultCheck",
+      "roles": ["engineering"],
+      "override": {
+        "pass_inspection": { "requires": ["resistance", "testDate", "tester"], "checks": [], "sets": { "result": "Pass" } },
+        "fail_inspection": { "requires": ["resistance"], "reason": "What failed?" },
+        "reinspect_pass": { "requires": ["resistance", "testDate"], "checks": [], "sets": { "result": "Pass" } }
+      }
+    },
+    "generator_inspection": {
+      "template": "resultCheck",
+      "roles": ["engineering"],
+      "override": {
+        "pass_inspection": { "asks": ["loadTest", "fuelLevel", "coolant"] },
+        "fail_inspection": { "requires": [], "reason": "What failed?" }
+      }
+    },
+    "cable_inspection": {
+      "template": "resultCheck",
+      "roles": ["engineering"],
+      "override": {
+        "pass_inspection": { "requires": ["result", "continuity"], "checks": [{ "field": "result", "in": ["Pass", "Pass with observations"] }, { "field": "continuity", "in": ["Pass"] }], "asks": ["insulation"] },
+        "fail_inspection": { "requires": [], "reason": "What failed?" }
+      }
+    },
+    "quality_inspection": {
+      "template": "resultCheck",
+      "roles": ["quality"],
+      "labels": { "Repaired": "Rework done" },
+      "override": {
+        "pass_inspection": { "confirm": [] },
+        "fail_inspection": { "requires": ["findings"], "confirm": [] },
+        "mark_repaired": { "label": "Mark rework done" },
+        "reinspect_pass": { "confirm": [] }
+      }
+    },
+    "fire_extinguisher": {
+      "template": "inService",
+      "override": {
+        "pass_check": { "requires": ["pressure"], "checks": [{ "field": "pressure", "in": ["Normal"], "message": "The pressure gauge must read Normal to pass. Otherwise take it out of service." }], "asks": ["lastService"] },
+        "mark_serviced": { "requires": ["lastService", "repairDetails"] },
+        "return_to_service": { "requires": ["pressure"], "checks": [{ "field": "pressure", "in": ["Normal"] }] }
+      }
+    },
+    "electrical_equipment": {
+      "template": "inService",
+      "roles": ["engineering"],
+      "override": {
+        "pass_check": { "requires": ["lastInspection"], "sets": { "condition": "Good" } },
+        "take_out_of_service": { "sets": { "condition": "Out of service" } },
+        "return_to_service": { "sets": { "condition": "Good" } }
+      }
+    },
+    "risk_assessment": {
+      "template": "assessment",
+      "override": {
+        "submit_for_review": { "requires": ["activity", "hazards", "likelihood", "severity", "controls", "risk"] },
+        "approve_assessment": { "requires": ["reviewDate"] }
+      }
+    },
+    "jsa": {
+      "template": "assessment",
+      "override": { "submit_for_review": { "requires": ["task", "hazards", "controls", "risk", "ppe"], "asks": ["crew"] } }
+    },
+    "training": {
+      "template": "training",
+      "override": { "record_completion": { "asks": ["seats", "validityMonths"] } }
+    },
+    "induction": {
+      "template": "training",
+      "rename": { "Planned": "Scheduled" },
+      "aliases": { "Planned": "Scheduled", "In progress": "Scheduled", "Draft": "Scheduled", "Closed": "Verified" },
+      "override": { "record_completion": { "requires": ["attendees", "trainer"], "asks": ["batch"] } }
+    },
+    "mock_drill": {
+      "template": "training",
+      "roles": ["safetyTeam"],
+      "override": {
+        "record_completion": { "label": "Record drill", "requires": ["participants", "evacuationTime", "findings"], "asks": ["scenario"] },
+        "verify_training": { "label": "Review findings", "roles": ["safetyLead"], "confirm": ["lessons_shared"] }
+      }
+    },
+    "safety_statistics": {
+      "template": "submitApprove",
+      "override": {
+        "submit_record": { "roles": ["safetyTeam"], "confirm": ["data_checked"], "requires": ["manHours", "lostTime", "firstAid", "nearMisses"], "asks": ["ltifr", "trir"] },
+        "approve_record": { "roles": ["safetyLead"] },
+        "return_for_changes": { "roles": ["safetyLead"] }
+      }
+    },
+    "dlr": {
+      "template": "submitApprove",
+      "override": { "submit_record": { "requires": ["manpower", "progress", "weather"] } }
+    },
+    "attendance": {
+      "template": "submitApprove",
+      "roles": ["hr"],
+      "rename": { "Approved": "Finalised" },
+      "aliases": { "In review": "Submitted", "Pending": "Submitted", "Approved": "Finalised", "Closed": "Finalised" },
+      "override": {
+        "submit_record": { "requires": ["present", "absent"], "asks": ["leave"] },
+        "approve_record": { "label": "Finalise" }
+      }
+    },
+    "document": {
+      "template": "document",
+      "override": { "submit_for_review": { "requires": ["docType", "revision"], "asks": ["pages"] } }
+    },
+    "report": {
+      "template": "document",
+      "override": { "submit_for_review": { "requires": ["period"] } }
+    },
+    "labour_document": { "template": "verifyDoc" },
+    "supplier_document": { "template": "verifyDoc", "roles": ["procurement"] },
+    "facility": {
+      "template": "asset",
+      "override": {
+        "record_check": { "asks": ["lastInspection"] },
+        "report_issue": { "requires": ["remarks"] }
+      }
+    },
+    "accommodation": { "template": "asset" },
+    "transport": { "template": "asset" },
+    "welfare_facility": {
+      "template": "asset",
+      "override": {
+        "report_issue": { "sets": { "condition": "Needs improvement" } },
+        "mark_fixed": { "sets": { "condition": "Adequate" } }
+      }
+    },
+    "asset": {
+      "template": "asset",
+      "override": {
+        "record_check": { "asks": ["lastVerified"] },
+        "report_issue": { "sets": { "condition": "Needs repair" } },
+        "retire": { "sets": { "condition": "Disposed" } }
+      }
+    },
+    "environment": { "template": "checkResult" },
+    "labour_welfare": {
+      "template": "checkResult",
+      "roles": ["hr"],
+      "labels": { "Compliant": "Adequate", "Action required": "Needs improvement" },
+      "override": {
+        "record_compliant": { "label": "Adequate", "requires": ["condition"], "checks": [{ "field": "condition", "in": ["Adequate"] }] },
+        "record_action_required": { "label": "Needs improvement", "requires": ["condition", "issues"], "reason": false, "checks": [{ "field": "condition", "in": ["Needs improvement", "Not adequate"] }] },
+        "recheck_ok": { "requires": [], "sets": { "condition": "Adequate" } }
+      }
+    },
+    "toolbox_talk": {
+      "states": [
+        { "id": "Scheduled", "step": 1 },
+        { "id": "In progress", "label": "Talk in progress", "step": 2 },
+        { "id": "Completed", "step": 3, "end": true, "tone": "good" }
+      ],
+      "aliases": { "Planned": "Scheduled", "Draft": "Scheduled", "Closed": "Completed" },
+      "transitions": [
+        { "action": "start_work", "label": "Start the talk", "from": "Scheduled", "to": "In progress", "roles": ["siteTeam"] },
+        { "action": "complete_record", "label": "Complete the talk", "from": "In progress", "to": "Completed", "roles": ["siteTeam"], "requires": ["attendees"], "asks": ["keyPoints", "actions", "durationMinutes"], "reason": "Short summary of the talk" }
+      ]
+    },
+    "safety_committee": {
+      "states": [
+        { "id": "Planned", "step": 1 },
+        { "id": "Meeting held", "label": "Meeting held — minutes pending", "step": 2 },
+        { "id": "Minutes approved", "step": 3, "end": true, "tone": "good" }
+      ],
+      "aliases": { "Scheduled": "Planned", "Draft": "Planned", "In progress": "Meeting held", "Completed": "Meeting held", "Closed": "Minutes approved" },
+      "transitions": [
+        { "action": "record_meeting", "label": "Record meeting", "from": "Planned", "to": "Meeting held", "roles": ["siteTeam"], "requires": ["members", "quorum", "decisions"], "asks": ["agenda"], "checks": [{ "field": "quorum", "in": ["Yes"], "message": "The meeting needs a quorum to count. If members were missing, reschedule the meeting." }] },
+        { "action": "approve_minutes", "label": "Approve minutes", "from": "Meeting held", "to": "Minutes approved", "roles": ["safetyLead"], "confirm": ["minutes_shared"], "independentOf": ["record_meeting"] }
+      ]
+    },
+    "lifting": {
+      "states": [
+        { "id": "In review", "label": "Under review", "step": 1 },
+        { "id": "Changes needed", "step": 1, "tone": "bad" },
+        { "id": "Approved", "step": 2, "tone": "good" },
+        { "id": "Lift in progress", "step": 3 },
+        { "id": "Completed", "label": "Lift completed", "step": 4, "end": true, "tone": "good" }
+      ],
+      "aliases": { "Draft": "In review", "Submitted": "In review", "Pending": "In review", "Under review": "In review", "Closed": "Completed", "In progress": "Lift in progress" },
+      "transitions": [
+        { "action": "approve_lift_plan", "label": "Approve lift plan", "from": "In review", "to": "Approved", "roles": ["safetyLead"], "requires": ["load", "crane", "riggingPlan", "liftSupervisor"], "reason": "Approval note" },
+        { "action": "request_changes", "label": "Ask for changes", "from": "In review", "to": "Changes needed", "roles": ["safetyLead"], "reason": "What must change?", "tone": "neutral" },
+        { "action": "resubmit_lift_plan", "label": "Resubmit", "from": "Changes needed", "to": "In review", "roles": ["safetyTeam"], "asks": ["load", "crane", "riggingPlan", "liftSupervisor"], "reason": "What was changed?" },
+        { "action": "start_lift", "label": "Start the lift", "from": "Approved", "to": "Lift in progress", "roles": ["safetyTeam"], "confirm": ["pre_lift_checks_done"] },
+        { "action": "complete_lift", "label": "Lift completed", "from": "Lift in progress", "to": "Completed", "roles": ["safetyTeam"], "reason": "How did the lift go?" }
+      ]
+    },
+    "emergency": {
+      "states": [
+        { "id": "Open", "label": "To do", "step": 1 },
+        { "id": "Scheduled", "step": 1 },
+        { "id": "In progress", "step": 2 },
+        { "id": "Completed", "label": "Completed — awaiting check", "step": 3 },
+        { "id": "Verified", "step": 4, "end": true, "tone": "good" }
+      ],
+      "aliases": { "Planned": "Scheduled", "Draft": "Open", "Closed": "Verified" },
+      "transitions": [
+        { "action": "start_work", "label": "Start work", "from": ["Open", "Scheduled"], "to": "In progress", "roles": ["safetyTeam"] },
+        { "action": "complete_record", "label": "Mark completed", "from": "In progress", "to": "Completed", "roles": ["safetyTeam"], "asks": ["assembly", "participants"], "reason": "What was done?" },
+        { "action": "verify_record", "label": "Verify", "from": "Completed", "to": "Verified", "roles": ["safetyLead"], "independentOf": ["complete_record"] }
+      ]
+    },
+    "ppe": {
+      "states": [
+        { "id": "In stock", "step": 1, "tone": "good" },
+        { "id": "Issued", "step": 2, "end": true, "tone": "good" },
+        { "id": "Low stock", "step": 2, "tone": "bad" },
+        { "id": "Reorder raised", "step": 3, "optional": true }
+      ],
+      "cycle": true,
+      "aliases": { "In progress": "Reorder raised", "Completed": "In stock", "Approved": "In stock", "Closed": "Issued", "Draft": "In stock" },
+      "transitions": [
+        { "action": "issue_ppe", "label": "Issue PPE", "from": "In stock", "to": "Issued", "roles": ["safetyTeam"], "requires": ["issuedTo", "issueDate", "quantity"], "asks": ["size"] },
+        { "action": "report_low_stock", "label": "Report low stock", "from": "In stock", "to": "Low stock", "roles": ["safetyTeam"], "requires": ["quantity", "minStock"], "tone": "danger" },
+        { "action": "raise_reorder", "label": "Raise reorder", "from": "Low stock", "to": "Reorder raised", "roles": ["safetyTeam"], "reason": "Request or order reference" },
+        { "action": "receive_stock", "label": "Stock received", "from": "Reorder raised", "to": "In stock", "roles": ["safetyTeam"], "requires": ["quantity"] }
+      ]
+    },
+    "tpi": {
+      "states": [
+        { "id": "Scheduled", "label": "Inspection booked", "step": 1 },
+        { "id": "Certified", "step": 2, "end": true, "tone": "good" },
+        { "id": "Conditional", "label": "Passed with conditions", "step": 2 },
+        { "id": "Failed", "step": 2, "end": true, "tone": "bad" }
+      ],
+      "aliases": { "In progress": "Scheduled", "Completed": "Scheduled", "Planned": "Scheduled", "Pending": "Scheduled" },
+      "transitions": [
+        { "action": "record_pass", "label": "Certificate issued", "from": "Scheduled", "to": "Certified", "roles": ["safetyTeam"], "requires": ["agency", "inspector", "certificateNo"], "sets": { "result": "Pass" } },
+        { "action": "record_conditional", "label": "Passed with conditions", "from": "Scheduled", "to": "Conditional", "roles": ["safetyTeam"], "requires": ["agency", "inspector", "observations"], "sets": { "result": "Conditional" } },
+        { "action": "close_conditions", "label": "Conditions closed", "from": "Conditional", "to": "Certified", "roles": ["safetyTeam"], "confirm": ["corrective_actions_completed"], "requires": ["certificateNo"], "sets": { "result": "Pass" } },
+        { "action": "record_fail", "label": "Failed", "from": "Scheduled", "to": "Failed", "roles": ["safetyTeam"], "confirm": ["taken_out_of_use"], "requires": ["observations"], "sets": { "result": "Fail" }, "tone": "danger" }
+      ]
+    },
+    "medical_fitness": {
+      "states": [
+        { "id": "Pending", "label": "Check-up due", "step": 1 },
+        { "id": "Fit", "label": "Fit for work", "step": 2, "end": true, "tone": "good" },
+        { "id": "Restricted", "label": "Fit with restrictions", "step": 2, "end": true },
+        { "id": "Unfit", "label": "Not fit for work", "step": 2, "end": true, "tone": "bad" }
+      ],
+      "cycle": true,
+      "aliases": { "In review": "Pending", "Submitted": "Pending", "Draft": "Pending", "Approved": "Fit", "Closed": "Pending" },
+      "transitions": [
+        { "action": "certify_fit", "label": "Fit for work", "from": "Pending", "to": "Fit", "roles": ["hr"], "confirm": ["certificate_seen"], "requires": ["clinic", "nextExam"], "sets": { "fitnessStatus": "Fit" } },
+        { "action": "certify_restricted", "label": "Fit with restrictions", "from": "Pending", "to": "Restricted", "roles": ["hr"], "confirm": ["certificate_seen"], "requires": ["clinic", "restrictions", "nextExam"], "sets": { "fitnessStatus": "Fit with restrictions" } },
+        { "action": "certify_unfit", "label": "Not fit for work", "from": "Pending", "to": "Unfit", "roles": ["hr"], "confirm": ["certificate_seen"], "requires": ["fitnessStatus"], "checks": [{ "field": "fitnessStatus", "in": ["Temporarily unfit", "Unfit"] }], "reason": "What should happen next?", "tone": "danger" },
+        { "action": "next_checkup_due", "label": "Next check-up due", "from": ["Fit", "Restricted", "Unfit"], "to": "Pending", "roles": ["hr"], "asks": ["date"], "tone": "neutral" }
+      ]
+    },
+    "employee": {
+      "states": [
+        { "id": "Active", "step": 1, "tone": "good" },
+        { "id": "Inactive", "step": 2, "end": true }
+      ],
+      "aliases": { "Closed": "Inactive", "Draft": "Active", "Approved": "Active" },
+      "transitions": [
+        { "action": "deactivate_employee", "label": "Mark inactive", "from": "Active", "to": "Inactive", "roles": ["hr"], "reason": "Why (left, transferred, retired)?", "tone": "neutral" },
+        { "action": "reactivate_employee", "label": "Make active again", "from": "Inactive", "to": "Active", "roles": ["hr"], "reason": "Why is the employee back?" }
+      ]
+    },
+    "deployment": {
+      "states": [
+        { "id": "Active", "step": 1 },
+        { "id": "Completed", "step": 2, "end": true, "tone": "good" },
+        { "id": "Cancelled", "step": 2, "end": true }
+      ],
+      "aliases": { "Closed": "Completed", "Draft": "Active", "Planned": "Active" },
+      "transitions": [
+        { "action": "complete_deployment", "label": "End deployment", "from": "Active", "to": "Completed", "roles": ["hr"], "requires": ["toDate"] },
+        { "action": "cancel_deployment", "label": "Cancel", "from": "Active", "to": "Cancelled", "roles": ["hr"], "reason": "Why is it cancelled?", "tone": "neutral" }
+      ]
+    },
+    "leave": {
+      "states": [
+        { "id": "Pending", "label": "Requested", "step": 1 },
+        { "id": "Approved", "step": 2, "tone": "good" },
+        { "id": "Rejected", "step": 2, "end": true, "tone": "bad" },
+        { "id": "Closed", "label": "Leave completed", "step": 3, "end": true, "tone": "good" },
+        { "id": "Cancelled", "step": 3, "end": true, "optional": true }
+      ],
+      "aliases": { "In review": "Pending", "Submitted": "Pending", "Draft": "Pending" },
+      "transitions": [
+        { "action": "approve_leave", "label": "Approve leave", "from": "Pending", "to": "Approved", "roles": ["hr"], "requires": ["leaveType", "toDate", "days"], "asks": ["approver"] },
+        { "action": "reject_leave", "label": "Reject", "from": "Pending", "to": "Rejected", "roles": ["hr"], "reason": "Why is it rejected?", "tone": "danger" },
+        { "action": "complete_leave", "label": "Mark leave completed", "from": "Approved", "to": "Closed", "roles": ["hr"] },
+        { "action": "cancel_leave", "label": "Cancel leave", "from": "Approved", "to": "Cancelled", "roles": ["hr"], "reason": "Why is it cancelled?", "tone": "neutral" }
+      ]
+    },
+    "contractor": {
+      "states": [
+        { "id": "Draft", "step": 1 },
+        { "id": "Under review", "step": 2 },
+        { "id": "Approved", "step": 3, "tone": "good" },
+        { "id": "Review due", "step": 4 },
+        { "id": "Suspended", "step": 4, "tone": "bad" },
+        { "id": "Closed", "label": "Contract closed", "step": 5, "end": true, "optional": true }
+      ],
+      "cycle": true,
+      "aliases": { "Submitted": "Under review", "In review": "Under review", "Pending": "Under review" },
+      "transitions": [
+        { "action": "submit_for_review", "label": "Submit for approval", "from": "Draft", "to": "Under review", "roles": ["hr"], "confirm": ["documents_checked"], "requires": ["contact"] },
+        { "action": "approve_contractor", "label": "Approve contractor", "from": "Under review", "to": "Approved", "roles": ["hr"], "reason": "Approval note", "independentOf": ["submit_for_review"] },
+        { "action": "return_for_changes", "label": "Return for changes", "from": "Under review", "to": "Draft", "roles": ["hr"], "reason": "What is missing?", "tone": "neutral" },
+        { "action": "mark_review_due", "label": "Mark review due", "from": "Approved", "to": "Review due", "roles": ["hr"], "asks": ["date"], "tone": "neutral" },
+        { "action": "renew_approval", "label": "Send for re-approval", "from": "Review due", "to": "Under review", "roles": ["hr"], "confirm": ["documents_checked"] },
+        { "action": "suspend_contractor", "label": "Suspend", "from": ["Approved", "Review due"], "to": "Suspended", "roles": ["hr"], "reason": "Why is the contractor suspended?", "tone": "danger" },
+        { "action": "reinstate_contractor", "label": "Reinstate", "from": "Suspended", "to": "Under review", "roles": ["hr"], "reason": "What has been put right?" },
+        { "action": "close_contract", "label": "Close contract", "from": ["Approved", "Review due", "Suspended"], "to": "Closed", "roles": ["hr"], "reason": "Why is the contract closed?", "tone": "neutral" }
+      ]
+    },
+    "maintenance": {
+      "states": [
+        { "id": "Scheduled", "step": 1 },
+        { "id": "In progress", "step": 2 },
+        { "id": "Completed", "label": "Completed — awaiting check", "step": 3 },
+        { "id": "Verified", "step": 4, "end": true, "tone": "good" }
+      ],
+      "aliases": { "Planned": "Scheduled", "Due": "Scheduled", "Draft": "Scheduled", "Pending": "Scheduled", "Closed": "Verified" },
+      "transitions": [
+        { "action": "start_work", "label": "Start work", "from": "Scheduled", "to": "In progress", "roles": ["engineering"] },
+        { "action": "complete_maintenance", "label": "Mark completed", "from": "In progress", "to": "Completed", "roles": ["engineering"], "requires": ["performedBy", "completedDate", "findings"] },
+        { "action": "verify_maintenance", "label": "Verify", "from": "Completed", "to": "Verified", "roles": ["engineering"], "confirm": ["equipment_tested"], "independentOf": ["complete_maintenance"] }
+      ]
+    },
+    "preventive_maintenance": {
+      "states": [
+        { "id": "Scheduled", "step": 1 },
+        { "id": "In progress", "step": 2 },
+        { "id": "Completed", "step": 3, "end": true, "tone": "good" }
+      ],
+      "cycle": true,
+      "aliases": { "Planned": "Scheduled", "Due": "Scheduled", "Draft": "Scheduled", "Pending": "Scheduled", "Closed": "Completed", "Verified": "Completed" },
+      "transitions": [
+        { "action": "start_work", "label": "Start work", "from": "Scheduled", "to": "In progress", "roles": ["engineering"], "asks": ["assignedTo"] },
+        { "action": "complete_pm", "label": "Mark completed", "from": "In progress", "to": "Completed", "roles": ["engineering"], "confirm": ["equipment_tested"], "requires": ["lastDone", "checklist"] },
+        { "action": "schedule_next", "label": "Plan next service", "from": "Completed", "to": "Scheduled", "roles": ["engineering"], "asks": ["date"], "tone": "neutral" }
+      ]
+    },
+    "material_register": {
+      "states": [
+        { "id": "Received", "step": 1 },
+        { "id": "Under test", "step": 2, "optional": true },
+        { "id": "Accepted", "step": 3, "end": true, "tone": "good" },
+        { "id": "Rejected", "step": 3, "end": true, "tone": "bad" }
+      ],
+      "aliases": { "Approved": "Accepted", "Closed": "Accepted", "Pending": "Received", "In progress": "Under test" },
+      "transitions": [
+        { "action": "send_for_testing", "label": "Send for testing", "from": "Received", "to": "Under test", "roles": ["engineering"], "sets": { "testStatus": "Pending" } },
+        { "action": "accept_material", "label": "Accept", "from": ["Received", "Under test"], "to": "Accepted", "roles": ["engineering"], "requires": ["testStatus"], "checks": [{ "field": "testStatus", "in": ["Passed", "Not required"], "message": "Material can only be accepted when the test has passed or no test is needed." }] },
+        { "action": "reject_material", "label": "Reject", "from": ["Received", "Under test"], "to": "Rejected", "roles": ["engineering"], "reason": "Why is it rejected?", "tone": "danger" }
+      ]
+    },
+    "calibration": {
+      "states": [
+        { "id": "Due", "label": "Calibration due", "step": 1 },
+        { "id": "Sent for calibration", "step": 2 },
+        { "id": "Calibrated", "step": 3, "end": true, "tone": "good" },
+        { "id": "Failed", "label": "Failed — do not use", "step": 3, "tone": "bad" }
+      ],
+      "cycle": true,
+      "aliases": { "In progress": "Sent for calibration", "Completed": "Sent for calibration", "Scheduled": "Due", "Pending": "Due", "Draft": "Due" },
+      "transitions": [
+        { "action": "send_for_calibration", "label": "Send for calibration", "from": "Due", "to": "Sent for calibration", "roles": ["engineering"], "asks": ["agency"] },
+        { "action": "record_calibrated", "label": "Calibrated — passed", "from": "Sent for calibration", "to": "Calibrated", "roles": ["engineering"], "requires": ["calibrationDate", "certificateNo", "result"], "checks": [{ "field": "result", "in": ["Pass", "Adjusted"] }] },
+        { "action": "record_failed", "label": "Failed", "from": "Sent for calibration", "to": "Failed", "roles": ["engineering"], "confirm": ["taken_out_of_use"], "reason": "What failed?", "sets": { "result": "Fail" }, "tone": "danger" },
+        { "action": "calibration_due", "label": "Next calibration due", "from": ["Calibrated", "Failed"], "to": "Due", "roles": ["engineering"], "asks": ["date"], "tone": "neutral" }
+      ]
+    },
+    "loto": {
+      "states": [
+        { "id": "Applied", "label": "Lock applied", "step": 1 },
+        { "id": "Verified", "label": "Zero energy verified", "step": 2 },
+        { "id": "Removed", "label": "Lock removed", "step": 3, "end": true, "tone": "good" }
+      ],
+      "aliases": { "In progress": "Applied", "Pending": "Applied", "Draft": "Applied", "Closed": "Removed", "Completed": "Removed" },
+      "transitions": [
+        { "action": "verify_isolation", "label": "Verify zero energy", "from": "Applied", "to": "Verified", "roles": ["engineering"], "confirm": ["zero_energy_tested"], "requires": ["lockNo", "tagNo", "appliedBy"] },
+        { "action": "remove_lock", "label": "Remove lock", "from": "Verified", "to": "Removed", "roles": ["engineering"], "confirm": ["workers_clear"], "requires": ["removedAt"], "reason": "Who removed the lock and why?" }
+      ]
+    },
+    "material_testing": {
+      "states": [
+        { "id": "Pending", "label": "Sample due", "step": 1 },
+        { "id": "Sample sent", "step": 2 },
+        { "id": "Passed", "step": 3, "end": true, "tone": "good" },
+        { "id": "Failed", "step": 3, "tone": "bad" }
+      ],
+      "aliases": { "In review": "Sample sent", "In progress": "Sample sent", "Closed": "Sample sent", "Approved": "Passed", "Draft": "Pending" },
+      "transitions": [
+        { "action": "send_sample", "label": "Send sample", "from": "Pending", "to": "Sample sent", "roles": ["quality"], "confirm": ["sample_labelled"], "requires": ["sampleId", "lab"] },
+        { "action": "record_pass", "label": "Passed", "from": "Sample sent", "to": "Passed", "roles": ["quality"], "requires": ["reportNo"], "sets": { "result": "Pass" } },
+        { "action": "record_fail", "label": "Failed", "from": "Sample sent", "to": "Failed", "roles": ["quality"], "requires": ["reportNo"], "reason": "What failed? Raise an NCR if needed.", "sets": { "result": "Fail" }, "tone": "danger" },
+        { "action": "retest", "label": "Retest", "from": "Failed", "to": "Pending", "roles": ["quality"], "reason": "Why is a retest needed?", "tone": "neutral" }
+      ]
+    },
+    "visitor": {
+      "states": [
+        { "id": "Pending", "label": "Requested", "step": 1 },
+        { "id": "Approved", "step": 2, "tone": "good" },
+        { "id": "Rejected", "label": "Refused", "step": 2, "end": true, "tone": "bad" },
+        { "id": "Checked in", "label": "On site", "step": 3 },
+        { "id": "Checked out", "step": 4, "end": true, "tone": "good" }
+      ],
+      "aliases": { "In review": "Pending", "Submitted": "Pending", "Draft": "Pending", "Closed": "Checked out" },
+      "transitions": [
+        { "action": "approve_visit", "label": "Approve visit", "from": "Pending", "to": "Approved", "roles": ["security"], "requires": ["host", "validUntil"], "asks": ["company", "phone"] },
+        { "action": "reject_visit", "label": "Refuse visit", "from": "Pending", "to": "Rejected", "roles": ["security"], "reason": "Why is the visit refused?", "tone": "danger" },
+        { "action": "check_in_visitor", "label": "Check in", "from": ["Approved", "Checked out"], "to": "Checked in", "roles": ["security"], "confirm": ["id_checked", "safety_briefing_given"] },
+        { "action": "check_out_visitor", "label": "Check out", "from": "Checked in", "to": "Checked out", "roles": ["security"], "confirm": ["badge_returned"] }
+      ]
+    },
+    "vehicle": {
+      "states": [
+        { "id": "Scheduled", "label": "Booked", "step": 1 },
+        { "id": "Cancelled", "step": 1, "end": true, "optional": true },
+        { "id": "Inside", "label": "Inside site", "step": 2 },
+        { "id": "Exited", "label": "Left site", "step": 3, "end": true, "tone": "good" }
+      ],
+      "aliases": { "In progress": "Inside", "Checked in": "Inside", "Completed": "Exited", "Checked out": "Exited", "Approved": "Scheduled", "Pending": "Scheduled", "Draft": "Scheduled" },
+      "transitions": [
+        { "action": "check_in_vehicle", "label": "Check in", "from": ["Scheduled", "Exited"], "to": "Inside", "roles": ["security"], "confirm": ["vehicle_checked"], "requires": ["plate", "driver"] },
+        { "action": "check_out_vehicle", "label": "Check out", "from": "Inside", "to": "Exited", "roles": ["security"], "confirm": ["exit_checked"] },
+        { "action": "cancel_booking", "label": "Cancel booking", "from": "Scheduled", "to": "Cancelled", "roles": ["security"], "reason": "Why is it cancelled?", "tone": "neutral" }
+      ]
+    },
+    "material": {
+      "states": [
+        { "id": "Pending", "label": "Requested", "step": 1 },
+        { "id": "Approved", "step": 2, "tone": "good" },
+        { "id": "Rejected", "step": 2, "end": true, "tone": "bad" },
+        { "id": "Received", "label": "Received at gate", "step": 3, "end": true, "tone": "good" },
+        { "id": "Released", "label": "Released from site", "step": 3, "end": true, "tone": "good" },
+        { "id": "Returned", "step": 4, "end": true, "optional": true, "tone": "good" }
+      ],
+      "aliases": { "In review": "Pending", "Submitted": "Pending", "Draft": "Pending", "Closed": "Received" },
+      "transitions": [
+        { "action": "approve_pass", "label": "Approve pass", "from": "Pending", "to": "Approved", "roles": ["security"], "requires": ["direction", "quantity"], "asks": ["vehicle"] },
+        { "action": "reject_pass", "label": "Reject", "from": "Pending", "to": "Rejected", "roles": ["security"], "reason": "Why is it rejected?", "tone": "danger" },
+        { "action": "receive_material", "label": "Receive at gate", "from": "Approved", "to": "Received", "roles": ["security"], "confirm": ["material_checked"], "when": { "direction": ["Inbound"] } },
+        { "action": "release_material", "label": "Release from site", "from": "Approved", "to": "Released", "roles": ["security"], "confirm": ["material_checked"], "when": { "direction": ["Outbound"] } },
+        { "action": "return_material", "label": "Mark returned", "from": "Released", "to": "Returned", "roles": ["security"], "confirm": ["material_checked"] }
+      ]
+    },
+    "ticket": {
+      "states": [
+        { "id": "Open", "step": 1 },
+        { "id": "In progress", "step": 2 },
+        { "id": "Resolved", "step": 3, "tone": "good" },
+        { "id": "Closed", "step": 4, "end": true, "tone": "good" }
+      ],
+      "aliases": { "Completed": "Resolved", "Draft": "Open", "Pending": "Open" },
+      "transitions": [
+        { "action": "start_work", "label": "Start work", "from": "Open", "to": "In progress", "roles": ["everyone"], "asks": ["assignee"] },
+        { "action": "resolve_ticket", "label": "Mark resolved", "from": "In progress", "to": "Resolved", "roles": ["everyone"], "reason": "How was it fixed?" },
+        { "action": "reopen_ticket", "label": "Reopen", "from": "Resolved", "to": "In progress", "roles": ["everyone"], "reason": "What is still not working?", "tone": "neutral" },
+        { "action": "close_record", "label": "Close", "from": "Resolved", "to": "Closed", "roles": ["everyone"] }
+      ]
+    },
+    "integration": {
+      "states": [
+        { "id": "Not configured", "step": 1 },
+        { "id": "Connected", "step": 2, "tone": "good" },
+        { "id": "Needs attention", "step": 2, "tone": "bad" },
+        { "id": "Disabled", "step": 3, "end": true, "optional": true }
+      ],
+      "cycle": true,
+      "aliases": { "Draft": "Not configured", "Pending": "Not configured" },
+      "transitions": [
+        { "action": "connect_integration", "label": "Mark connected", "from": ["Not configured", "Needs attention", "Disabled"], "to": "Connected", "roles": ["admins"], "reason": "What was set up or fixed?" },
+        { "action": "report_problem", "label": "Report a problem", "from": "Connected", "to": "Needs attention", "roles": ["admins"], "reason": "What is wrong?", "tone": "danger" },
+        { "action": "disable_integration", "label": "Turn off", "from": ["Connected", "Needs attention"], "to": "Disabled", "roles": ["admins"], "reason": "Why is it turned off?", "tone": "neutral" }
+      ]
+    },
+    "message": {
+      "states": [
+        { "id": "Scheduled", "step": 1 },
+        { "id": "Cancelled", "step": 1, "end": true, "optional": true },
+        { "id": "Sent", "step": 2 },
+        { "id": "Delivered", "step": 3, "end": true, "tone": "good" },
+        { "id": "Failed", "step": 3, "tone": "bad" }
+      ],
+      "aliases": { "In progress": "Scheduled", "Draft": "Scheduled", "Pending": "Scheduled", "Completed": "Delivered" },
+      "transitions": [
+        { "action": "mark_sent", "label": "Mark sent", "from": "Scheduled", "to": "Sent", "roles": ["admins"] },
+        { "action": "cancel_message", "label": "Cancel", "from": "Scheduled", "to": "Cancelled", "roles": ["admins"], "reason": "Why is it cancelled?", "tone": "neutral" },
+        { "action": "mark_delivered", "label": "Mark delivered", "from": "Sent", "to": "Delivered", "roles": ["admins"] },
+        { "action": "mark_failed", "label": "Mark failed", "from": "Sent", "to": "Failed", "roles": ["admins"], "reason": "What went wrong?", "tone": "danger" },
+        { "action": "retry_message", "label": "Send again", "from": "Failed", "to": "Scheduled", "roles": ["admins"] }
+      ]
+    },
+    "purchase_request": {
+      "states": [
+        { "id": "Draft", "step": 1 },
+        { "id": "Submitted", "step": 2 },
+        { "id": "Approved", "step": 3, "tone": "good" },
+        { "id": "Rejected", "step": 3, "end": true, "tone": "bad" },
+        { "id": "Ordered", "step": 4 },
+        { "id": "Received", "step": 5, "end": true, "tone": "good" }
+      ],
+      "aliases": { "In review": "Submitted", "Pending": "Submitted", "Closed": "Received" },
+      "transitions": [
+        { "action": "submit_request", "label": "Submit request", "from": "Draft", "to": "Submitted", "roles": ["requesters"], "requires": ["requestType", "items", "quantity"], "asks": ["deliveryLocation", "budget"] },
+        { "action": "approve_request", "label": "Approve", "from": "Submitted", "to": "Approved", "roles": ["requestApprovers"], "asks": ["approver"], "independentOf": ["submit_request"] },
+        { "action": "reject_request", "label": "Reject", "from": "Submitted", "to": "Rejected", "roles": ["requestApprovers"], "reason": "Why is it rejected?", "tone": "danger" },
+        { "action": "place_order", "label": "Mark ordered", "from": "Approved", "to": "Ordered", "roles": ["procurement"], "requires": ["poNumber"] },
+        { "action": "receive_items", "label": "Mark received", "from": "Ordered", "to": "Received", "roles": ["requesters"], "confirm": ["items_checked"] }
+      ]
+    },
+    "material_procurement": {
+      "states": [
+        { "id": "Draft", "step": 1 },
+        { "id": "Ordered", "step": 2 },
+        { "id": "Delivered", "step": 3 },
+        { "id": "Accepted", "step": 4, "end": true, "tone": "good" },
+        { "id": "Rejected", "step": 4, "end": true, "tone": "bad" }
+      ],
+      "aliases": { "Submitted": "Ordered", "Approved": "Ordered", "In review": "Ordered", "Closed": "Accepted", "Pending": "Draft" },
+      "transitions": [
+        { "action": "place_order", "label": "Place order", "from": "Draft", "to": "Ordered", "roles": ["procurement"], "requires": ["vendor", "poNumber", "quantity"] },
+        { "action": "record_delivery", "label": "Record delivery", "from": "Ordered", "to": "Delivered", "roles": ["procurement"], "confirm": ["material_checked"] },
+        { "action": "accept_material", "label": "Accept", "from": "Delivered", "to": "Accepted", "roles": ["procurement"], "requires": ["inspection"], "checks": [{ "field": "inspection", "in": ["Passed", "Not required"], "message": "Material can only be accepted when the inspection has passed or is not needed." }] },
+        { "action": "reject_material", "label": "Reject", "from": "Delivered", "to": "Rejected", "roles": ["procurement"], "reason": "Why is it rejected?", "sets": { "inspection": "Failed" }, "tone": "danger" }
+      ]
+    },
+    "vendor": {
+      "states": [
+        { "id": "Approved", "step": 1, "tone": "good" },
+        { "id": "Under review", "step": 2 },
+        { "id": "Suspended", "step": 3, "optional": true, "tone": "bad" }
+      ],
+      "cycle": true,
+      "aliases": { "In review": "Under review", "Pending": "Under review", "Draft": "Under review", "Submitted": "Under review", "Closed": "Suspended" },
+      "transitions": [
+        { "action": "start_vendor_review", "label": "Start review", "from": "Approved", "to": "Under review", "roles": ["procurement"], "tone": "neutral" },
+        { "action": "approve_vendor", "label": "Approve", "from": "Under review", "to": "Approved", "roles": ["procurement"], "requires": ["rating"], "sets": { "approved": "Yes" } },
+        { "action": "suspend_vendor", "label": "Suspend", "from": ["Approved", "Under review"], "to": "Suspended", "roles": ["procurement"], "reason": "Why is the vendor suspended?", "sets": { "approved": "No" }, "tone": "danger" },
+        { "action": "reinstate_vendor", "label": "Review again", "from": "Suspended", "to": "Under review", "roles": ["procurement"], "reason": "What has changed?" }
+      ]
+    },
+    "activity": {
+      "states": [
+        { "id": "Planned", "step": 1 },
+        { "id": "In progress", "step": 2 },
+        { "id": "Completed", "step": 3, "end": true, "tone": "good" }
+      ],
+      "aliases": { "Complete": "Completed", "Scheduled": "Planned", "Draft": "Planned", "Closed": "Completed" },
+      "transitions": [
+        { "action": "start_work", "label": "Start work", "from": "Planned", "to": "In progress", "roles": ["everyone"], "asks": ["crew", "zone"] },
+        { "action": "complete_activity", "label": "Mark completed", "from": "In progress", "to": "Completed", "roles": ["everyone"], "sets": { "progress": 100 } }
+      ]
+    }
+  },
+  "builtin": {
+    "permit": {
+      "states": [
+        { "id": "Draft", "step": 1 },
+        { "id": "Pending approval", "step": 2 },
+        { "id": "Approved", "step": 3, "tone": "good" },
+        { "id": "Active", "label": "Work in progress", "step": 4 },
+        { "id": "Expiring", "step": 4, "tone": "bad", "note": "This permit is close to its end time. Close it from the Active step, or raise a new permit if the work must continue." },
+        { "id": "Closed", "step": 5, "end": true, "tone": "good" }
+      ]
+    },
+    "worker": {
+      "states": [
+        { "id": "Draft", "step": 1 },
+        { "id": "Pending verification", "step": 2 },
+        { "id": "Verified", "step": 3 },
+        { "id": "Pending induction", "step": 4 },
+        { "id": "Active", "label": "Cleared for site", "step": 5, "tone": "good" },
+        { "id": "Inside", "label": "On site", "step": 5, "tone": "good", "note": "Entry and exit are recorded at the gate." },
+        { "id": "Outside", "label": "Off site", "step": 5, "tone": "good", "note": "Entry and exit are recorded at the gate." },
+        { "id": "Suspended", "step": 6, "optional": true, "tone": "bad" }
+      ]
+    },
+    "access": {
+      "states": [
+        { "id": "Pending", "label": "Waiting for check", "step": 1 },
+        { "id": "Verified", "step": 2, "tone": "good" },
+        { "id": "Inside", "label": "On site", "step": 3 },
+        { "id": "Outside", "label": "Off site", "step": 4 }
+      ],
+      "cycle": true
+    }
+  }
+}
