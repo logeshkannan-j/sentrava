@@ -9,7 +9,7 @@ services:
     runtime: node
     plan: free
     region: singapore
-    buildCommand: npm ci --include=dev && npx vite build
+    buildCommand: npm ci --include=dev && npx vite build && node scripts/precompress.mjs
     startCommand: npm start
     healthCheckPath: /api/health
     autoDeployTrigger: commit

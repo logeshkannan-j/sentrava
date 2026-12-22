@@ -20,18 +20,60 @@
       @keyframes boot { 0% { transform: translateX(-110%); } 100% { transform: translateX(240%); } }
       @keyframes boot-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-4px); } }
       @media (prefers-reduced-motion: reduce) { #boot-splash .logo, #boot-splash .bar i { animation: none; } }
+      #boot-retry { margin-top: 10px; display: grid; justify-items: center; gap: 10px; max-width: 280px; text-align: center; font-size: 12.5px; line-height: 1.5; color: #4b5470; }
+      #boot-retry button { border: 1px solid #c9c6e0; border-radius: 10px; background: #fff; padding: 7px 16px; font: inherit; font-weight: 600; color: #1f2438; cursor: pointer; }
+      #boot-retry button:hover { border-color: #8db9f0; }
     </style>
   </head>
   <body>
     <div id="boot-splash" aria-hidden="true">
       <div class="mark">
-        <img class="logo" src="/brand/sentrava-mark.png" alt="" />
+        <img class="logo" src="/brand/sentrava-mark.png" alt="" onerror="this.style.visibility='hidden'" />
         <div class="name">SENTRAVA</div>
         <div class="tag">Construction Safety &amp; EHS Intelligence</div>
         <div class="bar"><i></i></div>
       </div>
     </div>
     <div id="root"></div>
+    <script>
+      // The first load can fail or stall while a free host wakes up. Retry once by itself, then offer a reload.
+      (function () {
+        var RETRY_KEY = 'sentrava.bootRetry'
+        function offerReload(message) {
+          var splash = document.getElementById('boot-splash')
+          if (!splash || splash.style.opacity === '0' || document.getElementById('boot-retry')) return
+          var box = document.createElement('div')
+          box.id = 'boot-retry'
+          box.setAttribute('role', 'alert')
+          var text = document.createElement('p')
+          text.textContent = message
+          var button = document.createElement('button')
+          button.type = 'button'
+          button.textContent = 'Reload'
+          button.onclick = function () { location.reload() }
+          box.appendChild(text)
+          box.appendChild(button)
+          splash.removeAttribute('aria-hidden')
+          splash.querySelector('.mark').appendChild(box)
+        }
+        function retryOnce() {
+          try {
+            if (!sessionStorage.getItem(RETRY_KEY)) {
+              sessionStorage.setItem(RETRY_KEY, '1')
+              setTimeout(function () { location.reload() }, 2500)
+              return
+            }
+          } catch (error) { /* storage blocked: fall through to the button */ }
+          offerReload('SENTRAVA could not finish loading. Please try again.')
+        }
+        window.addEventListener('error', function (event) {
+          var target = event.target
+          if (target && (target.tagName === 'SCRIPT' || (target.tagName === 'LINK' && target.rel === 'stylesheet'))) retryOnce()
+        }, true)
+        window.addEventListener('vite:preloadError', function (event) { event.preventDefault(); retryOnce() })
+        setTimeout(function () { offerReload('Still starting up. After a quiet period this can take up to a minute.') }, 20000)
+      })()
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

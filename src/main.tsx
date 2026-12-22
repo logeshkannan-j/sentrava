@@ -22,6 +22,8 @@ const queryClient = new QueryClient({
 })
 
 function dismissSplash() {
+  // The app started, so the page shell's one-time automatic retry is available again next time.
+  try { sessionStorage.removeItem('sentrava.bootRetry') } catch { /* storage blocked */ }
   const splash = document.getElementById('boot-splash')
   if (!splash) return
   splash.style.opacity = '0'

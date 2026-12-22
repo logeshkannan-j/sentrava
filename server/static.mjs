@@ -1,7 +1,9 @@
 // Serves the built web app (dist/) from the API server, so SENTRAVA can be hosted as a single web service.
-import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs'
+// Text files go out pre-compressed when scripts/precompress.mjs wrote .br/.gz copies at build time. Nothing is
+// compressed while serving, so a small hosting instance stays responsive on the first visit after it wakes up.
+import { createReadStream, existsSync, statSync } from 'node:fs'
 import { extname, join, resolve, sep } from 'node:path'
-import { brotliCompressSync, gzipSync, constants as zlib } from 'node:zlib'
+import { COMPRESSIBLE } from '../scripts/precompress.mjs'
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -31,15 +33,18 @@ const TYPES = {
   '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   '.xlsm': 'application/vnd.ms-excel.sheet.macroEnabled.12',
 }
-// Text formats worth compressing; images, fonts and office files are already compressed.
-const COMPRESSIBLE = new Set(['.html', '.js', '.mjs', '.css', '.json', '.map', '.webmanifest', '.txt', '.svg', '.ico'])
-const MIN_COMPRESS_BYTES = 1024
 
 const SECURITY_HEADERS = {
   'x-content-type-options': 'nosniff',
   'x-frame-options': 'DENY',
   'referrer-policy': 'strict-origin-when-cross-origin',
 }
+
+// Pre-compressed copies, best first: [content-encoding, file suffix, test on the Accept-Encoding header].
+const VARIANTS = [
+  ['br', '.br', /\bbr\b/],
+  ['gzip', '.gz', /\bgzip\b/],
+]
 
 /**
  * Returns a request handler for the built app in `distDir`, or null when the app has not been built.
@@ -49,7 +54,6 @@ export function createStaticApp(distDir) {
   const root = resolve(distDir)
   const indexPath = join(root, 'index.html')
   if (!existsSync(indexPath)) return null
-  const textCache = new Map()
 
   function fileInfo(filePath) {
     try {
@@ -60,26 +64,19 @@ export function createStaticApp(distDir) {
     }
   }
 
-  // Text files are read once and kept with their compressed copies; the build output never changes while running.
-  function cachedText(filePath, stats) {
-    const etag = `"${stats.size.toString(36)}-${Math.trunc(stats.mtimeMs).toString(36)}"`
-    const hit = textCache.get(filePath)
-    if (hit && hit.etag === etag) return hit
-    const body = readFileSync(filePath)
-    const entry = { etag, body, br: null, gzip: null }
-    if (body.length >= MIN_COMPRESS_BYTES) {
-      entry.br = brotliCompressSync(body, { params: { [zlib.BROTLI_PARAM_QUALITY]: 9, [zlib.BROTLI_PARAM_SIZE_HINT]: body.length } })
-      entry.gzip = gzipSync(body, { level: 9 })
-    }
-    textCache.set(filePath, entry)
-    return entry
+  function etagFor(stats, encoding) {
+    return `"${stats.size.toString(36)}-${Math.trunc(stats.mtimeMs).toString(36)}${encoding ? `-${encoding}` : ''}"`
   }
 
-  function pickEncoding(request, entry) {
+  // The smallest pre-compressed copy the browser accepts, ignoring copies older than the file itself.
+  function pickVariant(request, filePath, stats) {
     const accepted = String(request.headers['accept-encoding'] ?? '').toLowerCase()
-    if (entry.br && /\bbr\b/.test(accepted)) return ['br', entry.br]
-    if (entry.gzip && /\bgzip\b/.test(accepted)) return ['gzip', entry.gzip]
-    return [null, entry.body]
+    for (const [encoding, suffix, test] of VARIANTS) {
+      if (!test.test(accepted)) continue
+      const variantStats = fileInfo(filePath + suffix)
+      if (variantStats && variantStats.mtimeMs >= stats.mtimeMs) return { encoding, path: filePath + suffix, stats: variantStats }
+    }
+    return null
   }
 
   function resolveTarget(pathname) {
@@ -111,44 +108,32 @@ export function createStaticApp(distDir) {
     }
 
     const extension = extname(filePath).toLowerCase()
+    const compressible = COMPRESSIBLE.has(extension)
+    const variant = compressible ? pickVariant(request, filePath, stats) : null
+    const etag = etagFor(stats, variant?.encoding)
     const headers = {
       ...SECURITY_HEADERS,
       'content-type': TYPES[extension] ?? 'application/octet-stream',
       // Vite fingerprints everything under /assets/, so those files can be cached for a year.
       'cache-control': pathname.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache',
+      etag,
     }
+    if (compressible) headers.vary = 'accept-encoding'
 
-    if (COMPRESSIBLE.has(extension)) {
-      const entry = cachedText(filePath, stats)
-      headers.etag = entry.etag
-      headers.vary = 'accept-encoding'
-      if (request.headers['if-none-match'] === entry.etag) {
-        response.writeHead(304, headers)
-        response.end()
-        return true
-      }
-      const [encoding, body] = pickEncoding(request, entry)
-      if (encoding) headers['content-encoding'] = encoding
-      headers['content-length'] = body.length
-      response.writeHead(200, headers)
-      response.end(request.method === 'HEAD' ? undefined : body)
-      return true
-    }
-
-    const etag = `"${stats.size.toString(36)}-${Math.trunc(stats.mtimeMs).toString(36)}"`
-    headers.etag = etag
     if (request.headers['if-none-match'] === etag) {
       response.writeHead(304, headers)
       response.end()
       return true
     }
-    headers['content-length'] = stats.size
+
+    if (variant) headers['content-encoding'] = variant.encoding
+    headers['content-length'] = variant ? variant.stats.size : stats.size
     response.writeHead(200, headers)
     if (request.method === 'HEAD') {
       response.end()
       return true
     }
-    const stream = createReadStream(filePath)
+    const stream = createReadStream(variant ? variant.path : filePath)
     stream.on('error', () => response.destroy())
     stream.pipe(response)
     return true
