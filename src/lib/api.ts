@@ -13,7 +13,7 @@ const TOKEN_KEY = 'sentrava.sessionToken'
 // No remembered project yet: the server answers for every permitted project (an empty header means "all"),
 // and the app then opens the first one. A hard-coded id would be refused once the sample projects are replaced.
 let activeProjectId = (() => {
-  try { return window.localStorage.getItem(STORAGE_KEY) ?? 'PR-2026-001' } catch { return 'PR-2026-001' }
+  try { return window.localStorage.getItem(STORAGE_KEY) ?? '' } catch { return '' }
 })()
 let sessionToken = (() => {
   try { return window.localStorage.getItem(TOKEN_KEY) ?? '' } catch { return '' }
