@@ -117,8 +117,14 @@ What to expect on the free plan:
 
 - It sleeps after 15 minutes without visitors, and the next visit wakes it in about a minute.
 - Its disk is temporary, so the sample data is created again after every sleep, restart or redeploy. Use it as a demo, not for real records.
-- Every push to `main` redeploys it.
+- A service made from the public repository link does not redeploy when you push: click **Manual Deploy → Deploy latest commit** in the Render dashboard, or connect GitHub as below so every push to `main` redeploys it.
 - Biggie answers with the built-in engine; add `DEEPSEEK_API_KEY` in the Render dashboard to use DeepSeek. The local Ollama model and the WhatsApp agent stay on your own computer.
+
+To redeploy on every push, connect GitHub to Render once:
+
+1. In Render, open **Account Settings**. Under **Account Security → Git Deployment Credentials**, click **Add credential**, choose **GitHub** and approve it. When GitHub asks which repositories the Render app may use, include this one.
+2. Open the `sentrava-safety` service and go to **Settings**. Under **Build → Source**, click **Edit**, choose this GitHub repository and the `main` branch, keep the build and start commands, and save. Render then deploys the latest commit.
+3. In the same settings, check that **Auto-Deploy** is **On Commit**.
 
 To run the same build on your computer, run `npm run build`, then `npm start`, and open `http://127.0.0.1:3001`. Stop `npm run dev:full` first, because it uses the same port.
 
