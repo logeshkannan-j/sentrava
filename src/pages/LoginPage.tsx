@@ -1,9 +1,9 @@
 import {
   ArrowRight, Eye, EyeOff, HardHat, KeyRound, Layers, Loader2, LockKeyhole, MessageCircle, ShieldCheck, Sparkles, UserRound,
 } from 'lucide-react'
-import { useState, type FormEvent } from 'react'
-import { authLogin } from '../lib/api'
-import type { LoginResponse } from '../lib/types'
+import { useEffect, useState, type FormEvent } from 'react'
+import { authLogin, getDemoAccounts } from '../lib/api'
+import type { DemoAccount, LoginResponse } from '../lib/types'
 import { BrandLockup, ShieldMark } from '../components/brand/Logo'
 
 const HIGHLIGHTS = [
@@ -24,6 +24,25 @@ export function LoginPage({ onLoggedIn, onDismiss, authRequired, notice }: {
   const [showPassword, setShowPassword] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // Sample accounts, listed only when the server runs as a public demo (SENTRAVA_DEMO_SIGN_IN=true).
+  const [demoAccounts, setDemoAccounts] = useState<DemoAccount[]>([])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    getDemoAccounts(controller.signal)
+      .then((result) => { if (result.visible && result.signIn) setDemoAccounts(result.accounts) })
+      .catch(() => { /* the demo list is optional */ })
+    return () => controller.abort()
+  }, [])
+
+  const chooseDemoAccount = (account: DemoAccount) => {
+    setUsername(account.username)
+    setPassword(account.password)
+    setError(null)
+  }
+  const sharedDemoPassword = demoAccounts.length > 0 && demoAccounts.every((account) => account.password === demoAccounts[0].password)
+    ? demoAccounts[0].password
+    : null
 
   const onSubmit = async (event: FormEvent) => {
     event.preventDefault()
@@ -149,6 +168,31 @@ export function LoginPage({ onLoggedIn, onDismiss, authRequired, notice }: {
                 {!submitting && <ArrowRight size={15} />}
               </button>
             </form>
+
+            {demoAccounts.length > 0 && (
+              <div className="mt-5 rounded-xl border border-gold-bright/30 bg-gold-soft/60 p-3.5">
+                <div className="flex items-center gap-2 text-[10px] font-extrabold uppercase tracking-[0.14em] text-gold"><Sparkles size={12} /> Demo accounts</div>
+                <p className="mt-1 text-[11px] leading-relaxed text-ink-2">
+                  Try SENTRAVA with sample data, which resets automatically. Pick an account to fill in the form
+                  {sharedDemoPassword ? <>; the password for every account is <span className="font-mono font-semibold text-ink">{sharedDemoPassword}</span>.</> : '.'}
+                </p>
+                <div className="mt-2.5 grid max-h-[196px] grid-cols-1 gap-1.5 overflow-y-auto pr-1 sm:grid-cols-2">
+                  {demoAccounts.map((account) => (
+                    <button
+                      key={account.username}
+                      type="button"
+                      onClick={() => chooseDemoAccount(account)}
+                      aria-label={`Use the demo account of ${account.displayName}, ${account.roleLabel}`}
+                      className={`min-w-0 rounded-lg border px-2.5 py-2 text-left transition-colors ${username === account.username ? 'border-gold-bright/70 bg-surface ring-2 ring-[var(--gold-ring)]' : 'border-line bg-surface/80 hover:border-gold-bright/60 hover:bg-surface'}`}
+                    >
+                      <span className="block truncate text-[11.5px] font-bold text-ink">{account.displayName}</span>
+                      <span className="block truncate text-[10.5px] text-ink-2">{account.roleLabel}</span>
+                      <span className="block truncate font-mono text-[10px] text-ink-3">{account.username}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {!authRequired && onDismiss && (
               <button type="button" onClick={onDismiss} className="mt-3 w-full rounded-xl border border-line px-3 py-2 text-[11.5px] font-semibold text-ink-2 transition-colors hover:border-ink-3/40 hover:text-ink">

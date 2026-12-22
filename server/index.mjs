@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createStore } from './store.mjs'
+import { createStaticApp } from './static.mjs'
 import { allowedModules, allowedTypes, validateRecord } from './validation.mjs'
 import {
   allowedTypesForRole, canAccessDepartment, canControlIdCards, canCreateRecord, canDeleteLegalDocs, canEditRecord, canManageLegalDocs,
@@ -28,7 +29,13 @@ const databasePath = resolve(root, process.env.SENTRAVA_DB_PATH ?? 'data/sentrav
 mkdirSync(dirname(databasePath), { recursive: true })
 
 const store = createStore(databasePath, { seed: true })
-const parsedPort = Number(process.env.API_PORT ?? 3001)
+// `npm start` (or SENTRAVA_SERVE_APP=true) also serves the built web app, so SENTRAVA can be hosted as one service.
+const serveApp = process.argv.includes('--serve-app') || process.env.SENTRAVA_SERVE_APP === 'true'
+const staticApp = serveApp ? createStaticApp(resolve(root, 'dist')) : null
+if (serveApp && !staticApp) throw new Error('The built web app was not found in dist/. Run "npm run build" before "npm start".')
+// Hosts such as Render pass the port in PORT and need HOST=0.0.0.0; local runs stay on 127.0.0.1.
+const host = process.env.HOST?.trim() || '127.0.0.1'
+const parsedPort = Number(process.env.API_PORT ?? (serveApp ? process.env.PORT : undefined) ?? 3001)
 if (!Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65535) {
   throw new Error('API_PORT must be an integer between 1 and 65535.')
 }
@@ -45,9 +52,11 @@ const tunnelInfoPath = process.env.WHATSAPP_TUNNEL_INFO?.trim()
 const configuredRole = getConfiguredRole()
 const configuredActor = getConfiguredActor()
 const authRequired = process.env.SENTRAVA_AUTH_REQUIRED === 'true'
+// SENTRAVA_DEMO_SIGN_IN=true lists the demo accounts on the sign-in page, for a hosted public demo.
+const demoSignIn = process.env.SENTRAVA_DEMO_SIGN_IN === 'true'
 const demoCredentialsVisible = process.env.SENTRAVA_SHOW_DEMO_CREDENTIALS !== undefined
   ? process.env.SENTRAVA_SHOW_DEMO_CREDENTIALS === 'true'
-  : !authRequired
+  : !authRequired || demoSignIn
 const sessionTtlHours = Number.isInteger(Number(process.env.SENTRAVA_SESSION_HOURS)) && Number(process.env.SENTRAVA_SESSION_HOURS) > 0 ? Number(process.env.SENTRAVA_SESSION_HOURS) : 12
 const startedAt = Date.now()
 const GATE_ROLES = new Set(['org_admin', 'project_admin', 'gate_operator', 'supervisor'])
@@ -319,8 +328,13 @@ function extractSessionToken(request) {
   return parseCookies(request.headers.cookie)[SESSION_COOKIE] ?? ''
 }
 
-function sessionCookie(token, maxAgeSeconds) {
-  return `${SESSION_COOKIE}=${encodeURIComponent(token)}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${maxAgeSeconds}`
+function sessionCookie(token, maxAgeSeconds, secure = false) {
+  return `${SESSION_COOKIE}=${encodeURIComponent(token)}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${maxAgeSeconds}${secure ? '; Secure' : ''}`
+}
+
+// Behind a hosting proxy (Render, Cloudflare) the browser's original scheme arrives in x-forwarded-proto.
+function isHttpsRequest(request) {
+  return String(request.headers['x-forwarded-proto'] ?? '').split(',')[0].trim().toLowerCase() === 'https'
 }
 
 async function readRawBody(request, maxBytes = 1024 * 1024) {
@@ -1016,7 +1030,8 @@ const server = createServer(async (request, response) => {
     return
   }
   if (!url.pathname.startsWith('/api/')) {
-    send(response, 404, { error: 'API route not found.' })
+    if (staticApp?.(request, response, url)) return
+    send(response, 404, { error: staticApp ? 'Not found.' : 'API route not found.' })
     return
   }
   try {
@@ -1039,13 +1054,13 @@ const server = createServer(async (request, response) => {
       }
       const session = store.createSession(user.id, sessionTtlHours)
       store.logActivity({ actorId: user.username, actorRole: user.role, action: 'login', entityType: 'auth', entityId: user.id, detail: `${user.displayName} signed in as ${roleDefinition(user.role).label}` })
-      send(response, 200, { user: publicUser(user), token: session.token, expiresAt: session.expiresAt, authRequired }, { 'set-cookie': sessionCookie(session.token, Math.round(sessionTtlHours * 3600)) })
+      send(response, 200, { user: publicUser(user), token: session.token, expiresAt: session.expiresAt, authRequired }, { 'set-cookie': sessionCookie(session.token, Math.round(sessionTtlHours * 3600), isHttpsRequest(request)) })
       return
     }
     if (request.method === 'POST' && url.pathname === '/api/auth/logout') {
       const token = extractSessionToken(request)
       if (token) store.deleteSession(token)
-      send(response, 200, { ok: true }, { 'set-cookie': sessionCookie('', 0) })
+      send(response, 200, { ok: true }, { 'set-cookie': sessionCookie('', 0, isHttpsRequest(request)) })
       return
     }
     if (request.method === 'GET' && url.pathname === '/api/auth/me') {
@@ -1062,7 +1077,7 @@ const server = createServer(async (request, response) => {
           projects: demo.projects, password: DEMO_PASSWORD,
         }))
         : []
-      send(response, 200, { accounts, visible: demoCredentialsVisible })
+      send(response, 200, { accounts, visible: demoCredentialsVisible, signIn: demoCredentialsVisible && demoSignIn })
       return
     }
 
@@ -1944,8 +1959,9 @@ const server = createServer(async (request, response) => {
   }
 })
 
-server.listen(port, '127.0.0.1', () => {
-  console.log(`SENTRAVA API listening on http://127.0.0.1:${port}`)
+server.listen(port, host, () => {
+  console.log(`SENTRAVA API listening on http://${host}:${port}`)
+  if (staticApp) console.log('Web app: serving the built app from dist/')
   console.log(`SQLite database: ${databasePath}`)
   console.log(`WhatsApp agent: ${agentStatus().label}`)
 })

@@ -1,0 +1,24 @@
+# Free hosting for SENTRAVA on Render, as one Node.js web service (`npm start` serves the app and the API).
+# One-click deploy: https://render.com/deploy?repo=https://github.com/logeshkannan-j/sentrava
+#
+# The free plan sleeps after 15 minutes without visitors and takes about a minute to wake up.
+# Its disk is temporary: the sample data is created again whenever the service sleeps, restarts or redeploys.
+services:
+  - type: web
+    name: sentrava
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: npm ci --include=dev && npx vite build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    autoDeployTrigger: commit
+    envVars:
+      - key: NODE_VERSION
+        value: "24.24.0"
+      - key: HOST
+        value: 0.0.0.0
+      - key: SENTRAVA_AUTH_REQUIRED
+        value: "true"
+      - key: SENTRAVA_DEMO_SIGN_IN
+        value: "true"

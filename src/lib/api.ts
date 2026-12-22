@@ -117,7 +117,7 @@ export async function authLogout() {
 }
 
 export function getDemoAccounts(signal?: AbortSignal) {
-  return request<{ accounts: DemoAccount[]; visible: boolean }>('/auth/demo-accounts', { signal })
+  return request<{ accounts: DemoAccount[]; visible: boolean; signIn?: boolean }>('/auth/demo-accounts', { signal })
 }
 
 // ---------- Roles, departments, users ----------

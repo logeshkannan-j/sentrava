@@ -31,7 +31,7 @@ async function startServer(name, env = {}) {
   const child = spawn(process.execPath, [resolve(root, 'server/index.mjs')], {
     cwd: root,
     // AI and tunnel settings from the developer's shell must not leak into tests unless a test sets them.
-    env: { ...process.env, OLLAMA_MODEL: '', AGENT_PROVIDER: '', WHATSAPP_AGENT: '', WHATSAPP_WEBHOOK_PORT: '', ...env, SENTRAVA_DB_PATH: join(tempDir, `${name}.sqlite`), WHATSAPP_TUNNEL_INFO: join(tempDir, `${name}-tunnel.json`), API_PORT: String(port) },
+    env: { ...process.env, OLLAMA_MODEL: '', AGENT_PROVIDER: '', WHATSAPP_AGENT: '', WHATSAPP_WEBHOOK_PORT: '', HOST: '', SENTRAVA_SERVE_APP: '', SENTRAVA_DEMO_SIGN_IN: '', ...env, SENTRAVA_DB_PATH: join(tempDir, `${name}.sqlite`), WHATSAPP_TUNNEL_INFO: join(tempDir, `${name}-tunnel.json`), API_PORT: String(port) },
     stdio: ['ignore', 'pipe', 'pipe'],
   })
   let output = ''
@@ -998,6 +998,7 @@ test('department logins, role scoping, user administration and session lifecycle
   const demos = await api(authServer.baseUrl, '/api/auth/demo-accounts')
   assert.equal(demos.status, 200)
   assert.equal(demos.data.visible, true)
+  assert.equal(demos.data.signIn, false, 'the sign-in page lists demo accounts only on a public demo')
   assert.equal(demos.data.accounts.length, 9)
   assert.deepEqual(new Set(demos.data.accounts.map((account) => account.department)), new Set(['administration', 'safety', 'hr', 'engineering', 'quality', 'security', 'procurement', 'operations']))
   assert.ok(demos.data.accounts.every((account) => account.password === DEMO_PASSWORD))
@@ -1939,5 +1940,22 @@ test('WhatsApp health shows whether Meta accepts the token, where it delivers, a
     assert.match(health.data.meta.message, /Session has expired/)
   } finally {
     expired.stop()
+  }
+})
+
+test('a public demo lists the demo accounts on the sign-in page and still requires a session', async () => {
+  const demo = await startServer('public-demo', { SENTRAVA_AUTH_REQUIRED: 'true', SENTRAVA_DEMO_SIGN_IN: 'true', DEEPSEEK_API_KEY: '' })
+  try {
+    const demos = await api(demo.baseUrl, '/api/auth/demo-accounts')
+    assert.equal(demos.status, 200)
+    assert.equal(demos.data.visible, true)
+    assert.equal(demos.data.signIn, true)
+    assert.equal(demos.data.accounts.length, 9)
+    const anonymous = await api(demo.baseUrl, '/api/context', { projectId: 'PR-2026-001' })
+    assert.equal(anonymous.status, 401)
+    const login = await loginAs(demo.baseUrl, 'admin')
+    assert.equal(login.status, 200)
+  } finally {
+    demo.stop()
   }
 })

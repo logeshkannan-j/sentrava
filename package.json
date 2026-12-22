@@ -11,8 +11,9 @@
     "dev:api": "node --env-file-if-exists=.env server/index.mjs",
     "dev:full": "node --env-file-if-exists=.env scripts/dev-all.mjs",
     "build": "tsc -b && vite build",
+    "start": "node --env-file-if-exists=.env server/index.mjs --serve-app",
     "lint": "oxlint",
-    "test:api": "node --test server/store.test.mjs server/http.test.mjs server/agent.test.mjs server/meta-webhook.test.mjs",
+    "test:api": "node --test server/store.test.mjs server/http.test.mjs server/agent.test.mjs server/meta-webhook.test.mjs server/static.test.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

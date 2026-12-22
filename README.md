@@ -37,6 +37,7 @@ npm run dev
 | `npm run dev` | Start only the Vite frontend |
 | `npm run build` | Type-check (`tsc -b`) and build the production bundle to `dist/` |
 | `npm run preview` | Serve the production build locally |
+| `npm start` | Serve the built app (`dist/`) and the API from one Node.js server, the way the hosted site runs. Run `npm run build` first. |
 | `npm run lint` | Run oxlint |
 | `npm run test:api` | Run the store and HTTP API test suites (`node --test`) |
 
@@ -48,6 +49,9 @@ The API development commands (`npm run dev:api` and `npm run dev:full`) load env
 | --- | --- | --- |
 | `SENTRAVA_DB_PATH` | `data/sentrava.sqlite` | Path to the SQLite database file. Point this elsewhere to keep the starter database untouched. |
 | `API_PORT` | `3001` | Port for the local API server |
+| `PORT` | — | Used by `npm start` when `API_PORT` is not set. Hosts such as Render set it for you. |
+| `HOST` | `127.0.0.1` | Network interface the API listens on. Hosts such as Render need `0.0.0.0`. |
+| `SENTRAVA_SERVE_APP` | `false` | Set `true` to serve the built app from `dist/` (same as `npm start`, which passes `--serve-app`). |
 | `API_PROXY_TARGET` | `http://127.0.0.1:3001` | Where the Vite dev server proxies `/api` requests |
 | `VITE_API_BASE_URL` | `/api` | API base URL baked into a frontend build |
 | `VITE_BIGGIE_MODEL_URL` | — | Optional build-time URL of a supplied Biggie GLB/GLTF model. When set, the 3D companion loads that model and maps clips by name (`idle`, `blink`, `wave`, `walk`, `talk`, `listen`, `think`, `celebrate`; missing moods fall back to `idle`). When unset, or if loading fails, the live procedural Three.js Biggie renders instead. |
@@ -55,7 +59,8 @@ The API development commands (`npm run dev:api` and `npm run dev:full`) load env
 | `SENTRAVA_DEV_PROJECTS` | `*` | Comma-separated project IDs the development fallback may access (`*` = all sample projects) |
 | `SENTRAVA_DEV_ACTOR_ID` | `local-developer` | Actor id for the development fallback on workflow transitions (used for approval separation) |
 | `SENTRAVA_AUTH_REQUIRED` | `false` | Set `true` to require a signed-in session on every API route. When `false` (default), requests without a session use the `SENTRAVA_DEV_*` fallback so local tools and tests keep working. |
-| `SENTRAVA_SHOW_DEMO_CREDENTIALS` | unset | Controls the `GET /api/auth/demo-accounts` endpoint (the login page itself is manual username/password sign-in only and shows no demo-account cards). When unset, the endpoint reports demo accounts only while auth is not required; set `true` to always report them (for local demos/tests) or `false` to hide them. |
+| `SENTRAVA_SHOW_DEMO_CREDENTIALS` | unset | Controls the `GET /api/auth/demo-accounts` endpoint. When unset, the endpoint reports demo accounts while auth is not required or `SENTRAVA_DEMO_SIGN_IN` is on; set `true` to always report them (for local demos/tests) or `false` to hide them everywhere. |
+| `SENTRAVA_DEMO_SIGN_IN` | `false` | Set `true` on a public demo (the hosted site does) to list the demo accounts on the sign-in page, so visitors can pick one. Otherwise the sign-in page is manual username/password only. |
 | `SENTRAVA_SESSION_HOURS` | `12` | Session lifetime in hours (tokens are stored hashed, sent as an HttpOnly cookie and/or `Authorization: Bearer`). |
 | `SENTRAVA_DEMO_PASSWORD` | `Sentrava@2026` | Password for the seeded demo accounts. Change it before sharing a database. |
 | `DEEPSEEK_API_KEY` | — | DeepSeek API key, read **only on the server** for Biggie's secure proxy. Never put it in frontend code or any `VITE_*` variable. When unset, Biggie uses the local deterministic engine and `/api/ai/status` reports `provider: "local"`. |
@@ -97,6 +102,25 @@ Seeded on first run (password `Sentrava@2026` unless `SENTRAVA_DEMO_PASSWORD` is
 | `security.officer` | Senthil V. | Gate Operator | Security | `PR-2026-001` |
 | `procurement.manager` | Vishal Steel | Procurement Manager | Procurement | All projects |
 | `contractor` | Rajesh Kumar | Contractor | Operations | `PR-2026-001`, `PR-2026-014` |
+
+## Host it online for free
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/logeshkannan-j/sentrava)
+
+SENTRAVA can run as a single Node.js web service: `npm start` serves the built app and the API from the same address. The repository includes a [`render.yaml`](render.yaml) Blueprint for Render's free plan:
+
+1. Click **Deploy to Render** above and sign in to Render (a GitHub login works).
+2. Review the `sentrava` web service it lists and approve the deploy. The first build takes a few minutes.
+3. Open the `onrender.com` address Render shows. The sign-in page lists the demo accounts.
+
+What to expect on the free plan:
+
+- It sleeps after 15 minutes without visitors, and the next visit wakes it in about a minute.
+- Its disk is temporary, so the sample data is created again after every sleep, restart or redeploy. Use it as a demo, not for real records.
+- Every push to `main` redeploys it.
+- Biggie answers with the built-in engine; add `DEEPSEEK_API_KEY` in the Render dashboard to use DeepSeek. The local Ollama model and the WhatsApp agent stay on your own computer.
+
+To run the same build on your computer, run `npm run build`, then `npm start`, and open `http://127.0.0.1:3001`. Stop `npm run dev:full` first, because it uses the same port.
 
 ---
 
@@ -272,7 +296,7 @@ Key libraries: React 19, TypeScript, Tailwind CSS v4, Radix primitives, TanStack
 - **Grounded AI, local by default.** The deterministic Biggie engine answers from the signed-in user's authorized local records and invents nothing. Only when `DEEPSEEK_API_KEY` is set on the server does the secure proxy let DeepSeek Flash rephrase that verified answer; the key never reaches the browser, proposals never leave the server for the model, and any failure or unverified record reference falls back to the local answer. Biggie's 3D companion is a real Three.js WebGL model built procedurally in-app to match the supplied reference art; no official vendor GLB/GLTF with authored clips was supplied, so the workspace says so and the procedural model is used. Setting `VITE_BIGGIE_MODEL_URL` to a supplied GLB/GLTF with named clips switches the companion to that model (with an honest fallback to procedural if loading fails).
 - **WhatsApp needs Meta credentials and a public HTTPS webhook.** The Cloud API adapter reads `WHATSAPP_*` environment variables and does not simulate sends: unconfigured instances report `unconfigured` and return `503`, and inbound webhooks must be signed with `WHATSAPP_APP_SECRET`. Local verification covers configuration state, signature checks, duplicate suppression, sender authorization, Q&A, submissions and the agent's draft/confirm flow (against mock Meta and model servers); actual delivery to phones requires a Meta WhatsApp Business account and a publicly reachable HTTPS webhook URL. The free Cloudflare quick tunnel is meant for development: its URL changes on every restart and it stops when this PC sleeps. For a fixed URL use a named Cloudflare tunnel on your own domain, or host the API on a server.
 - **The WhatsApp agent is only as good as its model.** A small local model (for example a 4B model on a laptop GPU) is free and private but slower (often 10–40 s per reply) and misreads complex requests more often than a cloud model. Every action still needs the sender's YES and every record reference is checked against tool results.
-- **Local SQLite.** The API is a single-process local server with no multi-tenant hardening, backup or retention automation.
+- **Local SQLite.** The API is a single-process server with no multi-tenant hardening, backup or retention automation. On Render's free plan the database lives on a temporary disk and is recreated from the sample data after every sleep or deploy.
 - Workflow rules and role policies are fixed defaults, not yet project-configurable policy.
 
 ---
