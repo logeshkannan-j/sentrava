@@ -23,6 +23,8 @@
       #boot-retry { margin-top: 10px; display: grid; justify-items: center; gap: 10px; max-width: 280px; text-align: center; font-size: 12.5px; line-height: 1.5; color: #4b5470; }
       #boot-retry button { border: 1px solid #c9c6e0; border-radius: 10px; background: #fff; padding: 7px 16px; font: inherit; font-weight: 600; color: #1f2438; cursor: pointer; }
       #boot-retry button:hover { border-color: #8db9f0; }
+      #boot-retry small { font-size: 11px; color: #7a8099; }
+      #boot-retry small:empty { display: none; }
     </style>
   </head>
   <body>
@@ -36,41 +38,77 @@
     </div>
     <div id="root"></div>
     <script>
-      // The first load can fail or stall while a free host wakes up. Retry once by itself, then offer a reload.
+      // A first load can fail while a free host wakes up or the dev server restarts. Reload by itself up to
+      // twice, then offer a Reload button. Only this site's own files count, so a browser extension's failing
+      // script never reloads the page, and nothing reloads once the app has started.
       (function () {
         var RETRY_KEY = 'sentrava.bootRetry'
-        function offerReload(message) {
+        var RETRY_DELAYS = [2000, 5000]
+        var handled = false
+        function started() {
           var splash = document.getElementById('boot-splash')
-          if (!splash || splash.style.opacity === '0' || document.getElementById('boot-retry')) return
-          var box = document.createElement('div')
-          box.id = 'boot-retry'
-          box.setAttribute('role', 'alert')
-          var text = document.createElement('p')
-          text.textContent = message
-          var button = document.createElement('button')
-          button.type = 'button'
-          button.textContent = 'Reload'
-          button.onclick = function () { location.reload() }
-          box.appendChild(text)
-          box.appendChild(button)
-          splash.removeAttribute('aria-hidden')
-          splash.querySelector('.mark').appendChild(box)
+          return !splash || splash.style.opacity === '0'
         }
-        function retryOnce() {
+        function ownFile(url) {
+          if (!url) return true
+          try { return new URL(url, location.href).origin === location.origin } catch (error) { return false }
+        }
+        function failedFile() {
           try {
-            if (!sessionStorage.getItem(RETRY_KEY)) {
-              sessionStorage.setItem(RETRY_KEY, '1')
-              setTimeout(function () { location.reload() }, 2500)
-              return
+            var entries = performance.getEntriesByType('resource')
+            for (var i = entries.length - 1; i >= 0; i--) {
+              var status = entries[i].responseStatus
+              if (status >= 400 && ownFile(entries[i].name)) return entries[i].name.split('?')[0].split('/').pop() + ' (' + status + ')'
             }
-          } catch (error) { /* storage blocked: fall through to the button */ }
-          offerReload('SENTRAVA could not finish loading. Please try again.')
+          } catch (error) { /* older browser */ }
+          return ''
+        }
+        function offerReload(message, detail) {
+          var splash = document.getElementById('boot-splash')
+          if (!splash || started()) return
+          var box = document.getElementById('boot-retry')
+          if (!box) {
+            box = document.createElement('div')
+            box.id = 'boot-retry'
+            box.setAttribute('role', 'alert')
+            box.appendChild(document.createElement('p'))
+            box.appendChild(document.createElement('small'))
+            var button = document.createElement('button')
+            button.type = 'button'
+            button.textContent = 'Reload'
+            button.onclick = function () { location.reload() }
+            box.appendChild(button)
+            splash.removeAttribute('aria-hidden')
+            splash.querySelector('.mark').appendChild(box)
+          }
+          box.querySelector('p').textContent = message
+          box.querySelector('small').textContent = detail || ''
+        }
+        function loadFailed() {
+          if (handled || started()) return
+          handled = true
+          var tries = RETRY_DELAYS.length
+          try { tries = Number(sessionStorage.getItem(RETRY_KEY)) || 0 } catch (error) { /* storage blocked */ }
+          if (tries < RETRY_DELAYS.length) {
+            try {
+              sessionStorage.setItem(RETRY_KEY, String(tries + 1))
+              setTimeout(function () { if (!started()) location.reload() }, RETRY_DELAYS[tries])
+              return
+            } catch (error) { /* storage full or blocked: offer the button instead */ }
+          }
+          offerReload('SENTRAVA could not finish loading. Please try again.', failedFile())
         }
         window.addEventListener('error', function (event) {
           var target = event.target
-          if (target && (target.tagName === 'SCRIPT' || (target.tagName === 'LINK' && target.rel === 'stylesheet'))) retryOnce()
+          if (!target || !target.tagName) return
+          if (target.tagName === 'SCRIPT' && ownFile(target.src)) loadFailed()
+          else if (target.tagName === 'LINK' && target.rel === 'stylesheet' && ownFile(target.href)) loadFailed()
         }, true)
-        window.addEventListener('vite:preloadError', function (event) { event.preventDefault(); retryOnce() })
+        window.addEventListener('vite:preloadError', function (event) {
+          if (started()) return
+          event.preventDefault()
+          loadFailed()
+        })
         setTimeout(function () { offerReload('Still starting up. After a quiet period this can take up to a minute.') }, 20000)
       })()
     </script>
