@@ -9,7 +9,7 @@ import {
   fileToBase64, getLegalDocuments, isInlinePreviewable, updateLegalDocument, uploadLegalAttachment,
 } from '../lib/api'
 import type { AttachmentMeta, LegalDocument, LegalDocumentInput } from '../lib/types'
-import { cn, formatBytes, formatDate, formatDateTime, type Tone } from '../lib/utils'
+import { cn, formatBytes, formatDate, formatDateTime, todayISO, type Tone } from '../lib/utils'
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog'
 import { KpiCard } from '../components/ui/kpi-card'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '../components/ui/menu'
@@ -27,9 +27,9 @@ const ALLOWED_EXTENSIONS = new Set(['pdf', 'png', 'jpg', 'jpeg', 'webp', 'doc', 
 
 function expiryMeta(doc: Pick<LegalDocument, 'expiryDate'>): { tone: Tone; label: string } {
   if (!doc.expiryDate) return { tone: 'neutral', label: 'No expiry date' }
-  const today = new Date().toISOString().slice(0, 10)
+  const today = todayISO()
   if (doc.expiryDate < today) return { tone: 'critical', label: `Expired ${formatDate(doc.expiryDate)}` }
-  const soon = new Date(Date.now() + 60 * 86400000).toISOString().slice(0, 10)
+  const soon = todayISO(60)
   if (doc.expiryDate <= soon) return { tone: 'warning', label: `Expiring ${formatDate(doc.expiryDate)}` }
   return { tone: 'success', label: `Valid to ${formatDate(doc.expiryDate)}` }
 }
@@ -133,7 +133,7 @@ function LegalFormDialog({ editing, knownCategories, onClose, onSaved }: {
               <TextField label="Document / licence number" value={form.documentNumber} onChange={(value) => set('documentNumber', value)} placeholder="e.g. FL/TN/2026/0412" maxLength={80} />
               <label className="block min-w-0">
                 <span className={formLabelClass}>Category</span>
-                <select value={form.category} onChange={(event) => set('category', event.target.value)} className={cn(formInputClass, 'h-9 w-full py-0 text-[12.5px]')} aria-label="Category">
+                <select value={form.category} onChange={(event) => set('category', event.target.value)} className={cn(formInputClass, 'h-10 w-full py-0 text-ui')} aria-label="Category">
                   {categories.map((category) => <option key={category} value={category}>{category}</option>)}
                 </select>
               </label>
@@ -142,15 +142,15 @@ function LegalFormDialog({ editing, knownCategories, onClose, onSaved }: {
               <TextField label="Expiry date" value={form.expiryDate} onChange={(value) => set('expiryDate', value)} type="date" maxLength={10} hint="Leave blank if the document does not expire." />
               <label className="block min-w-0">
                 <span className={formLabelClass}>Confidentiality</span>
-                <select value={form.confidentiality} onChange={(event) => set('confidentiality', event.target.value)} className={cn(formInputClass, 'h-9 w-full py-0 text-[12.5px]')} aria-label="Confidentiality">
+                <select value={form.confidentiality} onChange={(event) => set('confidentiality', event.target.value)} className={cn(formInputClass, 'h-10 w-full py-0 text-ui')} aria-label="Confidentiality">
                   {CONFIDENTIALITY.map((level) => <option key={level} value={level}>{level}</option>)}
                 </select>
               </label>
               <label className="block min-w-0">
                 <span className={formLabelClass}>Status</span>
-                <select value={form.status} onChange={(event) => set('status', event.target.value === 'Archived' ? 'Archived' : 'Active')} className={cn(formInputClass, 'h-9 w-full py-0 text-[12.5px]')} aria-label="Status">
-                  <option value="Active">Active — in force</option>
-                  <option value="Archived">Archived — superseded / historical</option>
+                <select value={form.status} onChange={(event) => set('status', event.target.value === 'Archived' ? 'Archived' : 'Active')} className={cn(formInputClass, 'h-10 w-full py-0 text-ui')} aria-label="Status">
+                  <option value="Active">Active, in force</option>
+                  <option value="Archived">Archived, replaced or historical</option>
                 </select>
               </label>
               <TextField label="Version" value={form.version} onChange={(value) => set('version', value)} placeholder="1.0" maxLength={24} />
@@ -160,8 +160,8 @@ function LegalFormDialog({ editing, knownCategories, onClose, onSaved }: {
             <ErrorList issues={issues} />
           </DialogBody>
           <DialogFooter>
-            <Button variant="ghost" size="sm" onClick={onClose} disabled={saving}>Cancel</Button>
-            <Button type="submit" variant="primary" size="sm" loading={saving} icon={editing ? <Pencil size={13} /> : <Plus size={13} />}>{editing ? 'Save changes' : 'Store document'}</Button>
+            <Button variant="ghost" onClick={onClose} disabled={saving}>Cancel</Button>
+            <Button type="submit" variant="primary" loading={saving} icon={editing ? <Pencil size={13} /> : <Plus size={13} />}>{editing ? 'Save changes' : 'Store document'}</Button>
           </DialogFooter>
         </form>
       </DialogContent>
@@ -234,7 +234,7 @@ function CopyAttachmentDialog({ targetDoc, presetSource, projectId, onClose, onD
             {allDocsQuery.isError && !allDocsQuery.data ? (
               <ErrorState message={(allDocsQuery.error as Error).message} onRetry={() => { void allDocsQuery.refetch() }} compact />
             ) : loading ? (
-              <div className="space-y-2"><Skeleton className="h-14 w-full rounded-xl" /><Skeleton className="h-14 w-full rounded-xl" /><Skeleton className="h-9 w-40" /></div>
+              <div className="space-y-2"><Skeleton className="h-14 w-full" /><Skeleton className="h-14 w-full" /><Skeleton className="h-10 w-40" /></div>
             ) : targetDoc ? (
               sourceOptions.length === 0 ? (
                 <InlineAlert tone="info" title="No copies to reuse yet">Other documents in this project do not have any attached copies. Upload a copy from a document card first, or use “Attach copies” on this document.</InlineAlert>
@@ -245,13 +245,13 @@ function CopyAttachmentDialog({ targetDoc, presetSource, projectId, onClose, onD
                     {sourceOptions.map(({ attachment, doc }) => {
                       const checked = sourceId === attachment.id
                       return (
-                        <label key={attachment.id} className={cn('flex cursor-pointer items-start gap-2.5 rounded-xl border px-3 py-2.5 transition-colors', checked ? 'border-gold-bright/60 bg-gold-soft/60' : 'border-line bg-surface-2/50 hover:border-ink-3/40')}>
-                          <input type="radio" name="copy-source" value={attachment.id} checked={checked} onChange={() => setSourceId(attachment.id)} className="mt-1 size-4 accent-[var(--gold-bright)]" />
+                        <label key={attachment.id} className={cn('flex cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2.5 transition-colors', checked ? 'border-action bg-info-soft' : 'border-line-strong hover:bg-surface-2')}>
+                          <input type="radio" name="copy-source" value={attachment.id} checked={checked} onChange={() => setSourceId(attachment.id)} className="mt-1 size-4 accent-[var(--action)]" />
                           <span className="min-w-0 flex-1">
-                            <span className="block break-all text-[12.5px] font-bold leading-snug text-ink">{attachment.fileName}</span>
-                            <span className="mt-0.5 block text-[11px] font-semibold text-ink-2">{doc.title}</span>
-                            <span className="mt-0.5 block text-[10.5px] text-ink-3">
-                              {attachment.label ? `${attachment.label} · ` : ''}{formatBytes(attachment.sizeBytes)} · uploaded {personLabel(attachment.uploaderName, attachment.uploadedBy, attachment.uploaderRole) ? `by ${personLabel(attachment.uploaderName, attachment.uploadedBy, attachment.uploaderRole)} · ` : ''}{formatDateTime(attachment.createdAt)}
+                            <span className="block break-all text-ui font-semibold leading-snug text-ink">{attachment.fileName}</span>
+                            <span className="mt-0.5 block text-label font-semibold text-ink-2">{doc.title}</span>
+                            <span className="mt-0.5 block text-meta text-ink-3">
+                              {attachment.label ? `${attachment.label}, ` : ''}{formatBytes(attachment.sizeBytes)}, uploaded {personLabel(attachment.uploaderName, attachment.uploadedBy, attachment.uploaderRole) ? `by ${personLabel(attachment.uploaderName, attachment.uploadedBy, attachment.uploaderRole)} on ` : ''}{formatDateTime(attachment.createdAt)}
                             </span>
                           </span>
                         </label>
@@ -263,21 +263,21 @@ function CopyAttachmentDialog({ targetDoc, presetSource, projectId, onClose, onD
             ) : (
               <>
                 {(presetSource || selectedSource) && (
-                  <div className="rounded-xl border border-line bg-surface-2/60 px-3 py-2.5">
-                    <div className="text-[9.5px] font-extrabold uppercase tracking-[0.13em] text-ink-3">Copy being reused</div>
-                    <div className="mt-0.5 break-all text-[12.5px] font-bold text-ink">{selectedSource?.attachment.fileName}</div>
-                    <div className="mt-0.5 text-[11px] text-ink-2">From: {selectedSource?.doc.title ?? 'current document'}</div>
-                    {selectedSource && <div className="mt-0.5 text-[10.5px] text-ink-3">{formatBytes(selectedSource.attachment.sizeBytes)} · uploaded {personLabel(selectedSource.attachment.uploaderName, selectedSource.attachment.uploadedBy, selectedSource.attachment.uploaderRole) ? `by ${personLabel(selectedSource.attachment.uploaderName, selectedSource.attachment.uploadedBy, selectedSource.attachment.uploaderRole)} · ` : ''}{formatDateTime(selectedSource.attachment.createdAt)}</div>}
+                  <div className="rounded-md bg-surface-2 px-3 py-2.5">
+                    <div className="text-meta font-semibold text-ink-3">Copy being reused</div>
+                    <div className="mt-0.5 break-all text-ui font-semibold text-ink">{selectedSource?.attachment.fileName}</div>
+                    <div className="mt-0.5 text-label text-ink-2">From: {selectedSource?.doc.title ?? 'current document'}</div>
+                    {selectedSource && <div className="mt-0.5 text-meta text-ink-3">{formatBytes(selectedSource.attachment.sizeBytes)}, uploaded {personLabel(selectedSource.attachment.uploaderName, selectedSource.attachment.uploadedBy, selectedSource.attachment.uploaderRole) ? `by ${personLabel(selectedSource.attachment.uploaderName, selectedSource.attachment.uploadedBy, selectedSource.attachment.uploaderRole)} on ` : ''}{formatDateTime(selectedSource.attachment.createdAt)}</div>}
                   </div>
                 )}
                 {destinationOptions.length === 0 ? (
-                  <InlineAlert tone="info" title="No other legal document available">Store another legal document first — a copy can only be attached to a different document.</InlineAlert>
+                  <InlineAlert tone="info" title="No other legal document available">Store another legal document first. A copy can only be attached to a different document.</InlineAlert>
                 ) : (
                   <label className="block min-w-0">
                     <span className={formLabelClass}>Destination document<span className="ml-0.5 text-critical">*</span></span>
-                    <select value={targetId} onChange={(event) => setTargetId(event.target.value)} className={cn(formInputClass, 'h-9 w-full py-0 text-[12.5px]')} aria-label="Destination document">
+                    <select value={targetId} onChange={(event) => setTargetId(event.target.value)} className={cn(formInputClass, 'h-10 w-full py-0 text-ui')} aria-label="Destination document">
                       <option value="">Select destination document…</option>
-                      {destinationOptions.map((doc) => <option key={doc.id} value={doc.id}>{doc.title}{doc.documentNumber ? ` · ${doc.documentNumber}` : ''}</option>)}
+                      {destinationOptions.map((doc) => <option key={doc.id} value={doc.id}>{doc.title}{doc.documentNumber ? `, ${doc.documentNumber}` : ''}</option>)}
                     </select>
                   </label>
                 )}
@@ -287,14 +287,14 @@ function CopyAttachmentDialog({ targetDoc, presetSource, projectId, onClose, onD
             {targetDocResolved && selectedSource && (
               <>
                 <TextField label="Copy label (optional)" value={label} onChange={setLabel} placeholder="e.g. Cross-reference copy for site display" maxLength={120} hint="Shown on the attached copy. Leave blank to label it as a copy of the original." />
-                <p className="text-[10.5px] leading-relaxed text-ink-3">The copy will be attached to <span className="font-bold text-ink-2">{targetDocResolved.title}</span> with your name and the current time as the uploader stamp. The original attachment stays on its document.</p>
+                <p className="text-meta leading-relaxed text-ink-3">The copy will be attached to <span className="font-semibold text-ink-2">{targetDocResolved.title}</span> with your name and the current time as the uploader stamp. The original attachment stays on its document.</p>
               </>
             )}
             <ErrorList issues={issues} />
           </DialogBody>
           <DialogFooter>
-            <Button variant="ghost" size="sm" onClick={onClose} disabled={saving}>Cancel</Button>
-            <Button type="submit" variant="primary" size="sm" loading={saving} disabled={loading || !selectedSource || !destinationId || selectedSource.attachment.entityId === destinationId} icon={<Copy size={13} />}>Attach copy</Button>
+            <Button variant="ghost" onClick={onClose} disabled={saving}>Cancel</Button>
+            <Button type="submit" variant="primary" loading={saving} disabled={loading || !selectedSource || !destinationId || selectedSource.attachment.entityId === destinationId} icon={<Copy size={13} />}>Attach copy</Button>
           </DialogFooter>
         </form>
       </DialogContent>
@@ -318,38 +318,33 @@ function VaultCopyRow({ attachment, busy, onView, onDownload, onCopy, onRemove }
 }) {
   const previewable = isInlinePreviewable(attachment.mimeType)
   const uploader = personLabel(attachment.uploaderName, attachment.uploadedBy, attachment.uploaderRole)
-  const actionClass = 'inline-flex h-8 items-center justify-center gap-1.5 rounded-[0.6rem] border border-line bg-surface px-2.5 text-[11.5px] font-bold text-ink transition-colors hover:border-ink-3/50 hover:bg-surface-3 disabled:pointer-events-none disabled:opacity-50'
   return (
-    <div className="rounded-xl border border-line bg-surface-2/60 p-3">
+    <div className="border-t border-line-soft py-3 first:border-t-0 first:pt-0 last:pb-0">
       <div className="flex items-start gap-2.5">
-        <span className="grid size-9 shrink-0 place-items-center rounded-lg border border-line bg-surface text-ink-2" aria-hidden="true">
-          {busy ? <Loader2 size={16} className="animate-spin" /> : <FileText size={16} />}
+        <span className="mt-0.5 shrink-0 text-ink-3" aria-hidden="true">
+          {busy ? <Loader2 size={18} className="animate-spin" /> : <FileText size={18} />}
         </span>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="min-w-0 break-all text-[12.5px] font-bold leading-snug text-ink">{attachment.label || attachment.fileName}</span>
+            <span className="min-w-0 break-all text-ui font-semibold leading-snug text-ink">{attachment.label || attachment.fileName}</span>
             <Badge tone="neutral">{fileTypeLabel(attachment.fileName)}</Badge>
-            <span className="font-mono text-[10.5px] font-semibold text-ink-3">{formatBytes(attachment.sizeBytes)}</span>
+            <span className="tabular text-meta font-semibold text-ink-3">{formatBytes(attachment.sizeBytes)}</span>
           </div>
-          {attachment.label && <div className="mt-0.5 break-all text-[10.5px] text-ink-3">{attachment.fileName}</div>}
-          <div className="mt-1 text-[10.5px] text-ink-3">
-            Uploaded {uploader && <>by <span className="font-bold text-ink-2">{uploader}</span> · </>}<time dateTime={attachment.createdAt}>{formatDateTime(attachment.createdAt)}</time>
+          {attachment.label && <div className="mt-0.5 break-all text-meta text-ink-3">{attachment.fileName}</div>}
+          <div className="mt-1 text-meta text-ink-3">
+            Uploaded {uploader && <>by <span className="font-semibold text-ink-2">{uploader}</span>, </>}<time dateTime={attachment.createdAt}>{formatDateTime(attachment.createdAt)}</time>
           </div>
-          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+          <div className="mt-2 flex flex-wrap items-center gap-2">
             {previewable && (
-              <button type="button" disabled={busy} onClick={() => onView(attachment)} className={actionClass} aria-label={`View ${attachment.fileName} in a new tab`}>
-                <Eye size={13} /> View
-              </button>
+              <Button variant="secondary" disabled={busy} onClick={() => onView(attachment)} aria-label={`View ${attachment.fileName} in a new tab`} icon={<Eye size={14} />}>View</Button>
             )}
-            <button type="button" disabled={busy} onClick={() => onDownload(attachment)} className={actionClass} aria-label={`Download ${attachment.fileName}`}>
-              <Download size={13} /> Download
-            </button>
+            <Button variant="secondary" disabled={busy} onClick={() => onDownload(attachment)} aria-label={`Download ${attachment.fileName}`} icon={<Download size={14} />}>Download</Button>
           </div>
         </div>
         {(onCopy || onRemove) && (
           <DropdownMenu modal={false}>
             <DropdownMenuTrigger asChild>
-              <IconButton label={`More actions for ${attachment.fileName}`} className="-mr-1 -mt-1 size-8" disabled={busy}><MoreHorizontal size={16} /></IconButton>
+              <IconButton label={`More actions for ${attachment.fileName}`} className="-mr-1 -mt-1" disabled={busy}><MoreHorizontal size={16} /></IconButton>
             </DropdownMenuTrigger>
             <DropdownMenuContent>
               {onCopy && <DropdownMenuItem onSelect={() => onCopy(attachment)}><Copy size={14} />Copy to another document</DropdownMenuItem>}
@@ -388,8 +383,8 @@ function LegalDocumentCard({ doc, storedBy, canManage, canDelete, canRecord, upl
   return (
     <article className="surface flex flex-col p-4 sm:p-5" aria-label={doc.title}>
       <div className="flex items-start gap-3">
-        <span className={cn('grid size-10 shrink-0 place-items-center rounded-xl border', doc.status === 'Archived' ? 'border-line bg-surface-2 text-ink-3' : 'border-gold-bright/35 bg-gold-soft text-gold')} aria-hidden="true">
-          {doc.status === 'Archived' ? <FolderLock size={18} /> : <FolderOpen size={18} />}
+        <span className="mt-1 shrink-0 text-ink-3" aria-hidden="true">
+          {doc.status === 'Archived' ? <FolderLock size={20} /> : <FolderOpen size={20} />}
         </span>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -398,56 +393,56 @@ function LegalDocumentCard({ doc, storedBy, canManage, canDelete, canRecord, upl
             <Badge tone={expiry.tone}>{expiry.label}</Badge>
             <Badge tone={confidentialityTone(doc.confidentiality)}>{doc.confidentiality}</Badge>
           </div>
-          <h3 className="mt-2 font-display text-[16px] font-semibold leading-snug tracking-[-0.01em] text-ink">{doc.title}</h3>
-          <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-ink-3">
-            {doc.documentNumber && <span className="rounded-md border border-line bg-surface-2 px-1.5 py-0.5 font-mono text-[10px] font-bold text-ink-2">{doc.documentNumber}</span>}
+          <h3 className="mt-2 font-display text-sub font-semibold leading-snug text-ink">{doc.title}</h3>
+          <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-label text-ink-3">
+            {doc.documentNumber && <span className="rounded-sm bg-surface-3 px-1.5 py-0.5 font-mono text-meta font-semibold text-ink-2">{doc.documentNumber}</span>}
             <span>Version {doc.version}</span>
           </div>
         </div>
       </div>
 
-      <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2.5 rounded-xl border border-line-soft bg-surface-2/50 px-3 py-2.5 text-[10.5px] sm:grid-cols-4">
+      <dl className="mt-4 grid grid-cols-2 gap-x-3 gap-y-3 border-t border-line-soft pt-4 text-label sm:grid-cols-4">
         <div>
-          <dt className="font-extrabold uppercase tracking-[0.1em] text-ink-3">Issued</dt>
-          <dd className="mt-0.5 font-semibold text-ink-2">{doc.issueDate ? formatDate(doc.issueDate) : '—'}</dd>
+          <dt className="font-semibold text-ink-3">Issued</dt>
+          <dd className="mt-0.5 font-semibold text-ink">{doc.issueDate ? formatDate(doc.issueDate) : '—'}</dd>
         </div>
         <div>
-          <dt className="font-extrabold uppercase tracking-[0.1em] text-ink-3">Expiry</dt>
-          <dd className={cn('mt-0.5 font-semibold', expiry.tone === 'critical' ? 'text-critical' : expiry.tone === 'warning' ? 'text-warning' : 'text-ink-2')}>{doc.expiryDate ? formatDate(doc.expiryDate) : 'No expiry'}</dd>
+          <dt className="font-semibold text-ink-3">Expiry</dt>
+          <dd className="mt-0.5 font-semibold text-ink">{doc.expiryDate ? formatDate(doc.expiryDate) : 'No expiry'}</dd>
         </div>
         <div className="col-span-2">
-          <dt className="font-extrabold uppercase tracking-[0.1em] text-ink-3">Issuing authority / party</dt>
-          <dd className="mt-0.5 font-semibold text-ink-2">{doc.party || '—'}</dd>
+          <dt className="font-semibold text-ink-3">Issuing authority or party</dt>
+          <dd className="mt-0.5 font-semibold text-ink">{doc.party || '—'}</dd>
         </div>
         <div className="col-span-2 sm:col-span-4">
-          <dt className="font-extrabold uppercase tracking-[0.1em] text-ink-3">Stored</dt>
-          <dd className="mt-0.5 font-semibold text-ink-2">{storedBy ? `${storedBy} · ` : ''}{formatDateTime(doc.createdAt)}{doc.updatedAt !== doc.createdAt ? ` · updated ${formatDateTime(doc.updatedAt)}` : ''}</dd>
+          <dt className="font-semibold text-ink-3">Stored</dt>
+          <dd className="mt-0.5 font-semibold text-ink">{storedBy ? `${storedBy}, ` : ''}{formatDateTime(doc.createdAt)}{doc.updatedAt !== doc.createdAt ? `. Updated ${formatDateTime(doc.updatedAt)}` : ''}</dd>
         </div>
       </dl>
 
       {tags.length > 0 && (
         <div className="mt-2.5 flex flex-wrap gap-1.5">
-          {tags.map((tag) => <span key={tag} className="rounded-full border border-line bg-surface-2/70 px-2.5 py-1 text-[10.5px] font-semibold text-ink-2">#{tag}</span>)}
+          {tags.map((tag) => <span key={tag} className="rounded-sm bg-surface-3 px-2 py-1 text-meta font-semibold text-ink-2">#{tag}</span>)}
         </div>
       )}
-      {doc.notes && <p className="mt-2.5 text-[11.5px] leading-relaxed text-ink-2">{doc.notes}</p>}
+      {doc.notes && <p className="mt-3 max-w-[70ch] text-ui leading-relaxed text-ink-2">{doc.notes}</p>}
 
-      <div className="mt-3.5 rounded-xl border border-line bg-surface-2/40 p-3">
+      <div className="mt-4 border-t border-line-soft pt-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="eyebrow flex items-center gap-1.5"><Paperclip size={12} /> Attached copies · {doc.attachments.length}</div>
+          <h4 className="flex items-center gap-1.5 font-display text-sub font-semibold text-ink"><Paperclip size={16} className="text-ink-3" /> Attached copies ({doc.attachments.length})</h4>
           {canManage && (
-            <div className="flex flex-wrap items-center gap-1.5">
-              <Button variant="secondary" size="xs" icon={<Upload size={12} />} loading={uploading} disabled={!canRecord || uploading} title={!canRecord ? 'Select a specific project to attach copies' : undefined} onClick={onPickFiles}>Attach copies</Button>
-              <Button variant="secondary" size="xs" icon={<Copy size={12} />} disabled={!canRecord || uploading} title={!canRecord ? 'Select a specific project to reuse a copy' : undefined} onClick={onCopyFrom}>Reuse a copy</Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button variant="secondary" size="md" icon={<Upload size={14} />} loading={uploading} disabled={!canRecord || uploading} title={!canRecord ? 'Select a specific project to attach copies' : undefined} onClick={onPickFiles}>Attach copies</Button>
+              <Button variant="secondary" size="md" icon={<Copy size={14} />} disabled={!canRecord || uploading} title={!canRecord ? 'Select a specific project to reuse a copy' : undefined} onClick={onCopyFrom}>Reuse a copy</Button>
             </div>
           )}
         </div>
         {doc.attachments.length === 0 ? (
-          <p className="mt-2 text-[11.5px] leading-relaxed text-ink-3">
+          <p className="mt-2 max-w-[70ch] text-ui leading-relaxed text-ink-2">
             No scanned copy yet.{canManage ? ' Use “Attach copies” to upload a PDF or photo (up to 10 MB each), or “Reuse a copy” to take one from another document.' : ''}
           </p>
         ) : (
-          <div className="mt-2.5 space-y-2">
+          <div className="mt-3">
             {doc.attachments.map((attachment) => (
               <VaultCopyRow
                 key={attachment.id}
@@ -464,12 +459,12 @@ function LegalDocumentCard({ doc, storedBy, canManage, canDelete, canRecord, upl
       </div>
 
       {canManage && (
-        <div className="mt-3 flex flex-wrap items-center justify-end gap-1.5">
-          <Button variant="ghost" size="xs" icon={<Pencil size={12} />} disabled={!canRecord} title={!canRecord ? 'Select a specific project to edit documents' : undefined} onClick={onEdit}>Edit details</Button>
+        <div className="mt-4 flex flex-wrap items-center justify-end gap-2 border-t border-line-soft pt-3">
+          <Button variant="ghost" size="md" icon={<Pencil size={14} />} disabled={!canRecord} title={!canRecord ? 'Select a specific project to edit documents' : undefined} onClick={onEdit}>Edit details</Button>
           {canDelete && (
             <DropdownMenu modal={false}>
               <DropdownMenuTrigger asChild>
-                <IconButton label={`More actions for ${doc.title}`} className="size-7" disabled={!canRecord}><MoreHorizontal size={15} /></IconButton>
+                <IconButton label={`More actions for ${doc.title}`} disabled={!canRecord}><MoreHorizontal size={16} /></IconButton>
               </DropdownMenuTrigger>
               <DropdownMenuContent>
                 <DropdownMenuItem onSelect={onDelete} className="text-critical data-[highlighted]:bg-critical-soft data-[highlighted]:text-critical"><Trash2 size={14} />Delete document…</DropdownMenuItem>
@@ -544,7 +539,7 @@ export function LegalDocumentsPage() {
   const onSaved = (doc: LegalDocument, created: boolean) => {
     setFormDialog(null)
     invalidate()
-    toast.success(created ? `${doc.title} stored in the legal vault` : `${doc.title} updated`, created ? 'Use “Attach copies” on the document card to upload the scanned copy.' : `Version ${doc.version} · ${doc.status} · ${doc.confidentiality}`)
+    toast.success(created ? `${doc.title} stored in the legal vault` : `${doc.title} updated`, created ? 'Use “Attach copies” on the document card to upload the scanned copy.' : `Version ${doc.version}, ${doc.status}, ${doc.confidentiality}`)
   }
 
   const pickFiles = (doc: LegalDocument) => {
@@ -560,7 +555,7 @@ export function LegalDocumentsPage() {
       const extension = file.name.includes('.') ? file.name.split('.').pop()!.toLowerCase() : ''
       if (!ALLOWED_EXTENSIONS.has(extension)) failed.push(`${file.name}: unsupported file type.`)
       else if (file.size === 0) failed.push(`${file.name} is empty.`)
-      else if (file.size > MAX_UPLOAD_BYTES) failed.push(`${file.name} is ${formatBytes(file.size)} — the maximum is 10 MB.`)
+      else if (file.size > MAX_UPLOAD_BYTES) failed.push(`${file.name} is ${formatBytes(file.size)}. The maximum is 10 MB.`)
       else accepted.push(file)
     }
     let stored = 0
@@ -586,7 +581,7 @@ export function LegalDocumentsPage() {
   const onCopied = (doc: LegalDocument, fileName: string) => {
     setCopyDialog(null)
     invalidate()
-    toast.success(`Copy of ${fileName} attached`, `Added to “${doc.title}” · stamped with your name and the current time.`)
+    toast.success(`Copy of ${fileName} attached`, `Added to “${doc.title}”. Stamped with your name and the current time.`)
   }
 
   const confirmRemoveAttachment = async () => {
@@ -622,32 +617,31 @@ export function LegalDocumentsPage() {
   if (!canView) {
     return (
       <div className="space-y-5">
-        <PageHeader eyebrow="Administration · Legal Document Vault" title="Legal Document Vault" description="Store statutory licences, policies and legal documents with attached copies." />
+        <PageHeader title="Legal document vault" description="Store statutory licences, policies and legal documents with attached copies." />
         <div className="surface">
-          <EmptyState icon={<FolderLock size={22} />} title="Legal document vault restricted" description="Your role does not include access to the legal document vault. Administrators, the safety manager and safety officers can view, store and attach legal documents." action={<Button variant="secondary" size="sm" onClick={() => navigate('dashboard')}>Back to dashboard</Button>} />
+          <EmptyState icon={<FolderLock size={22} />} title="Legal document vault restricted" description="Your role does not include access to the legal document vault. Administrators, the safety manager and safety officers can view, store and attach legal documents." action={<Button variant="secondary" onClick={() => navigate('dashboard')}>Back to dashboard</Button>} />
         </div>
       </div>
     )
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       <PageHeader
-        eyebrow="Administration · Legal Document Vault"
-        title="Legal Document Vault"
+        title="Legal document vault"
         description="One safe place for licences, insurance policies and other legal papers. Attach scanned copies, keep versions, and see what expires soon."
         actions={
           <>
-            <Button variant="secondary" size="sm" icon={<RefreshCw size={13} className={docsQuery.isFetching ? 'animate-spin' : ''} />} onClick={() => { void docsQuery.refetch() }}>Refresh</Button>
+            <Button variant="secondary" icon={<RefreshCw size={14} className={docsQuery.isFetching ? 'animate-spin' : ''} />} onClick={() => { void docsQuery.refetch() }}>Refresh</Button>
             {canManage && (
-              <Button variant="primary" size="sm" icon={<Plus size={14} />} disabled={needsProject} title={needsProject ? 'Select a specific project before storing a legal document.' : undefined} onClick={() => setFormDialog({ editing: null })}>Store legal document</Button>
+              <Button variant="primary" icon={<Plus size={15} />} disabled={needsProject} title={needsProject ? 'Select a specific project before storing a legal document.' : undefined} onClick={() => setFormDialog({ editing: null })}>Store legal document</Button>
             )}
           </>
         }
       />
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <KpiCard label="Legal documents" value={summary.total} icon={<FolderLock size={16} />} tone="gold" hint={`${summary.active} active · ${summary.archived} archived`} loading={docsQuery.isLoading && !docsQuery.data} />
+        <KpiCard label="Legal documents" value={summary.total} icon={<FolderLock size={16} />} tone="gold" hint={`${summary.active} active, ${summary.archived} archived`} loading={docsQuery.isLoading && !docsQuery.data} />
         <KpiCard label="Expiring within 60 days" value={summary.expiringSoon} icon={<CalendarDays size={16} />} tone="warning" hint="Renewal action needed soon" loading={docsQuery.isLoading && !docsQuery.data} />
         <KpiCard label="Expired" value={summary.expired} icon={<FileText size={16} />} tone="critical" hint="Past the recorded expiry date" loading={docsQuery.isLoading && !docsQuery.data} />
         <KpiCard label="Stored copies" value={summary.copies} icon={<HardDrive size={16} />} tone="info" hint="Attached files across the vault" loading={docsQuery.isLoading && !docsQuery.data} />
@@ -656,9 +650,9 @@ export function LegalDocumentsPage() {
       {canManage && needsProject && (
         <InlineAlert tone="warning" title="You are viewing all projects">
           Choose a project to store documents or attach copies.
-          <div className="mt-2 flex flex-wrap gap-2">
+          <div className="mt-3 flex flex-wrap gap-2">
             {projects.slice(0, 4).map((project) => (
-              <Button key={project.id} size="xs" variant="secondary" onClick={() => setProjectId(project.id)}>{project.name}</Button>
+              <Button key={project.id} size="md" variant="secondary" onClick={() => setProjectId(project.id)}>{project.name}</Button>
             ))}
           </div>
         </InlineAlert>
@@ -674,9 +668,9 @@ export function LegalDocumentsPage() {
         <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-6">
           <label className="relative block sm:col-span-2 lg:col-span-2 xl:col-span-2">
             <span className={cn(formLabelClass, 'sr-only')}>Search legal documents</span>
-            <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-3" aria-hidden="true" />
-            <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search title, number, party, tags or notes…" className={cn(formInputClass, 'h-9 w-full py-0 pl-8 pr-8 text-[12.5px]')} aria-label="Search legal documents" />
-            {search && <button type="button" onClick={() => setSearch('')} className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md px-1.5 py-0.5 text-[11px] font-bold text-ink-3 hover:bg-surface-3 hover:text-ink" aria-label="Clear search">Clear</button>}
+            <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-3" aria-hidden="true" />
+            <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search title, number, party, tags or notes" className={cn(formInputClass, 'h-9 w-full py-0 pl-9 pr-16 text-ui')} aria-label="Search legal documents" />
+            {search && <button type="button" onClick={() => setSearch('')} className="absolute right-1 top-1/2 h-8 -translate-y-1/2 rounded-md px-2 text-label font-semibold text-ink-3 hover:bg-surface-3 hover:text-ink" aria-label="Clear search">Clear</button>}
           </label>
           <SelectField label="Category" value={category} onChange={setCategory} hideLabel>
             <option value="">All categories</option>
@@ -697,9 +691,9 @@ export function LegalDocumentsPage() {
           <SelectField label="Sort order" value={sort} onChange={setSort} hideLabel>
             <option value="newest">Newest stored first</option>
             <option value="oldest">Oldest stored first</option>
-            <option value="issue-desc">Issue date — newest first</option>
-            <option value="issue-asc">Issue date — oldest first</option>
-            <option value="expiry-asc">Expiry date — soonest first</option>
+            <option value="issue-desc">Issue date, newest first</option>
+            <option value="issue-asc">Issue date, oldest first</option>
+            <option value="expiry-asc">Expiry date, soonest first</option>
             <option value="title">Title (A–Z)</option>
           </SelectField>
           <SelectField label="Issue year" value={year} onChange={(value) => { setYear(value); if (!value) setMonth('') }} hideLabel>
@@ -711,23 +705,23 @@ export function LegalDocumentsPage() {
             {MONTHS.map((name, index) => <option key={name} value={String(index + 1)}>{name}</option>)}
           </SelectField>
           <div className="flex items-end">
-            <Button variant="secondary" size="sm" className="h-9 w-full" disabled={!hasFilters} onClick={clearFilters}>Clear filters</Button>
+            <Button variant="secondary" className="w-full" disabled={!hasFilters} onClick={clearFilters}>Clear filters</Button>
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-ink-3">
-          <span>Showing <span className="font-bold text-ink-2">{documents.length}</span> of <span className="font-bold text-ink-2">{summary.total}</span> legal documents</span>
-          {year && <span>· issued {year}</span>}
-          {month && <span>· {MONTHS[Number(month) - 1]}</span>}
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-label text-ink-3">
+          <span>Showing <span className="font-semibold text-ink-2">{documents.length}</span> of <span className="font-semibold text-ink-2">{summary.total}</span> legal documents</span>
+          {year && <span>Issued {year}</span>}
+          {month && <span>{MONTHS[Number(month) - 1]}</span>}
         </div>
       </div>
 
       {docsQuery.isLoading && !docsQuery.data ? (
-        <div className="grid gap-3 xl:grid-cols-2">
+        <div className="grid gap-4 xl:grid-cols-2">
           {[0, 1, 2, 3].map((index) => (
             <div key={index} className="surface p-5">
-              <div className="flex gap-3"><Skeleton className="size-10 rounded-xl" /><div className="flex-1 space-y-2"><Skeleton className="h-4 w-64" /><Skeleton className="h-3 w-40" /></div></div>
-              <Skeleton className="mt-4 h-16 w-full rounded-xl" />
-              <Skeleton className="mt-3 h-24 w-full rounded-xl" />
+              <div className="flex gap-3"><Skeleton className="size-10" /><div className="flex-1 space-y-2"><Skeleton className="h-4 w-64" /><Skeleton className="h-3 w-40" /></div></div>
+              <Skeleton className="mt-4 h-16 w-full" />
+              <Skeleton className="mt-3 h-24 w-full" />
             </div>
           ))}
         </div>
@@ -739,7 +733,7 @@ export function LegalDocumentsPage() {
             icon={<FolderLock size={22} />}
             title="No legal documents yet"
             description={canRecord ? 'Store your first licence, insurance policy or certificate, then attach the scanned copy.' : canManage ? 'Choose a project in the top bar, then store your first document.' : 'The safety team or an administrator stores legal documents here.'}
-            action={canRecord ? <Button variant="primary" size="sm" icon={<Plus size={13} />} onClick={() => setFormDialog({ editing: null })}>Store legal document</Button> : undefined}
+            action={canRecord ? <Button variant="secondary" icon={<Plus size={14} />} onClick={() => setFormDialog({ editing: null })}>Store legal document</Button> : undefined}
           />
         </div>
       ) : documents.length === 0 ? (
@@ -748,11 +742,11 @@ export function LegalDocumentsPage() {
             icon={<FolderLock size={22} />}
             title="No documents match these filters"
             description="Try a different search, category, status, expiry or issue date."
-            action={<Button variant="secondary" size="sm" onClick={clearFilters}>Clear filters</Button>}
+            action={<Button variant="secondary" onClick={clearFilters}>Clear filters</Button>}
           />
         </div>
       ) : (
-        <div className="grid items-start gap-3 xl:grid-cols-2">
+        <div className="grid items-start gap-4 xl:grid-cols-2">
           {documents.map((doc) => (
             <LegalDocumentCard
               key={doc.id}
@@ -794,12 +788,12 @@ export function LegalDocumentsPage() {
       />
 
       {uploading && (
-        <div className="fixed bottom-24 left-1/2 z-[70] w-[calc(100vw-2rem)] max-w-md -translate-x-1/2 rounded-2xl border border-line bg-surface px-4 py-3 shadow-pop lg:bottom-6" role="status" aria-live="polite">
+        <div className="fixed bottom-24 left-1/2 z-[70] w-[calc(100vw-2rem)] max-w-md -translate-x-1/2 rounded-xl border border-line bg-surface px-4 py-3 shadow-pop lg:bottom-6" role="status" aria-live="polite">
           <div className="flex items-center gap-2.5">
-            <Upload size={15} className="shrink-0 animate-pulse text-gold" />
+            <Loader2 size={16} className="shrink-0 animate-spin text-ink-3" />
             <div className="min-w-0 flex-1">
-              <div className="text-[12px] font-bold text-ink">Uploading copy {uploading.index} of {uploading.total}…</div>
-              <div className="truncate text-[10.5px] text-ink-3">{uploading.fileName}</div>
+              <div className="text-ui font-semibold text-ink">Uploading copy {uploading.index} of {uploading.total}…</div>
+              <div className="truncate text-meta text-ink-3">{uploading.fileName}</div>
             </div>
           </div>
         </div>
@@ -817,8 +811,8 @@ export function LegalDocumentsPage() {
               <DialogDescription><span className="break-all font-semibold text-ink">{removing.attachment.label || removing.attachment.fileName}</span> will be taken off “{removing.doc.title}” and deleted. Copies of the same file on other documents stay. This cannot be undone.</DialogDescription>
             </DialogHeader>
             <DialogFooter>
-              <Button variant="ghost" size="sm" onClick={() => setRemoving(null)} disabled={removeBusy}>Cancel</Button>
-              <Button variant="danger" size="sm" loading={removeBusy} icon={<Trash2 size={13} />} onClick={() => { void confirmRemoveAttachment() }}>Remove copy</Button>
+              <Button variant="ghost" onClick={() => setRemoving(null)} disabled={removeBusy}>Cancel</Button>
+              <Button variant="danger" loading={removeBusy} icon={<Trash2 size={13} />} onClick={() => { void confirmRemoveAttachment() }}>Remove copy</Button>
             </DialogFooter>
           </DialogContent>
         )}
@@ -836,8 +830,8 @@ export function LegalDocumentsPage() {
               </DialogDescription>
             </DialogHeader>
             <DialogFooter>
-              <Button variant="ghost" size="sm" onClick={() => setDeleting(null)} disabled={deleteBusy}>Cancel</Button>
-              <Button variant="danger" size="sm" loading={deleteBusy} icon={<Trash2 size={13} />} onClick={() => { void confirmDelete() }}>Delete document</Button>
+              <Button variant="ghost" onClick={() => setDeleting(null)} disabled={deleteBusy}>Cancel</Button>
+              <Button variant="danger" loading={deleteBusy} icon={<Trash2 size={13} />} onClick={() => { void confirmDelete() }}>Delete document</Button>
             </DialogFooter>
           </DialogContent>
         )}

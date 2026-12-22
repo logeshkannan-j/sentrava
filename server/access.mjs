@@ -250,6 +250,12 @@ function applyProjectScope(projects, identity, configuredProjects, requestedHead
   return { ...base, projectId: requestedProject, projectIds: [requestedProject] }
 }
 
+/** The name shown for the not-signed-in local account. Its id ("local-developer") is not a name, so pages,
+    signatures and ID cards say "Local admin" instead; a custom SENTRAVA_DEV_ACTOR_ID is shown as it is. */
+export function localActorName(actorId) {
+  return actorId === 'local-developer' ? 'Local admin' : actorId
+}
+
 /** Legacy / dev-fallback context used when no session is supplied and authentication is not enforced. */
 export function resolveRequestContext(
   request,
@@ -261,7 +267,7 @@ export function resolveRequestContext(
   const department = roleDefinition(role).department
   return applyProjectScope(
     projects,
-    { actorId, userId: null, name: actorId, role, department, authMode: 'dev-fallback' },
+    { actorId, userId: null, name: localActorName(actorId), role, department, authMode: 'dev-fallback' },
     configuredProjects,
     request.headers['x-project-id'],
   )

@@ -1,7 +1,10 @@
+// The sign-in page. It is drawn as the pass a worker shows at the gate: a plain concrete page with one card
+// on it (a punched slot, an asphalt band with the name, one yellow rule) and one line of help underneath.
+// Sign in, reset a password and set up a new account are all the same card with a different title and fields.
+import { ArrowLeft, ChevronRight, Moon, Sun } from 'lucide-react'
 import {
-  ArrowLeft, ArrowRight, Check, Eye, EyeOff, Info, KeyRound, Loader2, Mail, MailCheck, Moon, ShieldCheck, Sparkles, Sun, UserRound,
-} from 'lucide-react'
-import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type InputHTMLAttributes, type ReactNode } from 'react'
+  useCallback, useEffect, useId, useRef, useState, type FormEvent, type InputHTMLAttributes, type KeyboardEvent, type ReactNode, type RefObject,
+} from 'react'
 import {
   ApiError, authLogin, completeActivation, getAuthOptions, getDemoAccounts, requestPasswordReset, resetPassword, startActivation, verifyActivationEmail,
 } from '../lib/api'
@@ -9,12 +12,16 @@ import type { ActivationStartResponse, AuthOptions, DemoAccount, LoginResponse }
 import { useNow } from '../lib/hooks'
 import { useTheme } from '../lib/theme'
 import { cn } from '../lib/utils'
-import { BrandLockup, ShieldMark } from '../components/brand/Logo'
+import { ShieldMark, Wordmark } from '../components/brand/Logo'
+import { Button, IconButton, SignMark } from '../components/ui/primitives'
+import { InlineAlert } from '../components/ui/states'
 
 type View = 'signin' | 'forgot' | 'reset' | 'activate' | 'activate-verify' | 'activate-account'
 
 const RESEND_SECONDS = 60
 const ACCESS_CODE_CHARS = /[^23456789ABCDEFGHJKMNPQRSTUVWXYZ]/g
+/** Used until the server has sent its password rule (GET /api/auth/options). */
+const DEFAULT_PASSWORD_LENGTH = 8
 
 /** Letters and numbers only, in capitals, shown as ABCD-EFGH while typing. */
 function formatAccessCodeInput(value: string) {
@@ -29,78 +36,93 @@ function readActivationLink(): string | null {
   return formatAccessCodeInput(decodeURIComponent(match[1] ?? ''))
 }
 
-function passwordChecks(password: string, confirm: string) {
+function passwordChecks(password: string, confirm: string, minLength: number) {
   return [
-    { id: 'length', label: 'At least 8 characters', ok: password.length >= 8 },
+    { id: 'length', label: `At least ${minLength} characters`, ok: password.length >= minLength },
     { id: 'mix', label: 'Letters and numbers', ok: /\p{L}/u.test(password) && /\d/.test(password) },
-    { id: 'match', label: 'Both passwords match', ok: password.length > 0 && password === confirm },
+    { id: 'match', label: 'Both passwords are the same', ok: password.length > 0 && password === confirm },
   ]
+}
+
+/** What to tell the person when a request fails: what went wrong and what to do next. */
+function failureText(caught: unknown): string {
+  if (!(caught instanceof ApiError)) return (caught as Error).message
+  // status 0 means the server could not be reached at all.
+  if (caught.status === 0) return 'We could not reach SENTRAVA. Check your internet connection and try again.'
+  const payload = caught.payload && typeof caught.payload === 'object' ? caught.payload as { code?: unknown; triesLeft?: unknown } : null
+  if (payload?.code === 'WRONG_SIGN_IN') {
+    const left = payload.triesLeft
+    const warning = left === 1 ? ' You have 1 more try before a short pause.' : left === 2 ? ' You have 2 more tries before a short pause.' : ''
+    return `That email, username or password is not right. Try again, or reset your password.${warning}`
+  }
+  // The request helper's own last-resort sentence names a status number; staff get a plain sentence instead.
+  if (/\(HTTP \d+\)/.test(caught.message)) return 'SENTRAVA could not do that just now. Try again in a minute, or ask your site administrator.'
+  return caught.message
 }
 
 // ---------- Small form parts ----------
 
-const inputClass = 'h-12 w-full rounded-xl border border-line bg-[var(--input)] px-3.5 text-[14px] font-medium text-ink outline-none transition-[border-color,box-shadow] placeholder:text-ink-3 hover:border-ink-3/50 focus:border-gold-bright focus:ring-[3px] focus:ring-[var(--gold-ring)] aria-[invalid=true]:border-critical'
-
-function Field({ label, hint, action, icon, className, ...props }: InputHTMLAttributes<HTMLInputElement> & { label: string; hint?: ReactNode; action?: ReactNode; icon?: ReactNode }) {
+function TextField({ label, hint, invalid, className, inputClassName, ...props }: InputHTMLAttributes<HTMLInputElement> & { label: string; hint?: ReactNode; invalid?: boolean; inputClassName?: string }) {
   const id = useId()
   const hintId = hint ? `${id}-hint` : undefined
   return (
     <div className={className}>
-      <div className="mb-1.5 flex items-center justify-between gap-2">
-        <label htmlFor={id} className="text-[12.5px] font-bold text-ink-2">{label}</label>
-        {action}
-      </div>
-      <div className="relative">
-        {icon && <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-3" aria-hidden="true">{icon}</span>}
-        <input id={id} aria-describedby={hintId} className={cn(inputClass, icon ? 'pl-10' : '')} {...props} />
-      </div>
-      {hint && <p id={hintId} className="mt-1.5 text-[11.5px] leading-relaxed text-ink-3">{hint}</p>}
+      <label htmlFor={id} className="label">{label}</label>
+      <input id={id} aria-describedby={hintId} aria-invalid={invalid || undefined} className={cn('field', inputClassName)} {...props} />
+      {hint && <p id={hintId} className="mt-1.5 text-label leading-snug text-ink-3">{hint}</p>}
     </div>
   )
 }
 
-function PasswordField({ label, value, onChange, autoComplete, action, autoFocus }: { label: string; value: string; onChange: (value: string) => void; autoComplete: string; action?: ReactNode; autoFocus?: boolean }) {
+function PasswordField({ label, value, onChange, autoComplete, autoFocus, invalid }: { label: string; value: string; onChange: (value: string) => void; autoComplete: string; autoFocus?: boolean; invalid?: boolean }) {
   const id = useId()
   const [visible, setVisible] = useState(false)
+  const [capsLock, setCapsLock] = useState(false)
+  const readCapsLock = (event: KeyboardEvent<HTMLInputElement>) => setCapsLock(event.getModifierState('CapsLock'))
   return (
     <div>
-      <div className="mb-1.5 flex items-center justify-between gap-2">
-        <label htmlFor={id} className="text-[12.5px] font-bold text-ink-2">{label}</label>
-        {action}
-      </div>
+      <label htmlFor={id} className="label">{label}</label>
       <div className="relative">
-        <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-3" aria-hidden="true"><KeyRound size={16} /></span>
         <input
           id={id}
           value={value}
           onChange={(event) => onChange(event.target.value)}
+          onKeyDown={readCapsLock}
+          onKeyUp={readCapsLock}
+          onBlur={() => setCapsLock(false)}
           type={visible ? 'text' : 'password'}
           autoComplete={autoComplete}
           autoFocus={autoFocus}
           autoCapitalize="none"
+          autoCorrect="off"
           spellCheck={false}
-          className={cn(inputClass, 'pl-10 pr-12')}
+          aria-invalid={invalid || undefined}
+          aria-describedby={`${id}-caps`}
+          className="field pr-[4.5rem]"
         />
         <button
           type="button"
           onClick={() => setVisible((current) => !current)}
-          className="absolute right-1.5 top-1/2 grid size-9 -translate-y-1/2 place-items-center rounded-lg text-ink-3 transition-colors hover:bg-surface-3 hover:text-ink"
+          className="absolute inset-y-0.5 right-0.5 rounded-md px-3 text-label font-semibold text-ink-2 transition-colors hover:bg-surface-3 hover:text-ink"
           aria-label={visible ? 'Hide password' : 'Show password'}
           aria-controls={id}
-          aria-pressed={visible}
         >
-          {visible ? <EyeOff size={16} /> : <Eye size={16} />}
+          {visible ? 'Hide' : 'Show'}
         </button>
       </div>
+      {/* Always in the page, so a screen reader announces the hint when it appears. */}
+      <p id={`${id}-caps`} aria-live="polite" className={capsLock ? 'mt-1.5 flex items-center gap-1.5 text-label leading-snug text-ink-2' : 'sr-only'}>
+        {capsLock && <><SignMark tone="warning" size={12} />Caps Lock is on.</>}
+      </p>
     </div>
   )
 }
 
-function CodeField({ value, onChange, label = '6-digit code from the email', autoFocus = true }: { value: string; onChange: (value: string) => void; label?: string; autoFocus?: boolean }) {
+function CodeField({ value, onChange, label, autoFocus = true, invalid }: { value: string; onChange: (value: string) => void; label: string; autoFocus?: boolean; invalid?: boolean }) {
   const id = useId()
   return (
     <div>
-      <label htmlFor={id} className="mb-1.5 block text-[12.5px] font-bold text-ink-2">{label}</label>
+      <label htmlFor={id} className="label">{label}</label>
       <input
         id={id}
         value={value}
@@ -108,92 +130,58 @@ function CodeField({ value, onChange, label = '6-digit code from the email', aut
         inputMode="numeric"
         autoComplete="one-time-code"
         pattern="[0-9]*"
-        maxLength={6}
         autoFocus={autoFocus}
-        placeholder="••••••"
-        className={cn(inputClass, 'h-14 text-center font-mono text-[24px] font-bold tracking-[0.5em] placeholder:tracking-[0.5em] placeholder:text-ink-3/40')}
+        aria-invalid={invalid || undefined}
+        className="field font-mono text-title font-semibold"
       />
     </div>
   )
 }
 
-function PasswordChecklist({ password, confirm }: { password: string; confirm: string }) {
+/** The password rule as a checklist that ticks while the person types: a green square when met, a grey ring when not. */
+function PasswordChecklist({ password, confirm, minLength }: { password: string; confirm: string; minLength: number }) {
   return (
-    <ul className="grid gap-1 rounded-xl border border-line-soft bg-surface-2/60 px-3.5 py-2.5 text-[12px]" aria-label="Password rules">
-      {passwordChecks(password, confirm).map((check) => (
-        <li key={check.id} className={cn('flex items-center gap-2 font-semibold', check.ok ? 'text-success' : 'text-ink-3')}>
-          <span className={cn('grid size-4 shrink-0 place-items-center rounded-full border', check.ok ? 'border-success bg-success text-white dark:text-[#0e1524]' : 'border-line')} aria-hidden="true">
-            {check.ok && <Check size={10} strokeWidth={3.2} />}
-          </span>
+    <ul className="space-y-1.5" aria-label="Password rules">
+      {passwordChecks(password, confirm, minLength).map((check) => (
+        <li key={check.id} className={cn('flex items-center gap-2 text-ui leading-snug', check.ok ? 'text-ink' : 'text-ink-2')}>
+          <SignMark tone={check.ok ? 'success' : 'neutral'} size={12} />
           {check.label}
-          <span className="sr-only">{check.ok ? ' — done' : ' — not yet'}</span>
+          <span className="sr-only">{check.ok ? ', done' : ', not yet'}</span>
         </li>
       ))}
     </ul>
   )
 }
 
-function Alert({ tone, children }: { tone: 'error' | 'info' | 'success'; children: ReactNode }) {
-  const styles = {
-    error: 'border-critical/30 bg-critical-soft text-critical',
-    info: 'border-info/30 bg-info-soft text-ink-2',
-    success: 'border-success/30 bg-success-soft text-ink-2',
-  }[tone]
-  const Icon = tone === 'success' ? MailCheck : Info
-  return (
-    <div className={cn('flex items-start gap-2.5 rounded-xl border px-3.5 py-3 text-[12.5px] leading-relaxed', styles)} role={tone === 'error' ? 'alert' : 'status'}>
-      <Icon size={15} className={cn('mt-0.5 shrink-0', tone === 'error' ? 'text-critical' : tone === 'success' ? 'text-success' : 'text-info')} aria-hidden="true" />
-      <div className="min-w-0">{children}</div>
-    </div>
-  )
-}
-
-function PrimaryButton({ busy, busyLabel, children, icon }: { busy: boolean; busyLabel: string; children: ReactNode; icon?: ReactNode }) {
-  return (
-    <button
-      type="submit"
-      disabled={busy}
-      className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[linear-gradient(120deg,#8DB9F0,#B9CFF2_55%,#F5B69E)] px-4 text-[14px] font-extrabold text-[#13213A] shadow-[0_14px_28px_-16px_rgba(47,101,157,.8)] transition-all hover:brightness-[1.04] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold active:scale-[0.99] disabled:pointer-events-none disabled:opacity-60"
-    >
-      {busy ? <Loader2 size={17} className="animate-spin" aria-hidden="true" /> : icon}
-      {busy ? busyLabel : children}
-    </button>
-  )
-}
-
 function LinkButton({ onClick, children, disabled, className }: { onClick: () => void; children: ReactNode; disabled?: boolean; className?: string }) {
   return (
-    <button type="button" onClick={onClick} disabled={disabled} className={cn('rounded-md text-[12.5px] font-bold text-gold underline-offset-4 transition-colors hover:underline disabled:cursor-not-allowed disabled:text-ink-3 disabled:no-underline', className)}>
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      className={cn('inline-flex min-h-10 items-center gap-1.5 rounded-md text-ui font-semibold text-action underline decoration-1 underline-offset-4 transition-colors hover:text-action-hover hover:decoration-2 disabled:cursor-not-allowed disabled:text-ink-3 disabled:no-underline', className)}
+    >
       {children}
     </button>
   )
 }
 
-function ViewHeader({ title, description, step, onBack, backLabel, headingRef }: { title: string; description?: ReactNode; step?: { current: number; total: number }; onBack?: () => void; backLabel?: string; headingRef: React.RefObject<HTMLHeadingElement | null> }) {
+function SubmitButton({ busy, busyLabel, children }: { busy: boolean; busyLabel: string; children: ReactNode }) {
+  return <Button type="submit" variant="primary" size="lg" className="w-full" loading={busy}>{busy ? busyLabel : children}</Button>
+}
+
+function ViewHeader({ title, description, step, onBack, backLabel = 'Back', headingRef }: { title: string; description?: ReactNode; step?: { current: number; total: number }; onBack?: () => void; backLabel?: string; headingRef: RefObject<HTMLHeadingElement | null> }) {
   return (
-    <div>
+    <header>
       {(onBack || step) && (
-        <div className="mb-5 flex items-center justify-between gap-3">
-          {onBack ? (
-            <button type="button" onClick={onBack} className="-ml-1.5 inline-flex items-center gap-1.5 rounded-lg px-1.5 py-1 text-[12.5px] font-bold text-ink-2 transition-colors hover:bg-surface-3 hover:text-ink">
-              <ArrowLeft size={15} aria-hidden="true" />{backLabel ?? 'Back'}
-            </button>
-          ) : <span />}
-          {step && (
-            <div className="flex items-center gap-2" aria-label={`Step ${step.current} of ${step.total}`}>
-              <span className="text-[11px] font-bold text-ink-3" aria-hidden="true">Step {step.current} of {step.total}</span>
-              <span className="flex gap-1" aria-hidden="true">
-                {Array.from({ length: step.total }).map((_, index) => (
-                  <span key={index} className={cn('h-1.5 w-5 rounded-full transition-colors', index < step.current ? 'bg-gold-bright' : 'bg-surface-3')} />
-                ))}
-              </span>
-            </div>
-          )}
+        <div className="-mt-2 mb-2 flex min-h-10 items-center justify-between gap-3">
+          {onBack ? <LinkButton onClick={onBack}><ArrowLeft size={16} aria-hidden="true" />{backLabel}</LinkButton> : <span />}
+          {step && <p className="text-label font-medium text-ink-3">Step {step.current} of {step.total}</p>}
         </div>
       )}
-      <h2 ref={headingRef} tabIndex={-1} className="font-display text-[24px] font-semibold leading-tight tracking-[-0.025em] text-ink outline-none">{title}</h2>
-      {description && <div className="mt-1.5 text-[13px] leading-relaxed text-ink-2">{description}</div>}
-    </div>
+      <h1 ref={headingRef} tabIndex={-1} className="font-display text-h2 font-bold leading-[1.05] text-ink outline-none sm:text-h1">{title}</h1>
+      {description && <p className="mt-2 text-pretty text-body leading-relaxed text-ink-2">{description}</p>}
+    </header>
   )
 }
 
@@ -226,7 +214,7 @@ export function LoginPage({ onLoggedIn, onDismiss, authRequired, notice }: {
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
   const [resendAt, setResendAt] = useState(0)
-  // Activation
+  // First-time set-up with an access code
   const [accessCode, setAccessCode] = useState(linkCode ?? '')
   const [activationEmail, setActivationEmail] = useState('')
   const [activation, setActivation] = useState<ActivationStartResponse | null>(null)
@@ -235,7 +223,9 @@ export function LoginPage({ onLoggedIn, onDismiss, authRequired, notice }: {
 
   const emailEnabled = options?.email.enabled ?? false
   const codeMinutes = options?.codeMinutes ?? 10
+  const minPasswordLength = options?.password?.minLength ?? DEFAULT_PASSWORD_LENGTH
   const resendWait = Math.min(RESEND_SECONDS, Math.max(0, Math.ceil((resendAt - now) / 1000)))
+  const passwordReady = passwordChecks(newPassword, confirmPassword, minPasswordLength).every((check) => check.ok)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -243,11 +233,11 @@ export function LoginPage({ onLoggedIn, onDismiss, authRequired, notice }: {
     // Sample accounts, listed only when the server runs as a public demo (SENTRAVA_DEMO_SIGN_IN=true).
     getDemoAccounts(controller.signal)
       .then((result) => { if (result.visible && result.signIn) setDemoAccounts(result.accounts) })
-      .catch(() => { /* the demo list is optional */ })
+      .catch(() => { /* the sample list is optional */ })
     return () => controller.abort()
   }, [])
 
-  // An activation link (#activate=ABCD-EFGH) fills in the code once; then the address is tidied up.
+  // A set-up link (#activate=ABCD-EFGH) fills in the code once; then the address is tidied up.
   useEffect(() => {
     if (linkCode === null) return
     try { window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`) } catch { /* ignore */ }
@@ -271,10 +261,7 @@ export function LoginPage({ onLoggedIn, onDismiss, authRequired, notice }: {
     try {
       await work()
     } catch (caught) {
-      // status 0 means the server could not be reached at all.
-      setError(caught instanceof ApiError && caught.status === 0
-        ? 'We could not reach SENTRAVA. Check your internet connection and try again.'
-        : (caught as Error).message)
+      setError(failureText(caught))
     } finally {
       setBusy(false)
     }
@@ -285,7 +272,7 @@ export function LoginPage({ onLoggedIn, onDismiss, authRequired, notice }: {
   const signIn = (event: FormEvent) => {
     event.preventDefault()
     const name = identifier.trim()
-    if (!name || !password) { setError('Enter your username or email, and your password.'); return }
+    if (!name || !password) { setError('Enter your email or username, and your password.'); return }
     void run(async () => { onLoggedIn(await authLogin(name, password)) })
   }
 
@@ -305,7 +292,7 @@ export function LoginPage({ onLoggedIn, onDismiss, authRequired, notice }: {
   const saveNewPassword = (event: FormEvent) => {
     event.preventDefault()
     if (resetCode.length !== 6) { setError('Enter the 6-digit code from the email.'); return }
-    if (!passwordChecks(newPassword, confirmPassword).every((check) => check.ok)) { setError('Your new password does not meet the rules yet. Check the list below the password boxes.'); return }
+    if (!passwordReady) { setError('Your new password does not meet the rules yet. Check the list under the password boxes.'); return }
     void run(async () => { onLoggedIn(await resetPassword({ identifier: resetIdentifier.trim(), code: resetCode, password: newPassword })) })
   }
 
@@ -337,11 +324,12 @@ export function LoginPage({ onLoggedIn, onDismiss, authRequired, notice }: {
     })
   }
 
+  const usernameOk = /^[a-z0-9][a-z0-9._-]{2,40}$/.test(username.trim().toLowerCase())
   const createAccount = (event: FormEvent) => {
     event.preventDefault()
     const name = username.trim().toLowerCase()
-    if (!/^[a-z0-9][a-z0-9._-]{2,40}$/.test(name)) { setError('Pick a username of 3–41 letters or numbers. Dots, dashes and underscores are fine; no spaces.'); return }
-    if (!passwordChecks(newPassword, confirmPassword).every((check) => check.ok)) { setError('Your password does not meet the rules yet. Check the list below the password boxes.'); return }
+    if (!usernameOk) { setError('Choose a username with 3 to 41 letters or numbers. Dots, dashes and underscores are fine. No spaces.'); return }
+    if (!passwordReady) { setError('Your password does not meet the rules yet. Check the list under the password boxes.'); return }
     void run(async () => {
       onLoggedIn(await completeActivation({
         code: accessCode, email: activationEmail.trim() || undefined, verificationCode: activation?.verification === 'email' ? emailCode : undefined,
@@ -372,102 +360,97 @@ export function LoginPage({ onLoggedIn, onDismiss, authRequired, notice }: {
     ? demoAccounts[0].password
     : null
 
-  // ---------- Screens ----------
+  // ---------- Views: the same pass with a different title and fields ----------
 
-  const errorBox = error && <Alert tone="error">{error}</Alert>
-  const infoBox = info && <Alert tone="success">{info}</Alert>
+  const failed = Boolean(error)
+  const errorBox = error && <InlineAlert tone="critical">{error}</InlineAlert>
+  const infoBox = info && <InlineAlert tone="info">{info}</InlineAlert>
   const activationSteps = emailEnabled || activation?.verification === 'email' ? 3 : 2
+  const resendCountdown = <>You can ask for a new code in {resendWait} {resendWait === 1 ? 'second' : 'seconds'}.</>
 
   let content: ReactNode
   if (view === 'signin') {
     content = (
       <>
-        <ViewHeader headingRef={headingRef} title="Sign in" description="Welcome back. Use your username or email." />
-        {notice && <div className="mt-4"><Alert tone="info">{notice}</Alert></div>}
-        <form onSubmit={signIn} className="mt-6 space-y-4" noValidate>
-          <Field
-            label="Username or email"
+        <ViewHeader headingRef={headingRef} title="Sign in" />
+        {notice && <div className="mt-4"><InlineAlert tone="info">{notice}</InlineAlert></div>}
+        <form onSubmit={signIn} className="mt-5 space-y-4" noValidate>
+          <TextField
+            label="Email or username"
             value={identifier}
             onChange={(event) => setIdentifier(event.target.value)}
             autoComplete="username"
             autoCapitalize="none"
             autoCorrect="off"
             spellCheck={false}
+            inputMode="email"
             autoFocus
-            icon={<UserRound size={16} />}
-            placeholder="e.g. meera.s"
+            invalid={failed && !identifier.trim()}
           />
-          <PasswordField
-            label="Password"
-            value={password}
-            onChange={setPassword}
-            autoComplete="current-password"
-            action={<LinkButton onClick={openForgot}>Forgot password?</LinkButton>}
-          />
+          <PasswordField label="Password" value={password} onChange={setPassword} autoComplete="current-password" invalid={failed && !password} />
           {errorBox}
-          <PrimaryButton busy={busy} busyLabel="Signing in…" icon={<ShieldCheck size={17} aria-hidden="true" />}>Sign in</PrimaryButton>
+          <SubmitButton busy={busy} busyLabel="Signing in…">Sign in</SubmitButton>
         </form>
-
-        <div className="my-6 flex items-center gap-3 text-[11px] font-bold uppercase tracking-[0.14em] text-ink-3" aria-hidden="true">
-          <span className="h-px flex-1 bg-line" />or<span className="h-px flex-1 bg-line" />
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-x-6">
+          <LinkButton onClick={openForgot}>Forgot password?</LinkButton>
+          <p className="text-ui text-ink-2">First time here? <LinkButton onClick={openActivation}>Set up your account</LinkButton></p>
         </div>
-        <button
-          type="button"
-          onClick={openActivation}
-          className="group flex w-full items-center gap-3 rounded-xl border border-line bg-surface-2/60 px-4 py-3 text-left transition-colors hover:border-gold-bright/60 hover:bg-gold-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold"
-        >
-          <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-gold-soft text-gold" aria-hidden="true"><Sparkles size={18} /></span>
-          <span className="min-w-0 flex-1">
-            <span className="block text-[13.5px] font-bold text-ink">First time here? Activate your account</span>
-            <span className="block text-[12px] text-ink-2">Use the access code from your site administrator.</span>
-          </span>
-          <ArrowRight size={16} className="shrink-0 text-ink-3 transition-transform group-hover:translate-x-0.5 group-hover:text-gold" aria-hidden="true" />
-        </button>
 
         {demoAccounts.length > 0 && (
-          <section className="mt-6 rounded-xl border border-gold-bright/30 bg-gold-soft/50 p-3.5" aria-label="Demo accounts">
-            <div className="text-[12.5px] font-bold text-ink">Try a demo account</div>
-            <p className="mt-0.5 text-[12px] leading-relaxed text-ink-2">
-              Sample data that resets by itself. Pick an account to fill in the form{sharedDemoPassword ? <>; the password for all of them is <span className="font-mono font-semibold text-ink">{sharedDemoPassword}</span>.</> : '.'}
+          <details className="group mt-3 border-t border-line-soft pt-2">
+            <summary className="flex min-h-10 cursor-pointer list-none items-center gap-1.5 rounded-md text-ui font-semibold text-ink-2 hover:text-ink [&::-webkit-details-marker]:hidden">
+              <ChevronRight size={16} className="shrink-0 text-ink-3 group-open:rotate-90" aria-hidden="true" />
+              Try a sample account
+            </summary>
+            <p className="mt-1 text-label leading-relaxed text-ink-2">
+              Pick one to fill in the form. The sample data resets by itself.
+              {sharedDemoPassword && <> They all use the password <span className="font-mono font-semibold text-ink">{sharedDemoPassword}</span>.</>}
             </p>
-            <div className="mt-2.5 grid max-h-[188px] grid-cols-1 gap-1.5 overflow-y-auto pr-1 sm:grid-cols-2">
+            <ul className="mt-3 grid gap-2 sm:grid-cols-2">
               {demoAccounts.map((account) => (
-                <button
-                  key={account.username}
-                  type="button"
-                  onClick={() => chooseDemoAccount(account)}
-                  aria-label={`Use the demo account of ${account.displayName}, ${account.roleLabel}`}
-                  aria-pressed={identifier === account.username}
-                  className={cn('min-w-0 rounded-lg border px-2.5 py-2 text-left transition-colors', identifier === account.username ? 'border-gold-bright/70 bg-surface ring-2 ring-[var(--gold-ring)]' : 'border-line bg-surface/80 hover:border-gold-bright/60 hover:bg-surface')}
-                >
-                  <span className="block truncate text-[12px] font-bold text-ink">{account.displayName}</span>
-                  <span className="block truncate text-[11px] text-ink-2">{account.roleLabel}</span>
-                </button>
+                <li key={account.username} className="min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => chooseDemoAccount(account)}
+                    aria-label={`Use the sample account of ${account.displayName}, ${account.roleLabel}`}
+                    aria-pressed={identifier === account.username}
+                    className={cn('w-full rounded-lg border px-3 py-2 text-left transition-colors', identifier === account.username ? 'border-action bg-info-soft' : 'border-line-strong bg-surface hover:bg-surface-2')}
+                  >
+                    <span className="block truncate text-ui font-semibold text-ink">{account.displayName}</span>
+                    <span className="block truncate text-label text-ink-2">{account.roleLabel}</span>
+                  </button>
+                </li>
               ))}
-            </div>
-          </section>
+            </ul>
+          </details>
         )}
 
         {!authRequired && onDismiss && (
-          <button type="button" onClick={onDismiss} className="mt-4 w-full rounded-xl px-3 py-2.5 text-[12.5px] font-semibold text-ink-2 transition-colors hover:bg-surface-3 hover:text-ink">
-            Continue without signing in <span className="text-ink-3">· local developer mode</span>
-          </button>
+          <div className="mt-3 border-t border-line-soft pt-5">
+            <Button className="w-full" onClick={onDismiss}>Continue without signing in</Button>
+            <p className="mt-2 text-center text-label leading-snug text-ink-3">Sign-in is not required here.</p>
+          </div>
         )}
       </>
     )
   } else if (view === 'forgot') {
     content = (
       <>
-        <ViewHeader headingRef={headingRef} onBack={() => setView('signin')} backLabel="Back to sign in" step={{ current: 1, total: 2 }} title="Forgot your password?" description="Enter your email or username. We will email you a 6-digit code to set a new password." />
+        <ViewHeader
+          headingRef={headingRef}
+          onBack={() => setView('signin')}
+          backLabel="Back to sign in"
+          step={{ current: 1, total: 2 }}
+          title="Reset your password"
+          description="Enter your email or username. We will email you a 6-digit code."
+        />
         {options && !emailEnabled && (
           <div className="mt-4">
-            <Alert tone="info">
-              <span className="font-bold text-ink">Email is not set up on this site yet,</span> so the code cannot reach you by email. Ask your site administrator to set a new password for you in Users &amp; Access.
-            </Alert>
+            <InlineAlert tone="warning" title="Email is not set up on this site">A code cannot reach you by email. Ask your site administrator to set a new password for you.</InlineAlert>
           </div>
         )}
-        <form onSubmit={sendResetCode} className="mt-6 space-y-4" noValidate>
-          <Field
+        <form onSubmit={sendResetCode} className="mt-5 space-y-4" noValidate>
+          <TextField
             label="Email or username"
             value={resetIdentifier}
             onChange={(event) => setResetIdentifier(event.target.value)}
@@ -475,13 +458,14 @@ export function LoginPage({ onLoggedIn, onDismiss, authRequired, notice }: {
             autoCapitalize="none"
             autoCorrect="off"
             spellCheck={false}
+            inputMode="email"
             autoFocus
-            icon={<Mail size={16} />}
+            invalid={failed && !resetIdentifier.trim()}
           />
           {errorBox}
-          <PrimaryButton busy={busy} busyLabel="Sending…" icon={<Mail size={17} aria-hidden="true" />}>Send code</PrimaryButton>
+          <SubmitButton busy={busy} busyLabel="Sending…">Send code</SubmitButton>
         </form>
-        <div className="mt-5 text-center">
+        <div className="mt-3">
           <LinkButton onClick={() => { if (!resetIdentifier.trim()) { setError('Enter your email or username first.'); return } setView('reset') }}>I already have a code</LinkButton>
         </div>
       </>
@@ -493,39 +477,44 @@ export function LoginPage({ onLoggedIn, onDismiss, authRequired, notice }: {
           headingRef={headingRef}
           onBack={() => setView('forgot')}
           step={{ current: 2, total: 2 }}
-          title={emailEnabled ? 'Check your email' : 'Enter your code'}
+          title="Choose a new password"
           description={emailEnabled
-            ? <>Enter the code we sent and choose a new password. The code works for {codeMinutes} minutes.</>
-            : <>If you already have a reset code, enter it with a new password.</>}
+            ? <>Enter the code from the email, then choose a new password.{!info && <> The code works for {codeMinutes} minutes.</>}</>
+            : <>If you already have a reset code, enter it here with a new password.</>}
         />
         {emailEnabled
           ? infoBox && <div className="mt-4">{infoBox}</div>
-          : <div className="mt-4"><Alert tone="info"><span className="font-bold text-ink">No email was sent,</span> because email is not set up on this site. Ask your site administrator to set a new password for you in Users &amp; Access.</Alert></div>}
-        <form onSubmit={saveNewPassword} className="mt-6 space-y-4" noValidate>
-          <CodeField value={resetCode} onChange={setResetCode} label={emailEnabled ? undefined : '6-digit reset code'} />
-          <PasswordField label="New password" value={newPassword} onChange={setNewPassword} autoComplete="new-password" />
-          <PasswordField label="Type the new password again" value={confirmPassword} onChange={setConfirmPassword} autoComplete="new-password" />
-          <PasswordChecklist password={newPassword} confirm={confirmPassword} />
+          : <div className="mt-4"><InlineAlert tone="warning" title="No email was sent">Email is not set up on this site. Ask your site administrator to set a new password for you.</InlineAlert></div>}
+        <form onSubmit={saveNewPassword} className="mt-5 space-y-4" noValidate>
+          <CodeField value={resetCode} onChange={setResetCode} label={emailEnabled ? '6-digit code from the email' : '6-digit reset code'} invalid={failed && resetCode.length !== 6} />
+          <PasswordField label="New password" value={newPassword} onChange={setNewPassword} autoComplete="new-password" invalid={failed && !passwordReady} />
+          <PasswordField label="Type the new password again" value={confirmPassword} onChange={setConfirmPassword} autoComplete="new-password" invalid={failed && !passwordReady} />
+          <PasswordChecklist password={newPassword} confirm={confirmPassword} minLength={minPasswordLength} />
           {errorBox}
-          <PrimaryButton busy={busy} busyLabel="Saving…" icon={<ShieldCheck size={17} aria-hidden="true" />}>Save and sign in</PrimaryButton>
+          <SubmitButton busy={busy} busyLabel="Saving…">Save and sign in</SubmitButton>
         </form>
         {emailEnabled && (
-          <p className="mt-5 text-center text-[12.5px] text-ink-2">
+          <p className="mt-3 text-ui text-ink-2">
             No email?{' '}
-            {resendWait > 0
-              ? <span className="font-semibold text-ink-3">You can ask for a new code in {resendWait}s.</span>
-              : <LinkButton onClick={() => sendResetCode()} disabled={busy}>Send a new code</LinkButton>}
+            {resendWait > 0 ? resendCountdown : <LinkButton onClick={() => sendResetCode()} disabled={busy}>Send a new code</LinkButton>}
           </p>
         )}
-        <p className="mt-2 text-center text-[11.5px] leading-relaxed text-ink-3">{emailEnabled ? 'Check your spam folder too. ' : ''}Saving a new password signs you out on other devices.</p>
+        <p className="mt-2 text-label leading-relaxed text-ink-3">{emailEnabled ? 'Check your spam folder too. ' : ''}Saving a new password signs you out on your other devices.</p>
       </>
     )
   } else if (view === 'activate') {
     content = (
       <>
-        <ViewHeader headingRef={headingRef} onBack={() => setView('signin')} backLabel="Back to sign in" step={{ current: 1, total: activationSteps }} title="Activate your account" description="Your site administrator gives you an access code. Enter it here to create your sign-in." />
-        <form onSubmit={beginActivation} className="mt-6 space-y-4" noValidate>
-          <Field
+        <ViewHeader
+          headingRef={headingRef}
+          onBack={() => setView('signin')}
+          backLabel="Back to sign in"
+          step={{ current: 1, total: activationSteps }}
+          title="Set up your account"
+          description="Enter the access code your site administrator gave you."
+        />
+        <form onSubmit={beginActivation} className="mt-5 space-y-4" noValidate>
+          <TextField
             label="Access code"
             value={accessCode}
             onChange={(event) => setAccessCode(formatAccessCodeInput(event.target.value))}
@@ -535,11 +524,11 @@ export function LoginPage({ onLoggedIn, onDismiss, authRequired, notice }: {
             spellCheck={false}
             autoFocus
             inputMode="text"
-            placeholder="ABCD-EFGH"
-            hint="8 letters and numbers. Capitals and the dash are added for you."
-            className="[&_input]:font-mono [&_input]:text-[17px] [&_input]:tracking-[0.18em]"
+            hint="8 letters and numbers, like ABCD-EFGH. Capitals and the dash are added for you."
+            inputClassName="font-mono text-title font-semibold"
+            invalid={failed && accessCode.replace('-', '').length !== 8}
           />
-          <Field
+          <TextField
             label={emailEnabled ? 'Your email' : 'Your email (optional)'}
             type="email"
             value={activationEmail}
@@ -547,37 +536,38 @@ export function LoginPage({ onLoggedIn, onDismiss, authRequired, notice }: {
             autoComplete="email"
             autoCapitalize="none"
             spellCheck={false}
-            icon={<Mail size={16} />}
-            placeholder="name@example.com"
-            hint={emailEnabled ? 'We will send a 6-digit code to this email to check it is yours.' : 'Lets you sign in with your email and reset your password later.'}
+            hint={emailEnabled ? 'We will send a 6-digit code to this email to check it is yours.' : 'With an email you can sign in with it and reset your password later.'}
+            invalid={failed && emailEnabled && !activationEmail.trim()}
           />
-          {options && !emailEnabled && (
-            <Alert tone="info"><span className="font-bold text-ink">Email is not set up on this site,</span> so there is no email code to wait for. Your access code is enough to activate your account.</Alert>
-          )}
+          {options && !emailEnabled && <InlineAlert tone="info">This site does not send email codes. Your access code is enough.</InlineAlert>}
           {errorBox}
-          <PrimaryButton busy={busy} busyLabel="Checking…" icon={<ArrowRight size={17} aria-hidden="true" />}>Continue</PrimaryButton>
+          <SubmitButton busy={busy} busyLabel="Checking…">Continue</SubmitButton>
         </form>
-        <p className="mt-5 text-center text-[12px] leading-relaxed text-ink-3">No code yet? Ask your site administrator or safety in-charge.</p>
       </>
     )
   } else if (view === 'activate-verify') {
     content = (
       <>
-        <ViewHeader headingRef={headingRef} onBack={() => setView('activate')} step={{ current: 2, total: 3 }} title="Check your email" description={<>We sent a 6-digit code to <span className="font-bold text-ink">{activation?.emailHint || activationEmail}</span>. It works for {codeMinutes} minutes.</>} />
+        <ViewHeader
+          headingRef={headingRef}
+          onBack={() => setView('activate')}
+          step={{ current: 2, total: 3 }}
+          title="Enter the code"
+          description={<>We sent a 6-digit code to <span className="font-semibold text-ink wrap-anywhere">{activation?.emailHint || activationEmail}</span>. It works for {codeMinutes} minutes.</>}
+        />
         {infoBox && <div className="mt-4">{infoBox}</div>}
-        <form onSubmit={confirmEmail} className="mt-6 space-y-4" noValidate>
-          <CodeField value={emailCode} onChange={setEmailCode} />
+        <form onSubmit={confirmEmail} className="mt-5 space-y-4" noValidate>
+          <CodeField value={emailCode} onChange={setEmailCode} label="6-digit code from the email" invalid={failed && emailCode.length !== 6} />
           {errorBox}
-          <PrimaryButton busy={busy} busyLabel="Checking…" icon={<MailCheck size={17} aria-hidden="true" />}>Confirm email</PrimaryButton>
+          <SubmitButton busy={busy} busyLabel="Checking…">Confirm email</SubmitButton>
         </form>
-        <p className="mt-5 text-center text-[12.5px] text-ink-2">
-          No email?{' '}
-          {resendWait > 0
-            ? <span className="font-semibold text-ink-3">You can ask for a new code in {resendWait}s.</span>
-            : <LinkButton onClick={() => beginActivation()} disabled={busy}>Send a new code</LinkButton>}
-          {' · '}
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-x-6">
+          <p className="text-ui text-ink-2">
+            No email?{' '}
+            {resendWait > 0 ? resendCountdown : <LinkButton onClick={() => beginActivation()} disabled={busy}>Send a new code</LinkButton>}
+          </p>
           <LinkButton onClick={() => setView('activate')}>Use a different email</LinkButton>
-        </p>
+        </div>
       </>
     )
   } else {
@@ -587,21 +577,19 @@ export function LoginPage({ onLoggedIn, onDismiss, authRequired, notice }: {
           headingRef={headingRef}
           onBack={() => setView(activation?.verification === 'email' ? 'activate-verify' : 'activate')}
           step={{ current: activationSteps, total: activationSteps }}
-          title="Create your sign-in"
-          description="Pick a username and a password. You will use them every time you sign in."
+          title="Username and password"
+          description="Choose a username and a password. You will use them every time you sign in."
         />
         {activation && (
-          <div className="mt-5 flex items-start gap-3 rounded-xl border border-gold-bright/30 bg-gold-soft/60 px-3.5 py-3">
-            <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-surface text-gold" aria-hidden="true"><ShieldCheck size={17} /></span>
-            <div className="min-w-0 text-[12.5px] leading-relaxed text-ink-2">
-              <div className="font-bold text-ink">Welcome, {activation.name}</div>
-              You are joining as <span className="font-bold text-ink">{activation.accessLabel}</span> for {activation.projects.join(', ')}.
-              {activation.verification === 'none' && activation.emailHint && <> Your email: {activation.emailHint}.</>}
-            </div>
+          <div className="mt-4">
+            <InlineAlert tone="success" title={`Welcome, ${activation.name}`}>
+              You are joining as <span className="font-semibold text-ink">{activation.accessLabel}</span> for {activation.projects.join(', ')}.
+              {activation.verification === 'none' && activation.emailHint && <> Your email is {activation.emailHint}.</>}
+            </InlineAlert>
           </div>
         )}
         <form onSubmit={createAccount} className="mt-5 space-y-4" noValidate>
-          <Field
+          <TextField
             label="Username"
             value={username}
             onChange={(event) => setUsername(event.target.value.toLowerCase().replace(/\s+/g, ''))}
@@ -610,56 +598,43 @@ export function LoginPage({ onLoggedIn, onDismiss, authRequired, notice }: {
             autoCorrect="off"
             spellCheck={false}
             autoFocus
-            icon={<UserRound size={16} />}
             hint={activation?.emailHint ? 'Letters, numbers, dots or dashes. You can also sign in with your email.' : 'Letters, numbers, dots or dashes. No spaces.'}
+            invalid={failed && !usernameOk}
           />
-          <PasswordField label="Password" value={newPassword} onChange={setNewPassword} autoComplete="new-password" />
-          <PasswordField label="Type the password again" value={confirmPassword} onChange={setConfirmPassword} autoComplete="new-password" />
-          <PasswordChecklist password={newPassword} confirm={confirmPassword} />
+          <PasswordField label="Password" value={newPassword} onChange={setNewPassword} autoComplete="new-password" invalid={failed && !passwordReady} />
+          <PasswordField label="Type the password again" value={confirmPassword} onChange={setConfirmPassword} autoComplete="new-password" invalid={failed && !passwordReady} />
+          <PasswordChecklist password={newPassword} confirm={confirmPassword} minLength={minPasswordLength} />
           {errorBox}
-          <PrimaryButton busy={busy} busyLabel="Creating your account…" icon={<Check size={17} aria-hidden="true" />}>Create account and sign in</PrimaryButton>
+          <SubmitButton busy={busy} busyLabel="Creating your account…">Create account and sign in</SubmitButton>
         </form>
       </>
     )
   }
 
-  return (
-    <div className="min-h-dvh bg-canvas text-ink lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(480px,560px)] xl:grid-cols-[minmax(0,1.1fr)_minmax(520px,600px)]">
-      {/* Brand panel (larger screens only) */}
-      <aside className="relative hidden overflow-hidden bg-[#111a2c] text-[#F3F2FB] lg:flex lg:flex-col lg:justify-between lg:p-12 xl:p-14" style={{ backgroundImage: 'radial-gradient(90% 60% at 0% 0%, rgba(141,185,240,.22), transparent 60%), radial-gradient(70% 55% at 100% 100%, rgba(245,182,158,.18), transparent 60%), linear-gradient(160deg, #162139 0%, #0d1422 100%)' }}>
-        <div className="pointer-events-none absolute inset-0 opacity-[0.07]" style={{ backgroundImage: 'linear-gradient(#ffffff 1px, transparent 1px), linear-gradient(90deg, #ffffff 1px, transparent 1px)', backgroundSize: '48px 48px' }} aria-hidden="true" />
-        <ShieldMark size={560} className="pointer-events-none absolute -bottom-40 -right-36 opacity-[0.07]" />
-        <BrandLockup light size={40} subtitle className="relative" />
-        <div className="relative max-w-lg">
-          <h1 className="font-display text-[44px] font-semibold leading-[1.05] tracking-[-0.035em] xl:text-[52px]">
-            Every worker home safe, <span className="text-[#A9CCF7]">every day.</span>
-          </h1>
-        </div>
-        <span aria-hidden="true" />
-      </aside>
+  const help = view === 'activate' ? 'No access code yet? Ask your site administrator.' : 'Trouble signing in? Ask your site administrator.'
 
-      {/* Form */}
-      <main className="relative flex min-h-dvh flex-col px-5 py-6 sm:px-8 lg:min-h-0 lg:px-12">
-        <div className="pointer-events-none absolute inset-0 blueprint-grid opacity-40 lg:hidden" aria-hidden="true" />
-        <div className="relative flex items-center justify-between gap-3">
-          <BrandLockup size={34} subtitle className="lg:invisible" />
-          <button
-            type="button"
-            onClick={() => setTheme(resolvedTheme === 'dark' ? 'light' : 'dark')}
-            className="grid size-10 place-items-center rounded-xl border border-line bg-surface/80 text-ink-2 transition-colors hover:bg-surface-2 hover:text-ink"
-            aria-label={resolvedTheme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-          >
-            {resolvedTheme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
-          </button>
-        </div>
-        <div className="relative flex flex-1 items-center justify-center py-8">
-          <div className="w-full max-w-[420px]">
-            <div className="rounded-[1.4rem] border border-line bg-surface p-6 shadow-[var(--shadow-pop)] sm:p-8">
-              {content}
-            </div>
-            <p className="mt-5 text-center text-[11.5px] leading-relaxed text-ink-3">Trouble signing in? Your site administrator can help.</p>
+  return (
+    <div className="min-h-dvh bg-canvas text-ink">
+      <main className="mx-auto w-full max-w-[472px] px-4 pb-10 pt-[max(1rem,env(safe-area-inset-top))] sm:pt-[max(3rem,calc(50dvh-20rem))]">
+        <div className="surface overflow-hidden">
+          {/* The punched slot of a pass that hangs from a lanyard: it shows the concrete page behind the card. */}
+          <div className="flex h-7 items-center justify-center sm:h-9" aria-hidden="true">
+            <span className="h-2.5 w-12 rounded-sm border border-line-strong bg-canvas sm:h-3 sm:w-14" />
           </div>
+          {/* The asphalt band is always dark, so its tokens are the dark ones whatever the page theme is. */}
+          <div data-theme="dark" className="flex items-center justify-between gap-3 border-t border-line bg-sidebar py-2 pl-5 pr-3 sm:py-3 sm:pl-7 sm:pr-5">
+            <div className="flex min-w-0 items-center gap-3">
+              <ShieldMark size={36} />
+              <Wordmark className="text-title" />
+            </div>
+            <IconButton label={resolvedTheme === 'dark' ? 'Use light colours' : 'Use dark colours'} onClick={() => setTheme(resolvedTheme === 'dark' ? 'light' : 'dark')}>
+              {resolvedTheme === 'dark' ? <Sun size={18} aria-hidden="true" /> : <Moon size={18} aria-hidden="true" />}
+            </IconButton>
+          </div>
+          <div className="lane-line" aria-hidden="true" />
+          <div className="px-5 pb-6 pt-6 sm:px-7 sm:pb-7">{content}</div>
         </div>
+        <p className="mt-4 text-center text-label leading-snug text-ink-2">{help}</p>
       </main>
     </div>
   )

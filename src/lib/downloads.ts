@@ -276,7 +276,7 @@ const monthly: DownloadSection = {
   groups: [
     {
       id: 'monthly-forms',
-      title: 'Monthly Forms & Score Card',
+      title: 'Monthly forms and score card',
       description: 'Files the safety team fills in every month.',
       cards: [
         {
@@ -300,7 +300,7 @@ const monthly: DownloadSection = {
     },
     {
       id: 'monthly-archive',
-      title: 'Monthly Safety Performance Reports',
+      title: 'Monthly safety performance reports',
       description: 'Past monthly reports, newest first.',
       archive: true,
       cards: [
@@ -347,10 +347,10 @@ interface TypeMeta {
 }
 
 const FILE_TYPE_META: Record<DownloadFileType, TypeMeta> = {
-  pdf: { label: 'PDF', tone: 'critical' },
-  xlsx: { label: 'Excel', tone: 'success' },
-  xlsm: { label: 'Excel macro-enabled', tone: 'warning' },
-  pptx: { label: 'PowerPoint', tone: 'violet' },
+  pdf: { label: 'PDF', tone: 'neutral' },
+  xlsx: { label: 'Excel', tone: 'neutral' },
+  xlsm: { label: 'Excel with macros', tone: 'neutral' },
+  pptx: { label: 'PowerPoint', tone: 'neutral' },
 }
 
 export function fileTypeMeta(type: DownloadFileType): TypeMeta {

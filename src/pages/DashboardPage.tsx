@@ -1,28 +1,31 @@
 import { useQuery } from '@tanstack/react-query'
 import {
-  Activity, AlertTriangle, ArrowRight, ArrowUpRight, Bookmark, CalendarCheck, CheckCircle2, ClipboardCheck, Clock3, Eye, FileWarning, GripVertical, HardHat, History,
-  LayoutGrid, Maximize2, Minimize2, MoveDown, MoveUp, RefreshCw, RotateCcw, Save, ScanLine, Settings2, ShieldCheck, Sparkles, Trash2, TrendingUp, Users, X,
+  AlertTriangle, Bookmark, Check, ChevronRight, ClipboardCheck, Clock3, Eye, FileWarning, GripVertical, History, LayoutGrid, Maximize2, Minimize2,
+  MoveDown, MoveUp, RefreshCw, RotateCcw, Save, Settings2, ShieldCheck, Trash2, Users, X,
 } from 'lucide-react'
 import { useMemo, useRef, useState, type ReactNode } from 'react'
 import { useApp } from '../lib/app-context'
 import { getDashboard } from '../lib/api'
 import { canCreateType, navByKey } from '../lib/navigation'
-import { useLocalStorageState } from '../lib/hooks'
+import { useLocalStorageState, useNow } from '../lib/hooks'
 import type { DashboardData, RecordRow } from '../lib/types'
-import { cn, formatDate, formatDateTime, formatRelative, greetingFor, humanizeAction, isDueSoon, isOverdue, priorityTone, roleLabel, statusTone } from '../lib/utils'
-import { Badge, Button, IconButton } from '../components/ui/primitives'
+import { cn, formatDate, formatRelative, isDueSoon, isOverdue, priorityTone, statusTone } from '../lib/utils'
+import { Badge, Button, IconButton, SignMark } from '../components/ui/primitives'
 import { KpiCard } from '../components/ui/kpi-card'
 import { ChartCard } from '../components/ui/chart-kit'
 import { SegmentedControl, Tabs } from '../components/ui/tabs'
-import { EmptyState, ErrorState, KpiSkeleton, Skeleton } from '../components/ui/states'
+import { EmptyState, ErrorState, InlineAlert, KpiSkeleton, Skeleton } from '../components/ui/states'
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '../components/ui/menu'
 import { useToast } from '../components/ui/toast'
 import {
-  ContractorPerformanceList, CorrectiveActionsDonut, IncidentCompositionChart, ManpowerChart, PermitActivityChart, RiskDonut, SafetyTrendChart,
+  ContractorPerformanceList, CorrectiveActionsChart, IncidentCompositionChart, ManpowerChart, PermitActivityChart, RiskDistributionChart, SafetyTrendChart,
 } from '../components/analytics/Charts'
 import { CauseCard, HazardCard, ManpowerCard, ReportKpiRow, ScoreCard, StaffCard, TrainingCard } from '../components/analytics/MonthlyReportParts'
-import { closedPercent, latestScore, longMonth, reportHas, reportHeadline, shortMonth } from '../components/analytics/report-format'
+import { SiteBoard } from '../components/analytics/SiteBoard'
+import { activityActor, activitySentence, isDocumentType } from '../components/analytics/activity-format'
+import { recordsBoardCells, recordsHeadline, reportBoardCells } from '../components/analytics/board-cells'
+import { longMonth, plural, reportHas, reportHeadline } from '../components/analytics/report-format'
 
 type ReportWidgetId = 'report-manpower' | 'report-score' | 'report-training' | 'report-hazards' | 'report-staff' | 'report-causes'
 type WidgetId = 'safety-trend' | 'manpower' | 'risk-distribution' | 'permit-activity' | 'contractor-performance' | 'corrective-actions' | 'incident-composition' | 'alerts' | 'approvals' | 'activity-feed' | 'lookahead' | ReportWidgetId
@@ -44,7 +47,7 @@ const defaultLayout: LayoutItem[] = [
   { id: 'lookahead', span: 1, hidden: false },
 ]
 
-/** Layout when the scope has a monthly safety report: the report's charts first, then live register queues. */
+/** Layout when the scope has a monthly safety report: the report's charts first, then the lists from the live registers. */
 const reportLayout: LayoutItem[] = [
   { id: 'report-manpower', span: 1, hidden: false },
   { id: 'report-score', span: 1, hidden: false },
@@ -64,17 +67,17 @@ const reportWidgetHas: Record<ReportWidgetId, (report: NonNullable<DashboardData
 const isReportWidget = (id: WidgetId): id is ReportWidgetId => id.startsWith('report-')
 
 const widgetMeta: Record<WidgetId, { title: string; domain: Domain | 'ops'; chart: boolean }> = {
-  'safety-trend': { title: 'Safety score trend', domain: 'safety', chart: true },
-  manpower: { title: 'Manpower attendance', domain: 'workforce', chart: true },
-  'risk-distribution': { title: 'Risk distribution', domain: 'safety', chart: true },
-  'permit-activity': { title: 'Permit activity', domain: 'permits', chart: true },
-  'contractor-performance': { title: 'Contractor performance', domain: 'workforce', chart: true },
-  'corrective-actions': { title: 'Corrective actions', domain: 'actions', chart: true },
-  'incident-composition': { title: 'Incident composition', domain: 'safety', chart: true },
-  alerts: { title: 'Alerts requiring attention', domain: 'ops', chart: false },
-  approvals: { title: 'Approvals & pending actions', domain: 'ops', chart: false },
+  'safety-trend': { title: 'Safety compliance by month', domain: 'safety', chart: true },
+  manpower: { title: 'Workers on site by day', domain: 'workforce', chart: true },
+  'risk-distribution': { title: 'Records by risk level', domain: 'safety', chart: true },
+  'permit-activity': { title: 'Permits to work by step', domain: 'permits', chart: true },
+  'contractor-performance': { title: 'Contractor compliance', domain: 'workforce', chart: true },
+  'corrective-actions': { title: 'Non-conformance reports', domain: 'actions', chart: true },
+  'incident-composition': { title: 'Incidents by kind', domain: 'safety', chart: true },
+  alerts: { title: 'Needs attention', domain: 'ops', chart: false },
+  approvals: { title: 'Waiting for approval', domain: 'ops', chart: false },
   'activity-feed': { title: 'Recent activity', domain: 'ops', chart: false },
-  lookahead: { title: 'Look-ahead', domain: 'ops', chart: false },
+  lookahead: { title: 'Coming up', domain: 'ops', chart: false },
   'report-manpower': { title: 'Average manpower', domain: 'workforce', chart: true },
   'report-score': { title: 'Site safety score', domain: 'safety', chart: true },
   'report-training': { title: 'Training and toolbox talks', domain: 'workforce', chart: true },
@@ -84,18 +87,12 @@ const widgetMeta: Record<WidgetId, { title: string; domain: Domain | 'ops'; char
 }
 
 const domainOptions: Array<{ value: Domain; label: string }> = [
-  { value: 'all', label: 'All analytics' },
+  { value: 'all', label: 'All charts' },
   { value: 'safety', label: 'Safety' },
   { value: 'workforce', label: 'Workforce' },
   { value: 'permits', label: 'Permits' },
   { value: 'actions', label: 'Corrective actions' },
 ]
-
-/** Same colour rule as the Site safety score card, so a score reads the same everywhere. */
-const scoreTone = (score: number) => (score >= 81 ? 'success' : score >= 71 ? 'gold' : 'critical')
-
-/** Real documents keep their reference number in lists; other records lead with their name only. */
-const isDocumentType = (type?: string) => /permit|ncr|incident|gate_pass|^access$|^visitor$/.test(type ?? '')
 
 function normalizeLayout(saved: LayoutItem[], defaults: LayoutItem[] = defaultLayout): LayoutItem[] {
   const known = new Map(saved.filter((item) => item && widgetMeta[item.id]).map((item) => [item.id, item]))
@@ -106,6 +103,23 @@ function normalizeLayout(saved: LayoutItem[], defaults: LayoutItem[] = defaultLa
     const bi = saved.findIndex((entry) => entry.id === b.id)
     return (ai === -1 ? 999 : ai) - (bi === -1 ? 999 : bi)
   })
+}
+
+/** A list card's body: no side padding, so the rows run edge to edge under the header. */
+const listBody = 'px-0 pb-0 pt-3 sm:px-0'
+
+/** One pressable row in a list card. */
+function RowButton({ onClick, children }: { onClick: () => void; children: ReactNode }) {
+  return <button type="button" onClick={onClick} className="flex min-h-14 w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-surface-2 sm:px-5">{children}</button>
+}
+
+/** The strip at the foot of a list card, with one or two links to the full register. */
+function CardFooter({ children }: { children: ReactNode }) {
+  return <div className="flex flex-wrap items-center gap-x-6 border-t border-line-soft px-4 py-1 sm:px-5">{children}</div>
+}
+
+function FooterLink({ onClick, children }: { onClick: () => void; children: ReactNode }) {
+  return <button type="button" onClick={onClick} className="inline-flex min-h-10 items-center text-left text-label font-semibold text-action hover:underline">{children}</button>
 }
 
 export function DashboardPage() {
@@ -130,24 +144,27 @@ export function DashboardPage() {
   const dragRef = useRef<WidgetId | null>(null)
   const layout = useMemo(() => normalizeLayout(storedLayout, activeDefaults), [storedLayout, activeDefaults])
   const activeProject = projects.find((project) => project.id === projectId)
+  // The date on the board; checked every few minutes so a dashboard left open rolls over at midnight.
+  const now = useNow(300_000)
 
   if (dashboardQuery.isLoading) return <DashboardSkeleton />
   if (dashboardQuery.isError || !d) {
     return (
-      <div className="surface mx-auto mt-8 max-w-xl p-6">
-        <ErrorState message={(dashboardQuery.error as Error)?.message ?? 'Dashboard data could not be loaded.'} onRetry={() => { void dashboardQuery.refetch() }} />
+      <div className="mx-auto mt-8 max-w-xl">
+        <ErrorState message={(dashboardQuery.error as Error)?.message ?? 'The dashboard could not be loaded.'} onRetry={() => { void dashboardQuery.refetch() }} />
       </div>
     )
   }
 
   const s = d.stats
   const report = d.monthlyReport ?? null
-  const reportObs = report?.data.observations?.month
-  const reportScore = report ? latestScore(report.data) : null
-  const scopeLabel = projectId === 'all' ? `All authorized projects (${d.projects.length})` : activeProject?.name ?? d.projects[0]?.name ?? 'Active project'
+  const manyProjects = projectId === 'all' && d.projects.length > 1
+  const siteName = manyProjects ? 'All your projects' : activeProject?.name ?? d.projects[0]?.name ?? 'Your project'
+  const boardCaption = report
+    ? `Site safety board, ${longMonth(report.month)}`
+    : `Site safety board${manyProjects ? `, ${d.projects.length} projects` : ''}, ${d.dataset === 'sample' ? 'sample data' : 'live records'}`
+  const today = new Intl.DateTimeFormat('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(now))
   const sparkCounts = d.manpower.map((point) => point.count)
-  const ringValue = reportObs ? closedPercent(reportObs.closed, reportObs.total) : s.compliance
-  const firstName = context?.authMode === 'session' ? context.name?.trim().split(/\s+/)[0] ?? '' : ''
   const ppeRequestCreate = navByKey['purchase-request']?.create
   const canRaisePpeRequest = Boolean(ppeRequestCreate) && canCreateType('purchase_request', context)
 
@@ -196,7 +213,7 @@ export function DashboardPage() {
 
   const applyLayout = (next: LayoutItem[], silent = false) => {
     setStoredLayout(next.map((item) => ({ ...item })))
-    if (!silent) toast.toast({ title: 'Dashboard layout applied', description: 'Widget order, widths and visibility were restored from your saved layout.', variant: 'info' })
+    if (!silent) toast.toast({ title: 'Layout applied', description: 'The cards are back in the order, width and visibility you saved.', variant: 'info' })
   }
   const saveNamedLayout = () => {
     const name = layoutName.trim()
@@ -206,133 +223,139 @@ export function DashboardPage() {
     setSaveOpen(false)
     toast.success(`Layout “${name}” saved`, 'Apply it any time from Saved layouts.')
   }
+  const open = (record: RecordRow) => openRecord({ id: record.id, type: record.type, module: record.module })
 
   const renderWidget = (id: WidgetId): ReactNode => {
     switch (id) {
       case 'safety-trend':
         return (
-          <ChartCard title="Safety score trend" subtitle="Monthly compliance score against the 95% target" action={<Badge tone="gold"><TrendingUp size={11} className="mr-1" />{s.compliance}% now</Badge>} bodyClassName="pt-3">
-            <SafetyTrendChart data={d.safetyTrend} height={270} />
+          <ChartCard title={widgetMeta[id].title} subtitle={`Monthly compliance score against the ${s.complianceTarget}% target`} bodyClassName="pt-3">
+            <SafetyTrendChart data={d.safetyTrend} height={270} target={s.complianceTarget} />
           </ChartCard>
         )
       case 'manpower':
         return (
-          <ChartCard title="Manpower attendance" subtitle="Daily workforce presence on site (last 7 working days)" action={<Badge tone="info">{s.workforceInside} inside now</Badge>} bodyClassName="pt-3">
+          <ChartCard title={widgetMeta[id].title} subtitle="The last 7 working days" action={<Badge tone="neutral">{plural(s.workforceInside, 'worker')} on site now</Badge>} bodyClassName="pt-3">
             <ManpowerChart data={d.manpower} height={228} />
           </ChartCard>
         )
       case 'risk-distribution':
         return (
-          <ChartCard title="Risk distribution" subtitle="Records classified by inherent risk priority" bodyClassName="pt-3">
-            <RiskDonut data={d.riskDistribution} height={228} />
+          <ChartCard title={widgetMeta[id].title} subtitle="All records that carry a risk level, most serious first" bodyClassName="pt-3">
+            <RiskDistributionChart data={d.riskDistribution} />
           </ChartCard>
         )
       case 'permit-activity':
         return (
-          <ChartCard title="Permit activity" subtitle="Permit to Work pipeline by workflow state" action={<Badge tone="success">{s.activePermits} active</Badge>} bodyClassName="pt-3">
-            <PermitActivityChart data={d.permitActivity} height={228} />
+          <ChartCard title={widgetMeta[id].title} subtitle="Where each permit stands, from draft to closed" bodyClassName="pt-3">
+            <PermitActivityChart data={d.permitActivity} />
           </ChartCard>
         )
       case 'contractor-performance':
         return (
-          <ChartCard title="Contractor performance" subtitle="Compliance score and workforce on roll by contractor" bodyClassName="pt-3">
+          <ChartCard title={widgetMeta[id].title} subtitle="Compliance score and number of workers for each contractor" bodyClassName="pt-3">
             <ContractorPerformanceList data={d.contractorPerformance} />
           </ChartCard>
         )
       case 'corrective-actions':
         return (
-          <ChartCard title="Corrective actions" subtitle="NCR / CAPA closure position" action={<Badge tone={s.openNcr > 0 ? 'warning' : 'success'}>{s.openNcr} open</Badge>} bodyClassName="pt-3">
-            <CorrectiveActionsDonut data={d.correctiveActions} height={228} />
+          <ChartCard title={widgetMeta[id].title} subtitle="Open, in progress and closed" bodyClassName="pt-3">
+            <CorrectiveActionsChart data={d.correctiveActions} />
           </ChartCard>
         )
       case 'incident-composition':
         return (
-          <ChartCard title="Incident composition" subtitle="Near miss, lost-time and other incident categories" action={<Badge tone={s.lostTime > 0 ? 'critical' : 'success'}>{s.daysSinceLti == null ? `${s.incidents} recorded` : `${s.daysSinceLti} days no LTI`}</Badge>} bodyClassName="pt-3">
-            <IncidentCompositionChart stats={s} height={228} />
+          <ChartCard title={widgetMeta[id].title} subtitle="Lost-time injuries, near misses and other incidents" bodyClassName="pt-3">
+            <IncidentCompositionChart stats={s} />
           </ChartCard>
         )
       case 'alerts':
         return (
-          <ChartCard title="Alerts requiring attention" subtitle="Open items that are due, expiring, overdue or low on stock" action={<Badge tone={d.alerts.length ? 'critical' : 'neutral'}>{d.alerts.length ? `${d.alerts.length} flagged` : 'None'}</Badge>} bodyClassName="px-0 pb-0 pt-1 sm:px-0">
+          <ChartCard title={widgetMeta[id].title} subtitle="Open items that are overdue, due soon, expiring or low on stock" action={<Badge tone={d.alerts.length ? 'critical' : 'neutral'}>{d.alerts.length ? plural(d.alerts.length, 'item') : 'None'}</Badge>} bodyClassName={listBody}>
             {d.alerts.length === 0 ? (
-              <EmptyState icon={<CheckCircle2 size={21} />} title="No active alerts" description="Nothing is overdue, expiring or low on stock for this project." className="py-8" />
+              <EmptyState icon={<Check size={28} strokeWidth={1.6} />} title="Nothing needs attention" description="Nothing is overdue, expiring or low on stock for this project." className="py-8" />
             ) : (
-              <ul className="divide-y divide-line-soft">
-                {d.alerts.slice(0, 6).map((record) => (
-                  <li key={record.id}>
-                    <button type="button" onClick={() => openRecord({ id: record.id, type: record.type, module: record.module })} className="group flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-surface-2 sm:px-5">
-                      <span className={cn('grid size-8 shrink-0 place-items-center rounded-lg border', record.priority === 'Critical' ? 'border-critical/25 bg-critical-soft text-critical' : 'border-warning/25 bg-warning-soft text-warning')}>
-                        {record.priority === 'Critical' ? <AlertTriangle size={14} /> : <Clock3 size={14} />}
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="flex items-center gap-2"><span className="truncate text-[12.5px] font-bold text-ink">{record.name}</span>{isDocumentType(record.type) && <span className="hidden shrink-0 font-mono text-[10px] font-bold text-gold sm:inline">{record.code}</span>}</span>
-                        <span className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[10.5px] text-ink-3">
-                          <span>{record.owner}</span><span>·</span><span className={isOverdue(record.date, record.status) ? 'font-bold text-critical' : ''}>{isOverdue(record.date, record.status) ? 'Overdue' : isDueSoon(record.date) ? 'Due soon' : 'Due'} {formatDate(record.date)}</span>
+              <ul className="divide-y divide-line-soft border-t border-line-soft">
+                {d.alerts.slice(0, 6).map((record) => {
+                  const overdue = isOverdue(record.date, record.status)
+                  return (
+                    <li key={record.id}>
+                      <RowButton onClick={() => open(record)}>
+                        <SignMark tone={overdue || record.priority === 'Critical' ? 'critical' : 'warning'} size={12} />
+                        <span className="min-w-0 flex-1">
+                          <span className="flex items-baseline gap-2">
+                            <span className="truncate text-ui font-semibold text-ink">{record.name}</span>
+                            {isDocumentType(record.type) && <span className="tabular hidden shrink-0 text-meta text-ink-3 sm:inline">{record.code}</span>}
+                          </span>
+                          <span className="mt-0.5 flex flex-wrap items-center gap-x-3 text-label text-ink-2">
+                            <span>{record.owner}</span>
+                            <span className={cn(overdue && 'font-semibold text-ink')}>{overdue ? 'Overdue since' : isDueSoon(record.date) ? 'Due soon,' : 'Due'} {formatDate(record.date)}</span>
+                          </span>
                         </span>
-                      </span>
-                      <Badge tone={statusTone(record.status)} className="hidden shrink-0 sm:inline-flex">{record.status}</Badge>
-                      <ArrowUpRight size={14} className="shrink-0 text-ink-3 transition-colors group-hover:text-gold" />
-                    </button>
-                  </li>
-                ))}
+                        <Badge tone={statusTone(record.status)} className="hidden shrink-0 sm:inline-flex">{record.status}</Badge>
+                        <ChevronRight size={16} className="shrink-0 text-ink-3" aria-hidden="true" />
+                      </RowButton>
+                    </li>
+                  )
+                })}
               </ul>
             )}
-            <div className="border-t border-line-soft px-4 py-2.5 sm:px-5">
-              {report && s.openObservations === 0 ? (
-                <button type="button" onClick={() => navigate('monthly-report')} className="inline-flex items-center gap-1 text-[11px] font-bold text-gold hover:underline">See observations in the {longMonth(report.month)} report <ArrowRight size={11} /></button>
-              ) : (
-                <button type="button" onClick={() => navigate('observations')} className="inline-flex items-center gap-1 text-[11px] font-bold text-gold hover:underline">Open observations register <ArrowRight size={11} /></button>
-              )}
-            </div>
+            <CardFooter>
+              {report && s.openObservations === 0
+                ? <FooterLink onClick={() => navigate('monthly-report')}>See observations in the {longMonth(report.month)} report</FooterLink>
+                : <FooterLink onClick={() => navigate('observations')}>Open the observations register</FooterLink>}
+              {canRaisePpeRequest && ppeRequestCreate && <FooterLink onClick={() => openQuickCreate(ppeRequestCreate)}>Request PPE or material</FooterLink>}
+            </CardFooter>
           </ChartCard>
         )
       case 'approvals':
         return (
-          <ChartCard title="Approvals & pending actions" subtitle="Drafts and items waiting for approval or checks" action={<Badge tone={d.approvals.length ? 'warning' : 'neutral'}>{d.approvals.length} waiting</Badge>} bodyClassName="px-0 pb-0 pt-1 sm:px-0">
+          <ChartCard title={widgetMeta[id].title} subtitle="Drafts and items waiting for a check or an approval" action={<Badge tone={d.approvals.length ? 'warning' : 'neutral'}>{d.approvals.length} waiting</Badge>} bodyClassName={listBody}>
             {d.approvals.length === 0 ? (
-              <EmptyState icon={<CheckCircle2 size={21} />} title="Nothing waiting for approval" description="New drafts and submissions will appear here." className="py-8" />
+              <EmptyState icon={<Check size={28} strokeWidth={1.6} />} title="Nothing is waiting for approval" description="New drafts and submissions will show here." className="py-8" />
             ) : (
-              <ul className="divide-y divide-line-soft">
+              <ul className="divide-y divide-line-soft border-t border-line-soft">
                 {d.approvals.slice(0, 6).map((record) => (
                   <li key={record.id}>
-                    <button type="button" onClick={() => openRecord({ id: record.id, type: record.type, module: record.module })} className="group flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-surface-2 sm:px-5">
-                      <span className="grid size-8 shrink-0 place-items-center rounded-lg border border-line bg-surface-2 text-ink-2"><Activity size={14} /></span>
+                    <RowButton onClick={() => open(record)}>
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate text-[12.5px] font-bold text-ink">{record.name}</span>
-                        <span className="mt-0.5 block truncate text-[10.5px] text-ink-3">{record.module} · {record.owner}{isDocumentType(record.type) ? <> · <span className="font-mono font-semibold text-gold">{record.code}</span></> : null}</span>
+                        <span className="block truncate text-ui font-semibold text-ink">{record.name}</span>
+                        <span className="mt-0.5 flex flex-wrap items-center gap-x-3 text-label text-ink-2">
+                          <span>{record.module}</span>
+                          <span>{record.owner}</span>
+                          {isDocumentType(record.type) && <span className="tabular text-meta text-ink-3">{record.code}</span>}
+                        </span>
                       </span>
                       <Badge tone={statusTone(record.status)} className="shrink-0">{record.status}</Badge>
-                    </button>
+                      <ChevronRight size={16} className="shrink-0 text-ink-3" aria-hidden="true" />
+                    </RowButton>
                   </li>
                 ))}
               </ul>
             )}
-            <div className="border-t border-line-soft px-4 py-2.5 sm:px-5"><button type="button" onClick={() => navigate('command-centre')} className="inline-flex items-center gap-1 text-[11px] font-bold text-gold hover:underline">Open command centre <ArrowRight size={11} /></button></div>
+            <CardFooter><FooterLink onClick={() => navigate('command-centre')}>Open the command centre</FooterLink></CardFooter>
           </ChartCard>
         )
       case 'activity-feed':
         return (
-          <ChartCard title="Recent activity" subtitle="Latest submissions, approvals and gate actions" action={<History size={14} className="text-ink-3" />} bodyClassName="px-0 pb-0 pt-1 sm:px-0">
+          <ChartCard title={widgetMeta[id].title} subtitle="Latest submissions, approvals and gate actions" bodyClassName={listBody}>
             {d.activityFeed.length === 0 ? (
-              <EmptyState icon={<History size={21} />} title="No activity yet" description="Submissions, approvals and gate actions will be listed here." className="py-8" />
+              <EmptyState icon={<History size={28} strokeWidth={1.6} />} title="No activity yet" description="Submissions, approvals and gate actions will show here." className="py-8" />
             ) : (
-              <ol className="divide-y divide-line-soft">
+              <ol className="divide-y divide-line-soft border-t border-line-soft">
                 {d.activityFeed.slice(0, 6).map((event) => (
-                  <li key={event.id} className="flex items-start gap-3 px-4 py-2.5 sm:px-5">
-                    <span className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-lg border border-line bg-surface-2 text-ink-2"><CheckCircle2 size={12} /></span>
-                    <div className="min-w-0 flex-1">
-                      <div className="text-[11.5px] leading-snug text-ink"><span className="font-bold">{humanizeAction(event.action)}</span>{event.recordName ? <> · {event.recordName}</> : null}</div>
-                      <div className="mt-0.5 truncate text-[10.5px] text-ink-3">{event.actorId === context?.actorId ? 'You' : roleLabel(event.actorRole)} · {event.fromStatus ? `${event.fromStatus} → ${event.toStatus}` : event.toStatus} · {formatRelative(event.createdAt)}</div>
-                    </div>
+                  <li key={event.id} className="px-4 py-3 sm:px-5">
+                    <p className="break-words text-ui leading-snug text-ink">{activitySentence(event, activityActor(event, context?.actorId))}</p>
+                    <p className="mt-0.5 text-meta text-ink-3">{formatRelative(event.createdAt)}</p>
                   </li>
                 ))}
               </ol>
             )}
-            <div className="border-t border-line-soft px-4 py-2.5 sm:px-5"><button type="button" onClick={() => navigate('audit-logs')} className="inline-flex items-center gap-1 text-[11px] font-bold text-gold hover:underline">View full history <ArrowRight size={11} /></button></div>
+            <CardFooter><FooterLink onClick={() => navigate('audit-logs')}>See the full history</FooterLink></CardFooter>
           </ChartCard>
         )
       case 'lookahead':
-        return <LookaheadWidget d={d} onOpen={(record) => openRecord({ id: record.id, type: record.type, module: record.module })} />
+        return <LookaheadWidget d={d} onOpen={open} />
       case 'report-manpower':
         return report ? <ManpowerCard report={report} /> : null
       case 'report-score':
@@ -351,119 +374,86 @@ export function DashboardPage() {
   }
 
   return (
-    <div className="space-y-5">
-      {/* Hero */}
-      <section className="hero-band relative overflow-hidden rounded-[1.35rem] border border-line bg-surface p-5 text-ink shadow-[var(--shadow-card)] sm:p-6 lg:p-7">
-        <div className="pointer-events-none absolute inset-0 blueprint-grid opacity-40" />
-        <div className="pointer-events-none absolute -right-24 -top-32 size-[420px] rounded-full opacity-70 dark:opacity-40" style={{ background: 'radial-gradient(circle, rgba(141,185,240,.42), transparent 64%)' }} />
-        <div className="pointer-events-none absolute -bottom-36 left-1/3 size-[360px] rounded-full opacity-70 dark:opacity-40" style={{ background: 'radial-gradient(circle, rgba(245,182,158,.34), transparent 66%)' }} />
-        <div className="relative flex flex-col gap-6 xl:flex-row xl:items-center xl:justify-between">
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2 text-[10px] font-extrabold uppercase tracking-[0.2em] text-gold">
-              <span className="h-px w-6 bg-gold-bright/70" />{new Intl.DateTimeFormat('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(new Date())}
-              <span className="rounded-full border border-line bg-surface/70 px-2 py-0.5 tracking-[0.12em] text-ink-2 backdrop-blur">{report ? `Monthly safety report · ${longMonth(report.month)}` : d.dataset === 'sample' ? 'Sample data' : 'Live registers'}</span>
-            </div>
-            <h1 className="mt-3 font-display text-[28px] font-semibold leading-[1.08] tracking-[-0.035em] text-ink sm:text-[36px]">{greetingFor()}{firstName ? `, ${firstName}` : ''}.</h1>
-            <p className="mt-2.5 max-w-2xl text-[12.5px] leading-relaxed text-ink-2 sm:text-[13.5px]">
-              {report ? reportHeadline(report, scopeLabel) : (
-                <>{scopeLabel} is at <span className="font-bold text-gold">{s.compliance}% safety compliance</span> against a {s.complianceTarget}% target, with {s.workforceInside} of {s.totalWorkforce} workers inside, {s.activePermits} active permits and {d.alerts.length} item{d.alerts.length === 1 ? '' : 's'} needing attention.</>
-              )}
-            </p>
-            <div className="mt-5 flex flex-wrap items-center gap-2">
-              <Button variant="primary" size="sm" icon={<Sparkles size={14} />} onClick={() => openAI('Give me today’s safety briefing')}>Ask Biggie for today’s briefing</Button>
-              {canRaisePpeRequest && ppeRequestCreate && (
-                <Button variant="secondary" size="sm" icon={<HardHat size={14} className="text-gold" />} onClick={() => openQuickCreate(ppeRequestCreate)}>Raise PPE / material request</Button>
-              )}
-              {context?.canUseGate && <button type="button" onClick={() => navigate('worker-entry')} className="inline-flex h-8 items-center gap-2 rounded-[0.6rem] border border-line bg-surface/70 px-3 text-[12px] font-semibold text-ink backdrop-blur transition-colors hover:border-gold-bright/50 hover:bg-surface"><ScanLine size={14} className="text-gold" />Open gate terminal</button>}
-              {report && <button type="button" onClick={() => navigate('monthly-report')} className="inline-flex h-8 items-center gap-2 rounded-[0.6rem] border border-line bg-surface/70 px-3 text-[12px] font-semibold text-ink backdrop-blur transition-colors hover:border-gold-bright/50 hover:bg-surface"><CalendarCheck size={14} className="text-gold" />Open monthly report</button>}
-              {!d.workspace && <button type="button" onClick={() => navigate('project-overview')} className="inline-flex h-8 items-center gap-2 rounded-[0.6rem] border border-line bg-surface/70 px-3 text-[12px] font-semibold text-ink backdrop-blur transition-colors hover:border-gold-bright/50 hover:bg-surface"><LayoutGrid size={14} className="text-gold" />Site map</button>}
-            </div>
-          </div>
-          <div className="flex shrink-0 flex-wrap items-center gap-4 sm:gap-6">
-            <div className="relative grid size-[132px] shrink-0 place-items-center rounded-full bg-surface/60 shadow-[var(--shadow-card)] backdrop-blur">
-              <svg viewBox="0 0 128 128" className="absolute inset-0 size-full -rotate-90" aria-hidden="true">
-                <circle cx="64" cy="64" r="52" fill="none" stroke="var(--border)" strokeWidth="10" />
-                <circle cx="64" cy="64" r="52" fill="none" stroke="var(--gold-bright)" strokeWidth="10" strokeLinecap="round" strokeDasharray={2 * Math.PI * 52} strokeDashoffset={2 * Math.PI * 52 * (1 - Math.min(100, ringValue) / 100)} />
-              </svg>
-              <div className="text-center">
-                <div className="font-display text-[30px] font-semibold leading-none tracking-tight text-ink">{ringValue}%</div>
-                <div className="mt-1 text-[9px] font-extrabold uppercase tracking-[0.16em] text-ink-3">{reportObs && report ? `Closed · ${shortMonth(report.month)}` : 'Compliance'}</div>
-                {!reportObs && (
-                  <div className={cn('mt-1.5 inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[9.5px] font-extrabold', s.complianceDelta >= 0 ? 'bg-success-soft text-success' : 'bg-critical-soft text-critical')}>{s.complianceDelta >= 0 ? '▲' : '▼'} {Math.abs(s.complianceDelta)} pts</div>
-                )}
-              </div>
-            </div>
-            {report && reportScore && (
-              <div className="min-w-[150px] flex-1 rounded-xl border border-line bg-surface/70 px-3.5 py-3 backdrop-blur xl:flex-none">
-                <div className="text-[9px] font-extrabold uppercase tracking-[0.14em] text-ink-3">Site safety score</div>
-                <div className="mt-1 flex items-center gap-2">
-                  <span className="font-display text-[26px] font-semibold leading-none tracking-tight text-ink">{reportScore.score}</span>
-                  {reportScore.band && <Badge tone={scoreTone(reportScore.score)}>{reportScore.band}</Badge>}
-                </div>
-                <div className="mt-1.5 text-[10.5px] leading-snug text-ink-2">{longMonth(reportScore.month)} score{reportScore.month !== report.month ? <><br />{longMonth(report.month)} not scored yet</> : null}</div>
-              </div>
-            )}
-          </div>
-        </div>
-      </section>
+    <div className="space-y-6">
+      <SiteBoard
+        siteName={siteName}
+        caption={boardCaption}
+        date={today}
+        cells={report ? reportBoardCells(report) : recordsBoardCells(s)}
+        summary={report ? reportHeadline(report, siteName) : recordsHeadline(s, d.alerts.length)}
+        actions={(
+          <>
+            {report
+              ? <Button variant="secondary" onClick={() => navigate('monthly-report')}>Open the {longMonth(report.month)} report</Button>
+              : context?.canUseGate
+                ? <Button variant="secondary" onClick={() => navigate('worker-entry')}>Open gate terminal</Button>
+                : null}
+            <Button variant="primary" onClick={() => openAI('Give me today’s safety briefing')}>Ask Biggie for today’s briefing</Button>
+          </>
+        )}
+      />
 
-      {/* 8 KPI cards: the report's figures when there is a monthly report */}
-      {report ? <ReportKpiRow report={report} /> : (
-      <section aria-label="Key performance indicators" className="grid gap-3.5 sm:grid-cols-2 xl:grid-cols-4">
-        <KpiCard label="Safety compliance" value={s.compliance} decimals={1} suffix="%" icon={<ShieldCheck size={17} />} tone="gold" progress={s.compliance} progressTone={s.compliance >= s.complianceTarget ? 'success' : 'gold'} trend={{ value: s.complianceDelta, label: 'pts' }} hint={`Target ${s.complianceTarget}%`} />
-        <KpiCard label="Workforce inside site" value={s.workforceInside} suffix={`/ ${s.totalWorkforce}`} icon={<Users size={17} />} tone="info" progress={s.totalWorkforce ? Math.round((s.workforceInside / s.totalWorkforce) * 100) : 0} hint="Inside site now" sparkline={sparkCounts} />
-        <KpiCard label="Active permits" value={s.activePermits} icon={<ShieldCheck size={17} />} tone="success" hint={`${s.pendingPermitApprovals} pending · ${s.expiringPermits} expiring`} />
-        <KpiCard label="Open observations" value={s.openObservations} icon={<Eye size={17} />} tone="warning" hint={`${s.openObservationsOverdue} overdue for closure`} />
-        <KpiCard label="Open NCRs" value={s.openNcr} icon={<FileWarning size={17} />} tone="critical" hint={`${s.pendingNcr} in progress · ${s.closedNcr} closed`} />
-        <KpiCard label="Incidents recorded" value={s.incidents} icon={<AlertTriangle size={17} />} tone="violet" hint={s.daysSinceLti == null ? `${s.nearMiss} near miss` : `${s.nearMiss} near miss · ${s.daysSinceLti} days no LTI`} />
-        <KpiCard label="Inspection completion" value={s.inspectionRate} suffix="%" icon={<ClipboardCheck size={17} />} tone="info" progress={s.inspectionRate} progressTone={s.inspectionRate >= 80 ? 'success' : 'warning'} hint={`${s.inspectionsCompleted} of ${s.inspectionsTotal} completed`} />
-        <KpiCard label="Pending approvals" value={s.pendingApprovals} icon={<Clock3 size={17} />} tone="warning" hint={`${s.pendingVisitors} visitor passes pending`} />
-      </section>
+      {/* Figure cards: only what the board above does not already say. */}
+      {report ? <ReportKpiRow report={report} only={['manpower', 'observations', 'toolboxTalks', 'ncr']} /> : (
+        <section aria-label="More figures from the registers" className="grid grid-cols-2 gap-3 lg:grid-cols-3">
+          <KpiCard label="Workers on site" value={s.workforceInside} suffix={`/ ${s.totalWorkforce}`} icon={<Users size={18} />} hint="On site now, of those registered" sparkline={sparkCounts} />
+          <KpiCard label="Active permits" value={s.activePermits} icon={<ShieldCheck size={18} />} tone={s.expiringPermits > 0 ? 'warning' : 'gold'} hint={`${s.pendingPermitApprovals} waiting for approval, ${s.expiringPermits} expiring`} />
+          <KpiCard label="Pending approvals" value={s.pendingApprovals} icon={<Clock3 size={18} />} tone={s.pendingApprovals > 0 ? 'info' : 'gold'} hint={`${plural(s.pendingVisitors, 'visitor pass', 'visitor passes')} waiting`} />
+          <KpiCard label="Open NCRs" value={s.openNcr} icon={<FileWarning size={18} />} tone={s.openNcr > 0 ? 'warning' : 'gold'} hint={`${s.pendingNcr} in progress, ${s.closedNcr} closed`} />
+          <KpiCard label="Incidents recorded" value={s.incidents} icon={<AlertTriangle size={18} />} tone={s.openIncidents > 0 ? 'warning' : 'gold'} hint={s.openIncidents > 0 ? `${s.openIncidents} still open` : 'None open'} />
+          <KpiCard label="Inspections completed" value={s.inspectionRate} suffix="%" icon={<ClipboardCheck size={18} />} progress={s.inspectionRate} progressTone={s.inspectionRate >= 80 ? 'success' : 'warning'} hint={`${s.inspectionsCompleted} of ${s.inspectionsTotal}`} />
+        </section>
       )}
 
-      {/* Dashboard toolbar */}
+      {/* Which charts to show, and the layout tools */}
       <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="hidden text-[10px] font-extrabold uppercase tracking-[0.15em] text-ink-3 sm:inline">Analytics views</span>
-          <SegmentedControl options={shownDomainOptions} value={domain} onChange={setDomain} className="flex-wrap" />
+        <h2 className="sr-only">Charts and lists</h2>
+        <div role="group" aria-label="Choose which charts to show" className="min-w-0">
+          <SegmentedControl options={shownDomainOptions} value={domain} onChange={setDomain} className="max-w-full flex-wrap" />
         </div>
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-2">
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="secondary" size="sm" icon={<Bookmark size={13} />}>Saved layouts{savedLayouts.length > 0 && <span className="ml-1 rounded-md bg-gold-soft px-1.5 py-0.5 font-mono text-[9.5px] font-bold text-gold">{savedLayouts.length}</span>}</Button>
+              <Button variant="secondary" icon={<Bookmark size={16} />}>Saved layouts{savedLayouts.length > 0 && <span className="tabular rounded-sm bg-surface-3 px-1.5 py-0.5 text-micro font-semibold leading-none text-ink-2">{savedLayouts.length}</span>}</Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-[260px]">
+            <DropdownMenuContent align="end" className="w-[280px]">
               <DropdownMenuLabel>Saved layouts</DropdownMenuLabel>
-              {savedLayouts.length === 0 && <div className="px-2.5 py-2 text-[11px] leading-relaxed text-ink-3">No saved layouts yet. Rearrange widgets in Customize mode and save the arrangement here.</div>}
+              {savedLayouts.length === 0 && <div className="px-2.5 py-2 text-label leading-relaxed text-ink-2">No saved layouts yet. Arrange the cards with “Customize dashboard”, then save the arrangement here.</div>}
               {savedLayouts.map((entry, index) => (
-                <div key={entry.name} className="flex items-center gap-1 pr-1">
-                  <DropdownMenuItem onSelect={() => applyLayout(normalizeLayout(entry.layout, activeDefaults))} className="flex-1"><LayoutGrid size={13} className="text-gold" /><span className="truncate">{entry.name}</span></DropdownMenuItem>
-                  <button type="button" onClick={() => { setSavedLayouts((current) => current.filter((_, i) => i !== index)); toast.toast({ title: `Layout “${entry.name}” deleted`, variant: 'info' }) }} className="grid size-7 shrink-0 place-items-center rounded-md text-ink-3 hover:bg-critical-soft hover:text-critical" aria-label={`Delete layout ${entry.name}`}><Trash2 size={12} /></button>
+                <div key={entry.name} className="flex items-center gap-1">
+                  <DropdownMenuItem onSelect={() => applyLayout(normalizeLayout(entry.layout, activeDefaults))} className="min-w-0 flex-1"><LayoutGrid size={16} className="shrink-0 text-ink-3" /><span className="truncate">{entry.name}</span></DropdownMenuItem>
+                  <IconButton label={`Delete layout ${entry.name}`} onClick={() => { setSavedLayouts((current) => current.filter((_, i) => i !== index)); toast.toast({ title: `Layout “${entry.name}” deleted`, variant: 'info' }) }}><Trash2 size={16} /></IconButton>
                 </div>
               ))}
               <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={() => { setLayoutName(''); setSaveOpen(true) }}><Save size={13} />Save current layout as…</DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => { applyLayout(activeDefaults, true); toast.toast({ title: 'Dashboard reset to default layout', variant: 'info' }) }}><RotateCcw size={13} />Reset to default</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => { setLayoutName(''); setSaveOpen(true) }}><Save size={16} className="text-ink-3" />Save this layout</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => { applyLayout(activeDefaults, true); toast.toast({ title: 'Dashboard reset to the standard layout', variant: 'info' }) }}><RotateCcw size={16} className="text-ink-3" />Reset to the standard layout</DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
-          <IconButton label="Refresh dashboard" onClick={() => { void dashboardQuery.refetch() }} className="border border-line bg-surface"><RefreshCw size={14} className={cn(dashboardQuery.isFetching && 'animate-spin')} /></IconButton>
-          <Button variant={editMode ? 'primary' : 'secondary'} size="sm" icon={editMode ? <CheckCircle2 size={13} /> : <Settings2 size={13} />} onClick={() => { setEditMode((current) => !current); if (editMode) setDomain('all') }}>{editMode ? 'Done customizing' : 'Customize dashboard'}</Button>
+          <IconButton label="Refresh dashboard" onClick={() => { void dashboardQuery.refetch() }} className="border border-line-strong bg-surface"><RefreshCw size={16} className={cn(dashboardQuery.isFetching && 'animate-spin')} /></IconButton>
+          <Button
+            variant="secondary"
+            aria-pressed={editMode}
+            className={cn(editMode && 'border-ink bg-ink text-surface hover:bg-ink')}
+            icon={editMode ? <Check size={16} /> : <Settings2 size={16} />}
+            onClick={() => { setEditMode((current) => !current); if (editMode) setDomain('all') }}
+          >
+            {editMode ? 'Done customizing' : 'Customize dashboard'}
+          </Button>
         </div>
       </div>
 
       {editMode && (
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-xl border border-gold-bright/25 bg-gold-soft px-3.5 py-2.5 text-[11.5px] text-ink-2 animate-fade-in">
-          <span className="inline-flex items-center gap-1.5 font-bold text-gold"><GripVertical size={14} />Customize mode</span>
-          <span>Drag the handle (or use arrows) to reorder widgets, widen or narrow them, or hide what you don’t need.</span>
-          <span className="ml-auto hidden items-center gap-1.5 text-[10.5px] text-ink-3 sm:inline"><Clock3 size={11} />Auto-saved · updated {formatDateTime(new Date().toISOString())}</span>
-        </div>
+        <InlineAlert tone="info" title="You are arranging the dashboard">
+          Drag a card by its handle, or use the arrows, to change the order. You can also make a card wider or hide it. Every change is saved as you make it.
+        </InlineAlert>
       )}
 
-      {/* Widget grid */}
+      {/* The cards */}
       {visibleItems.length === 0 && filteredOutItems.length === 0 && hiddenItems.length === 0 ? (
-        <div className="surface p-8"><EmptyState icon={<LayoutGrid size={22} />} title="All widgets are hidden" description="Turn on Customize dashboard and restore the widgets you want to see." action={<Button variant="primary" size="sm" icon={<RotateCcw size={13} />} onClick={() => applyLayout(activeDefaults)}>Reset layout</Button>} /></div>
+        <div className="surface"><EmptyState icon={<LayoutGrid size={28} strokeWidth={1.6} />} title="There are no cards to show" description="Reset the layout to bring the standard cards back." action={<Button variant="secondary" icon={<RotateCcw size={16} />} onClick={() => applyLayout(activeDefaults)}>Reset layout</Button>} /></div>
       ) : (
-        <section aria-label="Dashboard widgets" className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+        <section aria-label="Charts and lists" className="grid grid-cols-1 gap-4 xl:grid-cols-2">
           {visibleItems.map((item) => {
             const meta = widgetMeta[item.id]
             const spanClass = item.span === 2 ? 'xl:col-span-2' : ''
@@ -473,63 +463,61 @@ export function DashboardPage() {
             return (
               <div
                 key={item.id}
-                className={cn('min-w-0 rounded-[1.05rem] transition-all', spanClass, dragId === item.id && 'opacity-45', overId === item.id && dragId !== item.id && 'ring-2 ring-gold-bright ring-offset-2 ring-offset-canvas')}
+                className={cn('min-w-0 rounded-xl', spanClass, dragId === item.id && 'opacity-45', overId === item.id && dragId !== item.id && 'ring-2 ring-action ring-offset-2 ring-offset-canvas')}
                 onDragOver={(event) => { if (!dragRef.current) return; event.preventDefault(); if (overId !== item.id) setOverId(item.id) }}
                 onDrop={(event) => { event.preventDefault(); const source = dragRef.current; dragRef.current = null; setDragId(null); setOverId(null); if (source) reorderBefore(source, item.id) }}
               >
-                <div className="mb-1.5 flex flex-wrap items-center gap-1 rounded-xl border border-line bg-surface-2 px-2 py-1.5">
+                <div className="mb-2 flex flex-wrap items-center gap-1 rounded-lg border border-line bg-surface-2 px-1">
                   <span
                     draggable
                     onDragStart={(event) => { dragRef.current = item.id; setDragId(item.id); event.dataTransfer.effectAllowed = 'move'; try { event.dataTransfer.setData('text/plain', item.id) } catch { /* ignore */ } }}
                     onDragEnd={() => { dragRef.current = null; setDragId(null); setOverId(null) }}
-                    className="inline-flex cursor-grab items-center gap-1 rounded-md px-1.5 py-1 text-[10.5px] font-bold text-ink-2 hover:bg-surface-3 active:cursor-grabbing"
-                    title="Drag to reorder"
-                  ><GripVertical size={13} /><span className="max-w-[170px] truncate">{meta.title}</span></span>
-                  <span className="ml-auto flex items-center gap-0.5">
-                    <IconButton label={`Move ${meta.title} up`} disabled={visibleIndex <= 0} onClick={() => moveWidget(item.id, -1)} className="size-7 rounded-lg"><MoveUp size={13} /></IconButton>
-                    <IconButton label={`Move ${meta.title} down`} disabled={visibleIndex === -1 || visibleIndex >= visibleBefore.length - 1} onClick={() => moveWidget(item.id, 1)} className="size-7 rounded-lg"><MoveDown size={13} /></IconButton>
-                    <IconButton label={item.span === 2 ? `Narrow ${meta.title}` : `Widen ${meta.title}`} onClick={() => toggleSpan(item.id)} className="size-7 rounded-lg">{item.span === 2 ? <Minimize2 size={13} /> : <Maximize2 size={13} />}</IconButton>
-                    <IconButton label={`Hide ${meta.title}`} onClick={() => toggleHidden(item.id, true)} className="size-7 rounded-lg hover:bg-critical-soft hover:text-critical"><X size={13} /></IconButton>
+                    className="inline-flex min-h-10 min-w-0 flex-1 cursor-grab items-center gap-1.5 rounded-md px-2 text-label font-semibold text-ink-2 hover:bg-surface-3 active:cursor-grabbing"
+                    title="Drag to change the order"
+                  ><GripVertical size={16} className="shrink-0" /><span className="truncate">{meta.title}</span></span>
+                  <span className="flex items-center">
+                    <IconButton label={`Move ${meta.title} up`} disabled={visibleIndex <= 0} onClick={() => moveWidget(item.id, -1)}><MoveUp size={16} /></IconButton>
+                    <IconButton label={`Move ${meta.title} down`} disabled={visibleIndex === -1 || visibleIndex >= visibleBefore.length - 1} onClick={() => moveWidget(item.id, 1)}><MoveDown size={16} /></IconButton>
+                    <IconButton label={item.span === 2 ? `Make ${meta.title} narrower` : `Make ${meta.title} wider`} onClick={() => toggleSpan(item.id)} className="max-xl:hidden">{item.span === 2 ? <Minimize2 size={16} /> : <Maximize2 size={16} />}</IconButton>
+                    <IconButton label={`Hide ${meta.title}`} onClick={() => toggleHidden(item.id, true)}><X size={16} /></IconButton>
                   </span>
                 </div>
-                <div className="pointer-events-none select-none opacity-95">{renderWidget(item.id)}</div>
+                <div className="pointer-events-none select-none">{renderWidget(item.id)}</div>
               </div>
             )
           })}
           {hiddenItems.length > 0 && (
-            <div className="xl:col-span-2">
-              <div className="rounded-xl border border-dashed border-line bg-surface-2/50 p-3.5">
-                <div className="eyebrow mb-2">Hidden widgets · {hiddenItems.length}</div>
-                <div className="flex flex-wrap gap-1.5">
-                  {hiddenItems.map((item) => (
-                    <button key={item.id} type="button" onClick={() => toggleHidden(item.id, false)} className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[11.5px] font-semibold text-ink-2 transition-colors hover:border-gold-bright/40 hover:text-ink"><Eye size={12} />Restore {widgetMeta[item.id].title}</button>
-                  ))}
-                </div>
+            <div className="rounded-xl border border-line bg-surface-2 p-4 xl:col-span-2">
+              <h3 className="text-label font-semibold text-ink-2">{plural(hiddenItems.length, 'hidden card')}</h3>
+              <div className="mt-3 flex flex-wrap gap-2">
+                {hiddenItems.map((item) => (
+                  <Button key={item.id} variant="secondary" icon={<Eye size={16} />} onClick={() => toggleHidden(item.id, false)}>Show {widgetMeta[item.id].title}</Button>
+                ))}
               </div>
             </div>
           )}
         </section>
       )}
 
-      {editMode && domain !== 'all' && <p className="text-[11px] text-ink-3">Analytics widgets are filtered to “{domainOptions.find((option) => option.value === domain)?.label}”. Switch to “All analytics” to customize every widget.</p>}
+      {editMode && domain !== 'all' && <p className="max-w-[70ch] text-label text-ink-2">Only the “{domainOptions.find((option) => option.value === domain)?.label}” charts are showing. Choose “All charts” to arrange every card.</p>}
 
       <Dialog open={saveOpen} onOpenChange={setSaveOpen}>
         <DialogContent variant="center" className="max-w-md">
           <DialogHeader>
-            <DialogTitle>Save dashboard layout</DialogTitle>
-            <DialogDescription>Give this arrangement a name. Layouts are stored on this device for the current browser.</DialogDescription>
+            <DialogTitle>Save this layout</DialogTitle>
+            <DialogDescription>Give the arrangement a name. Layouts are kept in this browser on this device.</DialogDescription>
           </DialogHeader>
           <DialogBody>
             <label htmlFor="layout-name" className="label">Layout name</label>
-            <input id="layout-name" value={layoutName} onChange={(event) => setLayoutName(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); saveNamedLayout() } }} className="field" placeholder="e.g. Safety stand-up view" maxLength={40} autoFocus />
-            <div className="mt-3 flex flex-wrap gap-1.5 text-[10.5px] text-ink-2">
-              {layout.filter((item) => !item.hidden).slice(0, 6).map((item) => <span key={item.id} className="rounded-md border border-line bg-surface-2 px-2 py-1">{widgetMeta[item.id].title}{item.span === 2 ? ' · wide' : ''}</span>)}
-              {layout.filter((item) => !item.hidden).length > 6 && <span className="rounded-md px-1.5 py-1 text-ink-3">+{layout.filter((item) => !item.hidden).length - 6} more</span>}
+            <input id="layout-name" value={layoutName} onChange={(event) => setLayoutName(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); saveNamedLayout() } }} className="field" placeholder="For example: Morning safety meeting" maxLength={40} autoFocus />
+            <div className="mt-3 flex flex-wrap gap-1.5">
+              {layout.filter((item) => !item.hidden).slice(0, 6).map((item) => <Badge key={item.id} tone="neutral">{widgetMeta[item.id].title}{item.span === 2 ? ', wide' : ''}</Badge>)}
+              {layout.filter((item) => !item.hidden).length > 6 && <span className="px-1.5 py-0.5 text-meta text-ink-3">and {layout.filter((item) => !item.hidden).length - 6} more</span>}
             </div>
           </DialogBody>
           <DialogFooter>
-            <Button variant="ghost" size="sm" onClick={() => setSaveOpen(false)}>Cancel</Button>
-            <Button variant="primary" size="sm" disabled={!layoutName.trim()} onClick={saveNamedLayout} icon={<Save size={13} />}>Save layout</Button>
+            <Button variant="ghost" onClick={() => setSaveOpen(false)}>Cancel</Button>
+            <Button variant="primary" disabled={!layoutName.trim()} onClick={saveNamedLayout} icon={<Save size={16} />}>Save layout</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -537,56 +525,69 @@ export function DashboardPage() {
   )
 }
 
+const lookaheadTabs = {
+  certificates: { label: 'Certificates', empty: 'No certificates coming due', emptyHint: 'No equipment certificate is due or expiring.' },
+  inspections: { label: 'Inspections', empty: 'No inspections coming up', emptyHint: 'No open inspection is scheduled.' },
+  inductions: { label: 'Inductions', empty: 'No inductions coming up', emptyHint: 'No induction is scheduled.' },
+} as const
+type LookaheadTab = keyof typeof lookaheadTabs
+
 function LookaheadWidget({ d, onOpen }: { d: DashboardData; onOpen: (record: RecordRow) => void }) {
-  const [tab, setTab] = useState('certificates')
-  const lists: Record<string, RecordRow[]> = { certificates: d.expiringCertificates, inspections: d.upcomingInspections, inductions: d.upcomingInductions }
-  const rows = lists[tab] ?? []
-  const labels: Record<string, { name: string; empty: string }> = {
-    certificates: { name: 'Equipment certificates', empty: 'No equipment inspections due or expiring.' },
-    inspections: { name: 'Upcoming inspections', empty: 'No open inspections scheduled.' },
-    inductions: { name: 'Upcoming inductions', empty: 'No inductions scheduled.' },
-  }
+  const [tab, setTab] = useState<LookaheadTab>('certificates')
+  const lists: Record<LookaheadTab, RecordRow[]> = { certificates: d.expiringCertificates, inspections: d.upcomingInspections, inductions: d.upcomingInductions }
+  const rows = lists[tab]
   return (
-    <ChartCard
-      title="Look-ahead"
-      subtitle="Certificates, inspections and inductions coming due"
-      action={<Tabs size="sm" value={tab} onValueChange={setTab} tabs={[{ id: 'certificates', label: 'Certificates', count: d.expiringCertificates.length }, { id: 'inspections', label: 'Inspections', count: d.upcomingInspections.length }, { id: 'inductions', label: 'Inductions', count: d.upcomingInductions.length }]} />}
-      bodyClassName="px-0 pb-0 pt-1 sm:px-0"
-    >
+    <ChartCard title="Coming up" subtitle="Certificates, inspections and inductions that are due soon" bodyClassName="px-0 pb-0 pt-1 sm:px-0">
+      <Tabs
+        value={tab}
+        onValueChange={(next) => setTab(next as LookaheadTab)}
+        className="px-2 sm:px-3"
+        tabs={(Object.keys(lookaheadTabs) as LookaheadTab[]).map((key) => ({ id: key, label: lookaheadTabs[key].label, count: lists[key].length }))}
+      />
       {rows.length === 0 ? (
-        <EmptyState icon={<CheckCircle2 size={21} />} title={`${labels[tab].name} clear`} description={labels[tab].empty} className="py-8" />
+        <EmptyState icon={<Check size={28} strokeWidth={1.6} />} title={lookaheadTabs[tab].empty} description={lookaheadTabs[tab].emptyHint} className="py-8" />
       ) : (
         <ul className="divide-y divide-line-soft">
-          {rows.map((record) => (
-            <li key={record.id}>
-              <button type="button" onClick={() => onOpen(record)} className="group flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-surface-2 sm:px-5">
-                <span className={cn('grid size-8 shrink-0 place-items-center rounded-lg border', isDueSoon(record.date) ? 'border-warning/25 bg-warning-soft text-warning' : 'border-line bg-surface-2 text-ink-2')}><Clock3 size={14} /></span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[12.5px] font-bold text-ink">{record.name}</span>
-                  <span className="mt-0.5 block truncate text-[10.5px] text-ink-3">{isDocumentType(record.type) ? <><span className="font-mono font-semibold text-gold">{record.code}</span> · </> : null}{record.owner} · {record.location || record.module}</span>
-                </span>
-                <span className="shrink-0 text-right">
-                  <span className="block font-mono text-[11px] font-bold text-ink">{formatDate(record.date)}</span>
-                  <Badge tone={priorityTone(record.priority)} className="mt-1">{record.priority ?? record.status}</Badge>
-                </span>
-              </button>
-            </li>
-          ))}
+          {rows.map((record) => {
+            const overdue = isOverdue(record.date, record.status)
+            return (
+              <li key={record.id}>
+                <RowButton onClick={() => onOpen(record)}>
+                  <SignMark tone={overdue ? 'critical' : isDueSoon(record.date) ? 'warning' : 'neutral'} size={12} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-ui font-semibold text-ink">{record.name}</span>
+                    <span className="mt-0.5 flex flex-wrap items-center gap-x-3 text-label text-ink-2">
+                      <span>{record.owner}</span>
+                      <span>{record.location || record.module}</span>
+                      {isDocumentType(record.type) && <span className="tabular text-meta text-ink-3">{record.code}</span>}
+                    </span>
+                  </span>
+                  <span className="shrink-0 text-right">
+                    <span className="tabular block text-label font-semibold text-ink">{formatDate(record.date)}</span>
+                    <Badge tone={priorityTone(record.priority)} className="mt-1">{record.priority ?? record.status}</Badge>
+                  </span>
+                </RowButton>
+              </li>
+            )
+          })}
         </ul>
       )}
-      <div className="border-t border-line-soft px-4 py-2.5 sm:px-5"><div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10.5px] text-ink-3"><span>{d.kpis.projects} active project{d.kpis.projects === 1 ? '' : 's'}</span><span>·</span><span>{d.kpis.openObservations} open observation{d.kpis.openObservations === 1 ? '' : 's'}</span><span>·</span><span>{d.kpis.activePermits} active permit{d.kpis.activePermits === 1 ? '' : 's'}</span></div></div>
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-1 border-t border-line-soft px-4 py-3 text-label text-ink-2 sm:px-5">
+        <span>{plural(d.kpis.projects, 'active project')}</span>
+        <span>{plural(d.kpis.openObservations, 'open observation')}</span>
+        <span>{plural(d.kpis.activePermits, 'active permit')}</span>
+      </div>
     </ChartCard>
   )
 }
 
 function DashboardSkeleton() {
   return (
-    <div className="space-y-5">
-      <div className="h-[228px] rounded-[1.35rem] border border-line bg-surface skeleton" />
-      <KpiSkeleton count={8} />
+    <div className="space-y-6">
+      <Skeleton className="h-[272px] rounded-xl" />
+      <KpiSkeleton count={4} />
       <div className="grid gap-4 xl:grid-cols-2">
-        <div className="surface p-5 xl:col-span-2"><Skeleton className="h-4 w-40" /><Skeleton className="mt-4 h-[250px] w-full rounded-xl" /></div>
-        {[...Array(4)].map((_, index) => <div key={index} className="surface p-5"><Skeleton className="h-4 w-36" /><Skeleton className="mt-4 h-[220px] w-full rounded-xl" /></div>)}
+        {[...Array(4)].map((_, index) => <div key={index} className="surface p-5"><Skeleton className="h-4 w-36" /><Skeleton className="mt-4 h-[220px] w-full" /></div>)}
       </div>
     </div>
   )

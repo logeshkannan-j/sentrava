@@ -44,8 +44,8 @@ function cloudEnv(endpoint, extra = {}) {
 
 function baseEnv() {
   const env = {
-    ...process.env, ...BLANK_CLOUD_ENV, OLLAMA_MODEL: '', AGENT_PROVIDER: '', WHATSAPP_AGENT: '', WHATSAPP_WEBHOOK_PORT: '',
-    HOST: '', SENTRAVA_SERVE_APP: '', SENTRAVA_DEMO_SIGN_IN: '', SENTRAVA_WORKSPACE_FILE: 'none', DEEPSEEK_API_KEY: '', DEEPSEEK_MODEL: '', DEEPSEEK_BASE_URL: '',
+    ...process.env, ...BLANK_CLOUD_ENV, OLLAMA_MODEL: '', AGENT_PROVIDER: '', SENTRAVA_AI_BASE_URL: '', SENTRAVA_AI_MODEL: '', SENTRAVA_AI_API_KEY: '', SENTRAVA_AI_CHAT: '', WHATSAPP_AGENT: '', WHATSAPP_WEBHOOK_PORT: '',
+    HOST: '', SENTRAVA_SERVE_APP: '', SENTRAVA_DEMO_SIGN_IN: '', SENTRAVA_WORKSPACE_FILE: 'none', SENTRAVA_CLOUD_SYNC: 'false', SENTRAVA_ADMIN_PASSWORD: '', DEEPSEEK_API_KEY: '', DEEPSEEK_MODEL: '', DEEPSEEK_BASE_URL: '',
   }
   delete env.SENTRAVA_DEV_ROLE
   delete env.SENTRAVA_DEV_PROJECTS
@@ -707,4 +707,59 @@ test('server refuses to start with an explicit cloud driver and missing credenti
   const result = await runScript('server/index.mjs', [], { ...baseEnv(), SENTRAVA_STORAGE_DRIVER: 's3', SENTRAVA_S3_BUCKET: 'only-bucket-set', SENTRAVA_DB_PATH: join(tempDir, 'misconfigured.sqlite'), API_PORT: String(port) })
   assert.notEqual(result.status, 0)
   assert.match(`${result.stdout}${result.stderr}`, /SENTRAVA_S3_ENDPOINT, SENTRAVA_S3_ACCESS_KEY_ID, SENTRAVA_S3_SECRET_ACCESS_KEY/)
+})
+
+// ---------- Automatic database snapshots (hosts that wipe the disk on restart) ----------
+
+async function waitFor(check, timeoutMs, label = 'condition') {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    if (await check()) return
+    await new Promise((resolveWait) => setTimeout(resolveWait, 200))
+  }
+  throw new Error(`Timed out waiting for ${label}.`)
+}
+
+test('cloud sync uploads snapshots after changes and a fresh disk restores the newest one', async () => {
+  const sync = { SENTRAVA_CLOUD_SYNC: 'true', SENTRAVA_CLOUD_SYNC_SECONDS: '5', SENTRAVA_S3_PREFIX: 'sync-test' }
+  const snapshots = () => [...fakeS3.objects.keys()].filter((key) => key.startsWith('sync-test/backups/'))
+  // No snapshot yet: the first server starts a new database and uploads it straight away.
+  const first = await startServer('sync-first', { ...cloudEnv(fakeS3.endpoint, sync), SENTRAVA_BACKUP_DIR: join(tempDir, 'sync-first-backups') })
+  await waitFor(() => /no snapshot yet/.test(first.output()), 5000, 'the first-snapshot notice')
+  await waitFor(() => snapshots().length >= 1, 20000, 'the first snapshot')
+  const created = await api(first.baseUrl, '/api/legal-documents', { method: 'POST', body: { title: 'Synced site licence', category: 'Statutory Licence' } })
+  assert.equal(created.status, 201, JSON.stringify(created.data))
+  const before = snapshots().length
+  await waitFor(() => snapshots().length > before, 20000, 'a snapshot after the change')
+  first.stop()
+  await new Promise((resolveWait) => setTimeout(resolveWait, 300))
+
+  // A second server on an empty disk restores that snapshot, so the new document is still there.
+  const second = await startServer('sync-second', { ...cloudEnv(fakeS3.endpoint, sync), SENTRAVA_BACKUP_DIR: join(tempDir, 'sync-second-backups') })
+  await waitFor(() => /Restored the database from cloud snapshot/.test(second.output()), 5000, 'the restore notice')
+  const documents = await api(second.baseUrl, '/api/legal-documents')
+  assert.equal(documents.status, 200)
+  assert.ok(JSON.stringify(documents.data).includes('Synced site licence'))
+  // Nothing changed on the second server, so it does not upload again.
+  const settled = snapshots().length
+  await new Promise((resolveWait) => setTimeout(resolveWait, 6000))
+  assert.equal(snapshots().length, settled)
+  second.stop()
+})
+
+test('a fresh server refuses to start empty when the cloud snapshots cannot be read', async () => {
+  fakeS3.state.mode = 'down'
+  try {
+    const port = await freePort()
+    const dbPath = join(tempDir, 'sync-down.sqlite')
+    const result = await runScript('server/index.mjs', [], {
+      ...baseEnv(), ...cloudEnv(fakeS3.endpoint, { SENTRAVA_CLOUD_SYNC: 'true', SENTRAVA_S3_PREFIX: 'sync-down', SENTRAVA_S3_TIMEOUT_MS: '2000' }),
+      SENTRAVA_DB_PATH: dbPath, WHATSAPP_TUNNEL_INFO: join(tempDir, 'sync-down-tunnel.json'), API_PORT: String(port),
+    })
+    assert.notEqual(result.status, 0)
+    assert.match(`${result.stdout}${result.stderr}`, /will not start with an empty database/)
+    assert.equal(existsSync(dbPath), false)
+  } finally {
+    fakeS3.state.mode = 'ok'
+  }
 })

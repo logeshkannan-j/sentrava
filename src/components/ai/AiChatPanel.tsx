@@ -1,22 +1,686 @@
-import { useQueryClient } from '@tanstack/react-query'
-import {
-  ArrowUpRight, Check, CheckCircle2, FileText, Layers, Loader2, Mic, MicOff, Paperclip, RefreshCw, Send, ShieldAlert, Sparkles, Square, Volume2, VolumeX, X,
-} from 'lucide-react'
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Check, ChevronRight, Copy, FileText, Loader2, Mic, Paperclip, Pencil, Send, Square, Volume2, X } from 'lucide-react'
+import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
+import { aiLanguages, type AiLanguage } from '../../lib/ai-presets'
+import { createRecord, getAiBriefing, getAiStatus } from '../../lib/api'
 import { useApp } from '../../lib/app-context'
-import { savedPrompts, type AiLanguage } from '../../lib/ai-presets'
-import { createRecord } from '../../lib/api'
-import type { AiMessage, AiProposal, PromptAction, SourceRef } from '../../lib/types'
-import { cn, formatTime } from '../../lib/utils'
-import { BiggieBadge } from './BiggieBadge'
-import { Biggie3D } from './Biggie3D'
-import { pulseBiggieMood, setBiggieMood } from './biggie-mood'
-import { Button, IconButton } from '../ui/primitives'
-import { Tooltip } from '../ui/controls'
+import { useCopyToClipboard, useMediaQuery } from '../../lib/hooks'
+import { getNav } from '../../lib/navigation'
+import type { AiAsk, AiBriefing, AiMessage, AiProposal, AiReference, AiStatus, AiStep, CreateRecordInput, PromptAction, SourceRef } from '../../lib/types'
+import { cn, formatDate, formatTime, statusTone } from '../../lib/utils'
+import { Badge, Button, IconButton, SignMark } from '../ui/primitives'
+import { DetailGrid } from '../ui/tabs'
+import { InlineAlert, Skeleton } from '../ui/states'
 import { useToast } from '../ui/toast'
+import { BiggieBadge } from './BiggieBadge'
+import { pageSuggestions } from './biggie-tips'
 import type { useAiChat } from './use-ai-chat'
 
 type Chat = ReturnType<typeof useAiChat>
+type Ask = (prompt: string) => void
+
+// ---------------------------------------------------------------------------------------------------------
+// Words
+
+/** "pending_approval" → "Pending approval": record words as people say them. */
+function words(value?: string | null): string {
+  const text = String(value ?? '').replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim()
+  return text ? `${text[0].toUpperCase()}${text.slice(1)}` : ''
+}
+
+const STEP_WORD: Record<string, string> = {
+  records: 'Records', report: 'Report', guidance: 'Safety guidance', procedure: 'Procedure', checklist: 'Checklist', calculation: 'Worked out',
+}
+const REFERENCE_WORD: Record<string, string> = {
+  procedure: 'Procedure', checklist: 'Checklist', guidance: 'Safety guidance', report: 'Report',
+}
+
+/** The plain line that says which brain writes the answers. */
+function brainLine(status?: AiStatus): string {
+  const model = status && (status.engine === 'model' || (status.engine === undefined && status.configured))
+  if (model) return `Answers are written by ${status.label?.trim() || status.model}, from this site’s records.`
+  return 'Answers come from this site’s records and SENTRAVA’s safety knowledge.'
+}
+
+/** What went wrong with a message, in words for site staff, with what to do next. */
+function friendlyError(message: string): string {
+  if (/fetch|network|ECONN|unavailable|did not respond|timed? ?out|offline|server isn/i.test(message)) {
+    return 'SENTRAVA’s server could not be reached. Check your connection, then send it again.'
+  }
+  if (/\b(401|403)\b|sign in|signed in|session|not allowed|permission/i.test(message)) {
+    return 'Your sign-in may have ended. Sign in again, then send it again.'
+  }
+  return 'Something went wrong while the answer was being prepared. Send it again in a moment.'
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Formatting an answer: paragraphs, lists, bold, headings and small tables. Nothing from the answer is ever
+// treated as HTML.
+
+type Block =
+  | { kind: 'p'; text: string }
+  | { kind: 'h'; text: string }
+  | { kind: 'ul'; items: string[] }
+  | { kind: 'ol'; items: string[]; start: number }
+  | { kind: 'table'; head: string[]; rows: string[][] }
+
+const BULLET = /^\s*(?:•\s*|[-*–]\s+)(.+)$/
+const NUMBERED = /^\s*(\d{1,3})[.)]\s+(.+)$/
+const HEADING = /^\s*#{1,4}\s+(.+)$/
+const WHOLE_BOLD = /^\s*\*\*([^*]+)\*\*:?\s*$/
+const TABLE_ROW = /^\s*\|.*\|\s*$/
+const TABLE_RULE = /^\s*\|?(?:\s*:?-{2,}:?\s*\|)+\s*(?::?-{2,}:?\s*)?\|?\s*$/
+
+const splitRow = (line: string) => line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((cell) => cell.trim())
+
+function parseBlocks(content: string): Block[] {
+  const blocks: Block[] = []
+  const lines = content.replace(/\r\n?/g, '\n').split('\n')
+  let index = 0
+  while (index < lines.length) {
+    const line = lines[index]
+    if (!line.trim()) {
+      index += 1
+      continue
+    }
+    if (TABLE_ROW.test(line)) {
+      const rows: string[][] = []
+      while (index < lines.length && TABLE_ROW.test(lines[index])) {
+        if (!TABLE_RULE.test(lines[index])) rows.push(splitRow(lines[index]))
+        index += 1
+      }
+      if (rows.length) blocks.push({ kind: 'table', head: rows[0], rows: rows.slice(1) })
+      continue
+    }
+    if (BULLET.test(line) && !WHOLE_BOLD.test(line)) {
+      const items: string[] = []
+      let match: RegExpExecArray | null
+      while (index < lines.length && !WHOLE_BOLD.test(lines[index]) && (match = BULLET.exec(lines[index]))) {
+        items.push(match[1].trim())
+        index += 1
+      }
+      blocks.push({ kind: 'ul', items })
+      continue
+    }
+    const numbered = NUMBERED.exec(line)
+    if (numbered) {
+      const items: string[] = []
+      let match: RegExpExecArray | null
+      while (index < lines.length && (match = NUMBERED.exec(lines[index]))) {
+        items.push(match[2].trim())
+        index += 1
+      }
+      blocks.push({ kind: 'ol', items, start: Number(numbered[1]) || 1 })
+      continue
+    }
+    const heading = HEADING.exec(line) ?? WHOLE_BOLD.exec(line)
+    blocks.push(heading ? { kind: 'h', text: heading[1].trim() } : { kind: 'p', text: line.trim() })
+    index += 1
+  }
+  return blocks
+}
+
+/** A line of text with its **bold** parts. */
+function Inline({ text }: { text: string }) {
+  const parts = text.split(/(\*\*[^*]+\*\*)/g)
+  return (
+    <>
+      {parts.map((part, index) => (part.length > 4 && part.startsWith('**') && part.endsWith('**')
+        ? <strong key={index} className="font-semibold text-ink">{part.slice(2, -2)}</strong>
+        : <Fragment key={index}>{part}</Fragment>))}
+    </>
+  )
+}
+
+function RichText({ content }: { content: string }) {
+  const blocks = useMemo(() => parseBlocks(content), [content])
+  return (
+    <div className="max-w-[70ch] space-y-3 text-body leading-relaxed text-ink [overflow-wrap:anywhere]">
+      {blocks.map((block, index) => {
+        if (block.kind === 'h') return <p key={index} className="pt-1 font-semibold text-ink"><Inline text={block.text} /></p>
+        if (block.kind === 'p') return <p key={index}><Inline text={block.text} /></p>
+        if (block.kind === 'ul') {
+          return (
+            <ul key={index} className="space-y-1.5">
+              {block.items.map((item, itemIndex) => (
+                <li key={itemIndex} className="flex gap-2.5">
+                  <span className="mt-[0.8em] h-px w-2.5 shrink-0 bg-ink-3" aria-hidden="true" />
+                  <span className="min-w-0"><Inline text={item} /></span>
+                </li>
+              ))}
+            </ul>
+          )
+        }
+        if (block.kind === 'ol') {
+          return (
+            <ol key={index} start={block.start} className="list-decimal space-y-1.5 pl-6 marker:text-ink-2">
+              {block.items.map((item, itemIndex) => <li key={itemIndex} className="pl-1"><Inline text={item} /></li>)}
+            </ol>
+          )
+        }
+        return (
+          <div key={index} className="overflow-x-auto rounded-lg border border-line">
+            <table className="w-full border-collapse text-ui">
+              <thead className="bg-surface-2">
+                <tr>{block.head.map((cell, cellIndex) => <th key={cellIndex} scope="col" className="px-3 py-2 text-left text-meta font-semibold text-ink-2"><Inline text={cell} /></th>)}</tr>
+              </thead>
+              <tbody>
+                {block.rows.map((row, rowIndex) => (
+                  <tr key={rowIndex} className="border-t border-line-soft">
+                    {row.map((cell, cellIndex) => <td key={cellIndex} className="px-3 py-2 align-top text-ink"><Inline text={cell} /></td>)}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// What comes with an answer
+
+function normalizeSources(raw: unknown): SourceRef[] {
+  if (!Array.isArray(raw)) return []
+  return raw.map((item): SourceRef => {
+    if (typeof item === 'string') return { id: '', code: item, name: '', module: '', type: '', status: '' }
+    const source = (item && typeof item === 'object' ? item : {}) as Partial<SourceRef>
+    return { id: source.id ?? '', code: source.code ?? '', name: source.name ?? '', module: source.module ?? '', type: source.type ?? '', status: source.status ?? '', dueDate: source.dueDate }
+  }).filter((source) => source.code || source.name)
+}
+
+const listOf = <T,>(value: unknown): T[] => (Array.isArray(value) ? (value as T[]) : [])
+
+function Checked({ steps }: { steps: AiStep[] }) {
+  return (
+    <details className="group">
+      <summary className="-mx-2 flex min-h-10 w-fit cursor-pointer list-none items-center gap-1.5 rounded-lg px-2 text-label font-semibold text-ink-2 hover:bg-surface-2 hover:text-ink focus-visible:outline-2 focus-visible:outline-focus [&::-webkit-details-marker]:hidden">
+        <ChevronRight size={16} className="text-ink-3 transition-transform group-open:rotate-90 motion-reduce:transition-none" aria-hidden="true" />
+        What I checked
+        <span className="font-normal text-ink-3">{steps.length === 1 ? '1 step' : `${steps.length} steps`}</span>
+      </summary>
+      <ol className="mb-1 ml-2 mt-1 space-y-2 border-l border-line pl-4">
+        {steps.map((step, index) => (
+          <li key={index} className="text-label text-ink-2">
+            <span className="flex flex-wrap items-baseline gap-x-2">
+              <span className="font-semibold text-ink">{step.label}</span>
+              {STEP_WORD[step.kind] && <span className="text-meta text-ink-3">{STEP_WORD[step.kind]}</span>}
+            </span>
+            {step.detail && <span className="block">{step.detail}</span>}
+          </li>
+        ))}
+      </ol>
+    </details>
+  )
+}
+
+function From({ references }: { references: AiReference[] }) {
+  return (
+    <div>
+      <p className="text-label font-semibold text-ink-2">From</p>
+      <ul className="mt-1 space-y-1.5">
+        {references.map((reference, index) => (
+          <li key={`${reference.title}-${index}`} className="flex gap-2 text-label">
+            <FileText size={16} className="mt-0.5 shrink-0 text-ink-3" aria-hidden="true" />
+            <span className="min-w-0">
+              <span className="flex flex-wrap items-baseline gap-x-2">
+                <span className="text-ink">{reference.title}</span>
+                {REFERENCE_WORD[reference.kind] && <span className="text-meta text-ink-3">{REFERENCE_WORD[reference.kind]}</span>}
+              </span>
+              {reference.note && <span className="block text-ink-2">{reference.note}</span>}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+const RECORDS_SHOWN = 5
+
+function RecordsUsed({ sources, onOpen }: { sources: SourceRef[]; onOpen: (source: SourceRef) => void }) {
+  const [all, setAll] = useState(false)
+  const shown = all ? sources : sources.slice(0, RECORDS_SHOWN)
+  return (
+    <div>
+      <p className="text-label font-semibold text-ink-2">Records used</p>
+      <ul className="mt-1.5 divide-y divide-line-soft border-y border-line-soft">
+        {shown.map((source, index) => {
+          const row = (
+            <>
+              {source.code && <span className="tabular shrink-0 text-label font-semibold text-ink-2">{source.code}</span>}
+              <span className="min-w-0 flex-1 truncate text-ui text-ink">{source.name || source.code}</span>
+              {source.status && <Badge tone={statusTone(source.status)} className="shrink-0">{words(source.status)}</Badge>}
+              {source.id && <ChevronRight size={16} className="shrink-0 text-ink-3" aria-hidden="true" />}
+            </>
+          )
+          return (
+            <li key={`${source.id || source.code}-${index}`}>
+              {source.id ? (
+                <button
+                  type="button"
+                  onClick={() => onOpen(source)}
+                  className="flex min-h-11 w-full cursor-pointer items-center gap-3 px-1 py-2 text-left hover:bg-surface-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
+                >
+                  {row}
+                </button>
+              ) : (
+                <div className="flex min-h-11 items-center gap-3 px-1 py-2">{row}</div>
+              )}
+            </li>
+          )
+        })}
+      </ul>
+      {!all && sources.length > RECORDS_SHOWN && (
+        <Button variant="ghost" size="md" className="-ml-2 mt-1 px-2" onClick={() => setAll(true)}>
+          Show {sources.length - RECORDS_SHOWN} more
+        </Button>
+      )}
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// A drafted record: nothing is saved until the person presses "Save record".
+
+type DraftOutcome = { state: 'saved'; id: string; code: string; type: string; module: string } | { state: 'discarded' }
+const draftKey = (messageId: string) => `sentrava.biggie.draft:${messageId}`
+const PRIORITIES = ['Low', 'Medium', 'High', 'Critical']
+
+function readOutcome(messageId: string): DraftOutcome | null {
+  try {
+    const value = JSON.parse(window.localStorage.getItem(draftKey(messageId)) ?? 'null') as DraftOutcome | null
+    return value && (value.state === 'saved' || value.state === 'discarded') ? value : null
+  } catch {
+    return null
+  }
+}
+
+function writeOutcome(messageId: string, outcome: DraftOutcome) {
+  try {
+    window.localStorage.setItem(draftKey(messageId), JSON.stringify(outcome))
+  } catch {
+    /* storage unavailable: the card still shows the outcome until the page is reloaded */
+  }
+}
+
+function DraftCard({ messageId, proposal }: { messageId: string; proposal: AiProposal }) {
+  const { projectId, openRecord } = useApp()
+  const queryClient = useQueryClient()
+  const toast = useToast()
+  const fieldId = useId()
+  const [outcome, setOutcome] = useState<DraftOutcome | null>(() => readOutcome(messageId))
+  const [payload, setPayload] = useState<CreateRecordInput>(() => ({ ...proposal.payload }))
+  const [editing, setEditing] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const readOnly = projectId === 'all'
+  const complete = Boolean(payload.name.trim() && payload.owner.trim() && payload.date)
+
+  const change = (field: keyof CreateRecordInput) => (event: { target: { value: string } }) => {
+    const value = event.target.value
+    setPayload((current) => ({ ...current, [field]: value }))
+  }
+
+  const save = async () => {
+    if (readOnly || !complete) return
+    setSaving(true)
+    setError('')
+    try {
+      const { record } = await createRecord({ ...payload, name: payload.name.trim(), owner: payload.owner.trim() })
+      const next: DraftOutcome = { state: 'saved', id: record.id, code: record.code, type: record.type, module: record.module }
+      writeOutcome(messageId, next)
+      setOutcome(next)
+      setEditing(false)
+      toast.success('Record saved', `${record.code} is saved as a draft. Its approval steps still apply.`)
+      queryClient.invalidateQueries({ queryKey: ['records'] })
+      queryClient.invalidateQueries({ queryKey: ['dashboard', projectId] })
+      queryClient.invalidateQueries({ queryKey: ['overview', projectId] })
+      queryClient.invalidateQueries({ queryKey: ['audit', projectId] })
+    } catch (caught) {
+      setError(caught instanceof Error && caught.message ? caught.message : 'The record was not saved.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const discard = () => {
+    const next: DraftOutcome = { state: 'discarded' }
+    writeOutcome(messageId, next)
+    setOutcome(next)
+    setEditing(false)
+  }
+
+  if (outcome?.state === 'discarded') {
+    return <p className="text-label text-ink-3">Draft discarded. Nothing was saved.</p>
+  }
+
+  if (outcome?.state === 'saved') {
+    return (
+      <div className="flex flex-wrap items-center gap-3 rounded-lg bg-surface-2 px-4 py-3">
+        <SignMark tone="success" size={12} />
+        <span className="text-ui text-ink">Saved as <span className="tabular font-semibold">{outcome.code}</span></span>
+        <Button variant="secondary" size="md" className="ml-auto" onClick={() => openRecord({ id: outcome.id, type: outcome.type, module: outcome.module })}>
+          Open record
+        </Button>
+      </div>
+    )
+  }
+
+  return (
+    <section aria-label="Draft record" className="rounded-lg bg-surface-2 p-4">
+      <p className="text-label font-semibold text-ink-2">Draft record, not saved yet</p>
+      <p className="mt-1 font-display text-sub font-semibold leading-snug text-ink">{payload.name || 'Untitled'}</p>
+      <p className="text-label text-ink-2">{proposal.label}, {proposal.projectName}</p>
+
+      {editing ? (
+        <div className="mt-4 grid gap-3 sm:grid-cols-2">
+          <div className="sm:col-span-2">
+            <label htmlFor={`${fieldId}-name`} className="label">Title</label>
+            <input id={`${fieldId}-name`} className="field" value={payload.name} onChange={change('name')} />
+          </div>
+          <div>
+            <label htmlFor={`${fieldId}-owner`} className="label">Owner</label>
+            <input id={`${fieldId}-owner`} className="field" value={payload.owner} onChange={change('owner')} />
+          </div>
+          <div>
+            <label htmlFor={`${fieldId}-priority`} className="label">Priority</label>
+            <select id={`${fieldId}-priority`} className="field" value={payload.priority ?? 'Medium'} onChange={change('priority')}>
+              {PRIORITIES.map((item) => <option key={item} value={item}>{item}</option>)}
+            </select>
+          </div>
+          <div>
+            <label htmlFor={`${fieldId}-date`} className="label">Due date</label>
+            <input id={`${fieldId}-date`} type="date" className="field" value={payload.date} onChange={change('date')} />
+          </div>
+          <div>
+            <label htmlFor={`${fieldId}-location`} className="label">Location</label>
+            <input id={`${fieldId}-location`} className="field" value={payload.location ?? ''} onChange={change('location')} />
+          </div>
+          <div className="sm:col-span-2">
+            <label htmlFor={`${fieldId}-description`} className="label">Details</label>
+            <textarea id={`${fieldId}-description`} rows={3} className="field" value={payload.description ?? ''} onChange={change('description')} />
+          </div>
+        </div>
+      ) : (
+        <>
+          <DetailGrid
+            className="mt-4 gap-y-3"
+            items={[
+              { label: 'Type', value: words(payload.type) },
+              { label: 'Owner', value: payload.owner || '—' },
+              { label: 'Priority', value: payload.priority ?? 'Medium' },
+              { label: 'Due date', value: formatDate(payload.date) },
+              ...(payload.location ? [{ label: 'Location', value: payload.location }] : []),
+              { label: 'Status when saved', value: words(payload.status) },
+            ]}
+          />
+          {payload.description && <p className="mt-3 max-w-[70ch] text-ui text-ink-2">{payload.description}</p>}
+        </>
+      )}
+
+      {error && (
+        <div className="mt-4">
+          <InlineAlert tone="critical" title="The record was not saved">{friendlyError(error)}</InlineAlert>
+        </div>
+      )}
+      {readOnly && (
+        <p className="mt-4 text-label text-ink-2">To save it, choose one project at the top of the screen. All projects together can only be read.</p>
+      )}
+      {editing && !complete && <p className="mt-4 text-label text-ink-2">A title, an owner and a due date are needed to save it.</p>}
+
+      <div className="mt-4 flex flex-wrap gap-2">
+        <Button variant="primary" loading={saving} disabled={readOnly || !complete} onClick={() => void save()} icon={<Check size={16} aria-hidden="true" />}>
+          Save record
+        </Button>
+        <Button variant="secondary" onClick={() => setEditing((current) => !current)} icon={editing ? undefined : <Pencil size={16} aria-hidden="true" />}>
+          {editing ? 'Done' : 'Change'}
+        </Button>
+        <Button variant="ghost" onClick={discard}>Discard</Button>
+      </div>
+    </section>
+  )
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Reading an answer aloud
+
+function useSpeech(language: AiLanguage) {
+  const available = typeof window !== 'undefined' && 'speechSynthesis' in window
+  const [speakingId, setSpeakingId] = useState<string | null>(null)
+  useEffect(() => () => {
+    if (available) window.speechSynthesis.cancel()
+  }, [available])
+  const toggle = useCallback((message: AiMessage) => {
+    if (!available) return
+    const synth = window.speechSynthesis
+    synth.cancel()
+    if (speakingId === message.id) {
+      setSpeakingId(null)
+      return
+    }
+    const utterance = new SpeechSynthesisUtterance(message.content.replace(/[•*#|]/g, ' '))
+    const lang = String(message.meta?.language ?? language)
+    utterance.lang = lang === 'ta' ? 'ta-IN' : 'en-IN'
+    const done = () => setSpeakingId((current) => (current === message.id ? null : current))
+    utterance.onend = done
+    utterance.onerror = done
+    setSpeakingId(message.id)
+    synth.speak(utterance)
+  }, [available, language, speakingId])
+  return { available, speakingId, toggle }
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// One message
+
+function Answer({ message, isLast, sending, onAsk, onNavigate, onOpenRecord, copied, onCopy, speech }: {
+  message: AiMessage
+  isLast: boolean
+  sending: boolean
+  onAsk: Ask
+  onNavigate: (key: string) => void
+  onOpenRecord: (source: SourceRef) => void
+  copied: boolean
+  onCopy: (message: AiMessage) => void
+  speech: ReturnType<typeof useSpeech>
+}) {
+  const meta = message.meta ?? {}
+  const sources = normalizeSources(meta.sources)
+  const steps = listOf<AiStep>(meta.steps).filter((step) => step && step.label)
+  const references = listOf<AiReference>(meta.references).filter((reference) => reference && reference.title)
+  const actions = listOf<PromptAction>(meta.suggestedActions).filter((action) => action && action.label)
+  const proposal = meta.proposal && typeof meta.proposal === 'object' && (meta.proposal as AiProposal).payload ? (meta.proposal as AiProposal) : null
+  const ask = meta.ask && typeof meta.ask === 'object' && (meta.ask as AiAsk).question ? (meta.ask as AiAsk) : null
+  const options = listOf<string>(ask?.options).filter((option) => typeof option === 'string' && option.trim())
+  const speaking = speech.speakingId === message.id
+
+  return (
+    <article aria-label={`Biggie’s answer, ${formatTime(message.createdAt)}`} className="min-w-0">
+      <div className="mb-2 flex items-center gap-2.5">
+        <BiggieBadge size={28} />
+        <span className="text-label font-semibold text-ink">Biggie</span>
+        <span className="text-meta text-ink-3">{formatTime(message.createdAt)}</span>
+      </div>
+      <RichText content={message.content} />
+
+      <div className="mt-4 max-w-[70ch] space-y-4 empty:hidden">
+        {ask && isLast && (
+          <div>
+            {!message.content.includes(ask.question) && <p className="text-body font-semibold text-ink">{ask.question}</p>}
+            {options.length > 0 && (
+              <div className="mt-2 flex flex-wrap gap-2">
+                {options.map((option) => (
+                  <Button key={option} variant="secondary" size="md" disabled={sending} onClick={() => onAsk(option)}>{option}</Button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+        {proposal && <DraftCard messageId={message.id} proposal={proposal} />}
+        {sources.length > 0 && <RecordsUsed sources={sources} onOpen={onOpenRecord} />}
+        {references.length > 0 && <From references={references} />}
+        {steps.length > 0 && <Checked steps={steps} />}
+        {actions.length > 0 && (
+          <div className="flex flex-wrap gap-2">
+            {actions.map((action, index) => (
+              <Button
+                key={`${action.label}-${index}`}
+                variant="secondary"
+                size="md"
+                disabled={sending && action.action !== 'navigate'}
+                onClick={() => (action.action === 'navigate' && action.target ? onNavigate(action.target) : onAsk(action.prompt ?? action.label))}
+              >
+                {action.label}
+              </Button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="-ml-2.5 mt-2 flex items-center gap-1">
+        <IconButton label={copied ? 'Answer copied' : 'Copy answer'} onClick={() => onCopy(message)}>
+          {copied ? <Check size={16} aria-hidden="true" /> : <Copy size={16} aria-hidden="true" />}
+        </IconButton>
+        {speech.available && (
+          <IconButton label={speaking ? 'Stop reading' : 'Read aloud'} aria-pressed={speaking} active={speaking} onClick={() => speech.toggle(message)}>
+            {speaking ? <Square size={14} aria-hidden="true" /> : <Volume2 size={16} aria-hidden="true" />}
+          </IconButton>
+        )}
+      </div>
+    </article>
+  )
+}
+
+function Question({ message }: { message: AiMessage }) {
+  return (
+    <div className="flex flex-col items-end">
+      <div className="max-w-[85%] whitespace-pre-wrap rounded-lg bg-surface-3 px-4 py-2.5 text-body leading-relaxed text-ink [overflow-wrap:anywhere] sm:max-w-[75%]">
+        {message.content}
+      </div>
+      <span className="mt-1 text-meta text-ink-3">{formatTime(message.createdAt)}</span>
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Before the first message: the briefing, or questions for the page the person is on
+
+function SuggestionRow({ label, onClick, disabled }: { label: string; onClick: () => void; disabled?: boolean }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      className="flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-lg border border-line bg-surface px-3 py-2 text-left text-ui text-ink hover:border-line-strong hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-default disabled:opacity-50"
+    >
+      <span className="min-w-0 flex-1">{label}</span>
+      <ChevronRight size={16} className="shrink-0 text-ink-3" aria-hidden="true" />
+    </button>
+  )
+}
+
+function Briefing({ briefing, sending, onAsk, onNavigate }: { briefing: AiBriefing; sending: boolean; onAsk: Ask; onNavigate: (key: string) => void }) {
+  const items = listOf<AiBriefing['items'][number]>(briefing.items).filter((item) => item && item.title).slice(0, 6)
+  const questions = listOf<string>(briefing.questions).filter((question) => typeof question === 'string' && question.trim()).slice(0, 4)
+  return (
+    <section aria-label="Today’s briefing" className="mt-6 first:mt-0">
+      <h3 className="max-w-[70ch] font-display text-title font-semibold leading-snug text-ink">{briefing.headline}</h3>
+      {items.length > 0 && (
+        <ul className="mt-3 divide-y divide-line-soft border-y border-line-soft">
+          {items.map((item, index) => (
+            <li key={`${item.title}-${index}`} className="flex flex-wrap items-start gap-x-3 gap-y-2 py-3">
+              <SignMark tone={item.tone} size={12} className="mt-1.5" />
+              <div className="min-w-0 flex-1 basis-56">
+                <p className="text-ui font-semibold text-ink">{item.title}</p>
+                {item.detail && <p className="text-label text-ink-2">{item.detail}</p>}
+              </div>
+              {item.action && (
+                <Button
+                  variant="secondary"
+                  size="md"
+                  className="ml-6 sm:ml-0"
+                  disabled={sending && item.action.action !== 'navigate'}
+                  onClick={() => {
+                    const action = item.action as PromptAction
+                    if (action.action === 'navigate' && action.target) onNavigate(action.target)
+                    else onAsk(action.prompt ?? action.label)
+                  }}
+                >
+                  {item.action.label}
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {questions.length > 0 && (
+        <>
+          <p className="mt-6 text-label font-semibold text-ink-2">You can also ask</p>
+          <div className="mt-2 grid gap-2">
+            {questions.map((question) => <SuggestionRow key={question} label={question} disabled={sending} onClick={() => onAsk(question)} />)}
+          </div>
+        </>
+      )}
+    </section>
+  )
+}
+
+function Welcome({ compact, sending, onAsk, onNavigate, hint }: { compact: boolean; sending: boolean; onAsk: Ask; onNavigate: (key: string) => void; hint?: ReactNode }) {
+  const { projectId, activeNav } = useApp()
+  const briefingQuery = useQuery({
+    queryKey: ['ai-briefing', projectId, activeNav],
+    queryFn: ({ signal }) => getAiBriefing(activeNav, signal),
+    retry: false,
+    staleTime: 60_000,
+  })
+  const page = getNav(activeNav)
+  const suggestions = pageSuggestions({ key: page.key, label: page.label, kind: page.kind, group: page.group }, null, compact ? 4 : 5)
+  const briefing = briefingQuery.data
+  const hasBriefing = Boolean(briefing?.headline)
+
+  return (
+    <div className="mx-auto w-full max-w-3xl">
+      {/* The drawer's header already names Biggie, so only the full page shows who is answering. */}
+      {!compact && (
+        <div className="mb-1 flex items-center gap-3">
+          <BiggieBadge size={44} />
+          <div className="min-w-0">
+            <p className="font-display text-sub font-semibold leading-tight text-ink">Biggie</p>
+            <p className="text-label text-ink-2">Site safety assistant</p>
+          </div>
+        </div>
+      )}
+
+      {briefingQuery.isLoading ? (
+        <div className="mt-6 space-y-3 first:mt-0" aria-label="Loading today’s briefing">
+          <Skeleton className="h-6 w-2/3" />
+          <Skeleton className="h-12 w-full" />
+          <Skeleton className="h-12 w-full" />
+          <Skeleton className="h-12 w-5/6" />
+        </div>
+      ) : hasBriefing && briefing ? (
+        <Briefing briefing={briefing} sending={sending} onAsk={onAsk} onNavigate={onNavigate} />
+      ) : (
+        <div className="mt-5 first:mt-0">
+          <p className="max-w-[60ch] text-body leading-relaxed text-ink-2">
+            Ask about this page or anything on site, in English, தமிழ் or Tanglish. I answer from the site’s records and show what I checked.
+          </p>
+          <p className="mt-6 text-label font-semibold text-ink-2">{page.key === 'ai' || page.key === 'dashboard' ? 'You could ask' : `For ${page.label}`}</p>
+          <div className="mt-2 grid gap-2">
+            {suggestions.map((item) => <SuggestionRow key={item.label} label={item.label} disabled={sending} onClick={() => onAsk(item.prompt)} />)}
+          </div>
+        </div>
+      )}
+      {hint}
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Writing a message
 
 interface SpeechRecognitionLike {
   lang: string
@@ -35,247 +699,71 @@ function getRecognitionCtor(): (new () => SpeechRecognitionLike) | null {
   return scope.SpeechRecognition ?? scope.webkitSpeechRecognition ?? null
 }
 
-function RichText({ content }: { content: string }) {
-  const lines = content.split('\n')
-  const blocks: ReactNode[] = []
-  let bullets: string[] = []
-  const flush = (key: string) => {
-    if (!bullets.length) return
-    blocks.push(
-      <ul key={key} className="my-1.5 space-y-1">
-        {bullets.map((item, index) => (
-          <li key={index} className="flex gap-2 text-[12.5px] leading-relaxed text-ink">
-            <span className="mt-[7px] size-1.5 shrink-0 rounded-full bg-gold-bright" aria-hidden="true" />
-            <span className="min-w-0 break-words">{item}</span>
-          </li>
-        ))}
-      </ul>,
-    )
-    bullets = []
-  }
-  lines.forEach((raw, index) => {
-    const line = raw.trimEnd()
-    const trimmed = line.trim()
-    if (trimmed.startsWith('•') || trimmed.startsWith('- ')) {
-      bullets.push(trimmed.replace(/^[•-]\s*/, ''))
-      return
-    }
-    flush(`list-${index}`)
-    if (!trimmed) return
-    const boldMatch = trimmed.match(/^\*\*(.+?)\*\*$/)
-    if (boldMatch) {
-      blocks.push(<p key={index} className="mt-2 text-[12px] font-extrabold uppercase tracking-[0.08em] text-ink-3">{boldMatch[1]}</p>)
-      return
-    }
-    blocks.push(<p key={index} className="my-1 text-[12.5px] leading-relaxed text-ink first:mt-0 break-words">{trimmed}</p>)
-  })
-  flush('list-final')
-  return <div>{blocks}</div>
-}
+interface Attachment { id: string; name: string; content: string }
 
-function normalizeSources(raw: unknown): Array<SourceRef & { raw?: string }> {
-  if (!Array.isArray(raw)) return []
-  return raw.map((item, index) => {
-    if (typeof item === 'string') return { id: '', code: item, name: '', module: '', type: '', status: '', raw: item, key: `s-${index}` } as SourceRef & { raw?: string }
-    if (item && typeof item === 'object') {
-      const source = item as Partial<SourceRef>
-      return { id: source.id ?? '', code: source.code ?? '', name: source.name ?? '', module: source.module ?? '', type: source.type ?? '', status: source.status ?? '', dueDate: source.dueDate }
-    }
-    return { id: '', code: '', name: '', module: '', type: '', status: '' }
-  }).filter((source) => source.code || source.name)
-}
+const ATTACH_TYPES = '.txt,.md,.csv,.json,.log,text/plain,text/csv,text/markdown'
+const MAX_ATTACHMENTS = 4
+const MAX_ATTACH_BYTES = 4 * 1024 * 1024
 
-function ProposalCard({ proposal }: { proposal: AiProposal }) {
-  const { projectId, openRecord } = useApp()
-  const queryClient = useQueryClient()
+function Composer({ chat, text, setText, onSubmit, autoFocus, compact, status }: {
+  chat: Chat
+  text: string
+  setText: (value: string | ((current: string) => string)) => void
+  onSubmit: (message: string, restore: () => void) => void
+  autoFocus: boolean
+  compact: boolean
+  status?: AiStatus
+}) {
+  const { aiFocus } = useApp()
   const toast = useToast()
-  const [status, setStatus] = useState<'idle' | 'creating' | 'created' | 'error'>('idle')
-  const [created, setCreated] = useState<{ id: string; code: string; type: string; module: string; name: string } | null>(null)
-  const [error, setError] = useState('')
-  const payload = proposal.payload
-  const readOnlyScope = projectId === 'all'
-
-  const confirm = async () => {
-    if (readOnlyScope) { toast.toast({ title: 'Select a specific project first', description: 'Portfolio scope is read-only. Choose a project, then ask Biggie again or create manually.', variant: 'warning' }); return }
-    setStatus('creating'); setError('')
-    try {
-      const response = await createRecord(payload)
-      setCreated({ id: response.record.id, code: response.record.code, type: response.record.type, module: response.record.module, name: response.record.name })
-      setStatus('created')
-      pulseBiggieMood('salute', 2200)
-      toast.success(`${response.record.code} created`, `${response.record.name} saved as a draft record. Workflow checks still apply.`)
-      queryClient.invalidateQueries({ queryKey: ['records'] })
-      queryClient.invalidateQueries({ queryKey: ['dashboard', projectId] })
-      queryClient.invalidateQueries({ queryKey: ['overview', projectId] })
-      queryClient.invalidateQueries({ queryKey: ['audit', projectId] })
-    } catch (caught) {
-      setStatus('error'); setError((caught as Error).message)
-    }
-  }
-
-  return (
-    <div className="mt-3 overflow-hidden rounded-xl border border-gold-bright/30 bg-gradient-to-br from-gold-soft to-transparent">
-      <div className="flex items-start gap-2.5 border-b border-gold-bright/20 px-3.5 py-2.5">
-        <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-gold-bright text-[#101827]"><ShieldAlert size={14} /></span>
-        <div className="min-w-0">
-          <div className="text-[11px] font-extrabold uppercase tracking-[0.1em] text-gold">Approval required · nothing saved yet</div>
-          <div className="mt-0.5 text-[12px] font-semibold text-ink">{proposal.label} · {proposal.projectName}</div>
-        </div>
-      </div>
-      <div className="grid grid-cols-2 gap-x-4 gap-y-2 px-3.5 py-3">
-        {[['Type', payload.type.replace(/_/g, ' ')], ['Reference', payload.code], ['Owner', payload.owner], ['Priority', payload.priority ?? 'Medium'], ['Due date', payload.date], ['Status on save', payload.status]].map(([label, value]) => (
-          <div key={label} className="min-w-0">
-            <div className="text-[9px] font-extrabold uppercase tracking-[0.13em] text-ink-3">{label}</div>
-            <div className="truncate text-[12px] font-semibold capitalize text-ink">{value}</div>
-          </div>
-        ))}
-        <div className="col-span-2 min-w-0">
-          <div className="text-[9px] font-extrabold uppercase tracking-[0.13em] text-ink-3">Title</div>
-          <div className="text-[12.5px] font-semibold text-ink">{payload.name}</div>
-        </div>
-      </div>
-      {status === 'error' && <div className="mx-3.5 mb-2.5 rounded-lg border border-critical/25 bg-critical-soft px-3 py-2 text-[11.5px] text-critical" role="alert">{error}</div>}
-      <div className="flex flex-wrap items-center gap-2 border-t border-gold-bright/20 bg-surface/40 px-3.5 py-2.5">
-        {status === 'created' && created ? (
-          <>
-            <span className="inline-flex items-center gap-1.5 text-[11.5px] font-bold text-success"><CheckCircle2 size={14} /> {created.code} saved</span>
-            <Button size="sm" variant="secondary" className="ml-auto" icon={<ArrowUpRight size={13} />} onClick={() => openRecord({ id: created.id, type: created.type, module: created.module })}>Open record</Button>
-          </>
-        ) : (
-          <>
-            <Button size="sm" variant="primary" loading={status === 'creating'} disabled={readOnlyScope} onClick={confirm} icon={<Check size={13} strokeWidth={2.6} />}>Confirm &amp; create draft</Button>
-            <span className="text-[10.5px] text-ink-3">{readOnlyScope ? 'Select a project to enable' : 'You can edit details after creation'}</span>
-          </>
-        )}
-      </div>
-    </div>
-  )
-}
-
-function MessageRow({ message, onPrompt, onNavigate, onSourceClick }: { message: AiMessage; onPrompt: (prompt: string) => void; onNavigate: (key: string) => void; onSourceClick: (source: SourceRef) => void }) {
-  const meta = message.meta ?? {}
-  const sources = normalizeSources(meta.sources)
-  const actions: PromptAction[] = Array.isArray(meta.suggestedActions) ? meta.suggestedActions : []
-  const proposal = meta.proposal as AiProposal | undefined
-  const provider = String(meta.provider ?? '')
-  const providerLabel = provider === 'deepseek' ? 'DeepSeek · record-grounded' : provider === 'local' ? 'Local engine · record-grounded' : 'Live project data'
-
-  const isUser = message.role === 'user'
-
-  if (isUser) {
-    return (
-      <div className="flex justify-end animate-fade-up">
-        <div className="max-w-[88%] sm:max-w-[78%]">
-          <div className="rounded-2xl rounded-br-md bg-[linear-gradient(135deg,#2F659D,#4C86C5)] px-4 py-2.5 text-[12.5px] leading-relaxed text-white shadow-[0_10px_24px_-16px_rgba(47,101,157,.65)]">
-            <div className="whitespace-pre-wrap break-words">{message.content}</div>
-          </div>
-          <div className="mt-1 pr-1 text-right text-[9.5px] font-medium text-ink-3">{formatTime(message.createdAt)}</div>
-        </div>
-      </div>
-    )
-  }
-
-  return (
-    <div className="flex gap-2.5 animate-fade-up sm:gap-3">
-      <BiggieBadge size={31} className="mt-0.5" />
-      <div className="min-w-0 flex-1">
-        <div className="mb-1 flex flex-wrap items-center gap-2">
-          <span className="font-display text-[12px] font-bold tracking-tight text-ink">Biggie</span>
-          <span className="rounded-md bg-surface-3 px-1.5 py-0.5 text-[8.5px] font-extrabold uppercase tracking-[0.12em] text-ink-3">{providerLabel}</span>
-          <span className="text-[9.5px] text-ink-3">{formatTime(message.createdAt)}</span>
-        </div>
-        <div className="rounded-2xl rounded-tl-md border border-line bg-surface-2/70 px-3.5 py-3 sm:px-4">
-          <RichText content={message.content} />
-          {sources.length > 0 && (
-            <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-line-soft pt-2.5">
-              <span className="mr-0.5 text-[9.5px] font-extrabold uppercase tracking-[0.12em] text-ink-3">Sources</span>
-              {sources.map((source, index) => source.id ? (
-                <button key={`${source.code}-${index}`} type="button" onClick={() => onSourceClick(source)} className="inline-flex items-center gap-1 rounded-lg border border-line bg-surface px-2 py-1 font-mono text-[10px] font-semibold text-ink-2 transition-colors hover:border-gold-bright/40 hover:text-gold" title={`Open ${source.name || source.code}${source.status ? ` · ${source.status}` : ''}`}>
-                  {source.code}<ArrowUpRight size={10} />
-                </button>
-              ) : (
-                <span key={`${source.code}-${index}`} className="inline-flex items-center rounded-lg border border-line bg-surface px-2 py-1 font-mono text-[10px] font-semibold text-ink-2">{source.code}</span>
-              ))}
-            </div>
-          )}
-          {proposal && <ProposalCard proposal={proposal} />}
-          {actions.length > 0 && (
-            <div className="mt-3 flex flex-wrap gap-1.5">
-              {actions.map((action, index) => (
-                <button
-                  key={`${action.label}-${index}`}
-                  type="button"
-                  onClick={() => action.action === 'navigate' && action.target ? onNavigate(action.target) : onPrompt(action.prompt ?? action.label)}
-                  className="inline-flex items-center gap-1 rounded-full border border-gold-bright/25 bg-gold-soft px-2.5 py-1 text-[11px] font-bold text-gold transition-colors hover:border-gold-bright/50 hover:bg-gold-soft/80"
-                >
-                  {action.label}<ArrowUpRight size={11} />
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
-    </div>
-  )
-}
-
-interface Attachment { id: string; name: string; kind: 'image' | 'text'; preview?: string; content?: string; size: number }
-
-function Composer({ chat, onSent, autoFocus, compact }: { chat: Chat; onSent?: () => void; autoFocus?: boolean; compact?: boolean }) {
-  const { projectId, projects, aiFocus } = useApp()
-  const toast = useToast()
-  const [text, setText] = useState('')
+  const fieldId = useId()
   const [attachments, setAttachments] = useState<Attachment[]>([])
   const [listening, setListening] = useState(false)
-  const [speakOn, setSpeakOn] = useState(false)
-  const [speaking, setSpeaking] = useState(false)
   const recognition = useRef<SpeechRecognitionLike | null>(null)
-  const spokenId = useRef<string | null>(null)
-  const textarea = useRef<HTMLTextAreaElement>(null)
+  const field = useRef<HTMLTextAreaElement>(null)
   const fileInput = useRef<HTMLInputElement>(null)
-  const activeProject = projects.find((project) => project.id === projectId)
+  const micSupported = getRecognitionCtor() !== null
+  const touch = useMediaQuery('(pointer: coarse)')
 
+  // On a touch screen the on-screen keyboard would cover half of the chat, so there it opens only when asked.
   useEffect(() => {
-    if (autoFocus) textarea.current?.focus()
-  }, [autoFocus])
+    if (autoFocus && !touch) field.current?.focus({ preventScroll: true })
+  }, [autoFocus, touch])
 
+  // The field grows with what is typed, up to a few lines, then scrolls. Empty, it is one line high.
   useEffect(() => {
-    const node = textarea.current
+    const node = field.current
     if (!node) return
     node.style.height = 'auto'
-    node.style.height = `${Math.min(160, node.scrollHeight)}px`
+    node.style.height = text ? `${Math.min(168, node.scrollHeight + 2)}px` : ''
   }, [text])
 
-  useEffect(() => () => {
-    recognition.current?.stop()
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) window.speechSynthesis.cancel()
-    setBiggieMood('idle')
-  }, [])
+  useEffect(() => () => recognition.current?.stop(), [])
 
-  useEffect(() => {
-    if (listening) setBiggieMood('listen')
-    else if (speaking) setBiggieMood('talk')
-    else if (chat.sending) setBiggieMood('think')
-    else setBiggieMood('idle')
-  }, [listening, speaking, chat.sending])
-
-  const toggleVoiceInput = () => {
-    if (listening) { recognition.current?.stop(); setListening(false); return }
-    const Ctor = getRecognitionCtor()
-    if (!Ctor) { toast.toast({ title: 'Voice input is not available in this browser', description: 'Chrome or Edge supports on-device speech recognition. You can keep typing instead.', variant: 'info' }); return }
+  const toggleMic = () => {
+    if (listening) {
+      recognition.current?.stop()
+      setListening(false)
+      return
+    }
+    const Recognition = getRecognitionCtor()
+    if (!Recognition) return
     try {
-      const instance = new Ctor()
+      const instance = new Recognition()
       instance.lang = chat.language === 'ta' ? 'ta-IN' : 'en-IN'
       instance.interimResults = false
       instance.continuous = false
       instance.onresult = (event) => {
         const transcript = event.results?.[0]?.[0]?.transcript ?? ''
-        if (transcript) setText((current) => (current ? `${current} ${transcript}` : transcript))
+        if (transcript) setText((current) => (current.trim() ? `${current.trimEnd()} ${transcript}` : transcript))
       }
       instance.onerror = (event) => {
         setListening(false)
-        if (event.error === 'not-allowed' || event.error === 'service-not-allowed') toast.toast({ title: 'Microphone permission blocked', description: 'Allow microphone access in the browser, or type your question.', variant: 'warning' })
-        else if (event.error !== 'aborted' && event.error !== 'no-speech') toast.toast({ title: 'Voice input stopped', description: 'We could not capture speech. Please try again or type your message.', variant: 'info' })
+        if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+          toast.toast({ title: 'The microphone is blocked', description: 'Allow the microphone for this site in the browser, or type your question.', variant: 'warning' })
+        } else if (event.error !== 'aborted' && event.error !== 'no-speech') {
+          toast.toast({ title: 'Your voice was not picked up', description: 'Try again closer to the microphone, or type your question.', variant: 'info' })
+        }
       }
       instance.onend = () => setListening(false)
       recognition.current = instance
@@ -283,167 +771,127 @@ function Composer({ chat, onSent, autoFocus, compact }: { chat: Chat; onSent?: (
       setListening(true)
     } catch {
       setListening(false)
-      toast.toast({ title: 'Voice input could not start', description: 'Check microphone permissions and try again.', variant: 'warning' })
+      toast.toast({ title: 'The microphone could not start', description: 'Check that the browser may use the microphone, then try again.', variant: 'warning' })
     }
   }
-
-  const speak = useCallback((message: AiMessage) => {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return
-    if (window.speechSynthesis.speaking) { window.speechSynthesis.cancel(); setSpeaking(false); return }
-    const utterance = new SpeechSynthesisUtterance(message.content.replace(/[•*#]/g, ' '))
-    const lang = (message.meta?.language as string) || chat.language
-    utterance.lang = lang === 'ta' ? 'ta-IN' : 'en-IN'
-    utterance.rate = 1
-    utterance.onend = () => setSpeaking(false)
-    utterance.onerror = () => setSpeaking(false)
-    setSpeaking(true)
-    window.speechSynthesis.speak(utterance)
-  }, [chat.language])
-
-  const toggleSpeak = () => {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) { toast.toast({ title: 'Voice output is not supported here', description: 'Your browser does not expose speech synthesis. Replies stay readable as text.', variant: 'info' }); return }
-    setSpeakOn((current) => {
-      if (current) { window.speechSynthesis.cancel(); setSpeaking(false); spokenId.current = null; return false }
-      const last = [...chat.messages].reverse().find((message) => message.role === 'assistant')
-      spokenId.current = last?.id ?? null
-      return true
-    })
-  }
-
-  useEffect(() => {
-    if (!speakOn || chat.sending) return
-    const last = chat.messages[chat.messages.length - 1]
-    if (last?.role === 'assistant' && spokenId.current !== last.id) {
-      spokenId.current = last.id
-      speak(last)
-    }
-  }, [chat.messages, chat.sending, speakOn, speak])
 
   const onFiles = async (files: FileList | null) => {
     if (!files?.length) return
     const next: Attachment[] = []
-    for (const file of Array.from(files).slice(0, 4)) {
-      if (file.size > 4 * 1024 * 1024) { toast.toast({ title: `${file.name} is larger than 4 MB`, description: 'Choose a smaller file for local analysis.', variant: 'warning' }); continue }
-      const isImage = file.type.startsWith('image/')
+    for (const file of Array.from(files).slice(0, MAX_ATTACHMENTS)) {
       const isText = /^(text\/|application\/json)/.test(file.type) || /\.(txt|md|csv|json|log)$/i.test(file.name)
-      if (isImage) {
-        const preview = await new Promise<string>((resolve) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.readAsDataURL(file) })
-        next.push({ id: `${file.name}-${Date.now()}`, name: file.name, kind: 'image', preview, size: file.size })
-      } else if (isText) {
-        const content = await file.text()
-        next.push({ id: `${file.name}-${Date.now()}`, name: file.name, kind: 'text', content: content.slice(0, 8000), size: file.size })
-      } else {
-        toast.toast({ title: `Unsupported file type: ${file.name}`, description: 'Attach images or text documents (.txt, .md, .csv, .json).', variant: 'warning' })
+      if (!isText) {
+        toast.toast({ title: `${file.name} cannot be read here`, description: 'Attach a text document, such as a .txt or .csv file.', variant: 'warning' })
+        continue
       }
+      if (file.size > MAX_ATTACH_BYTES) {
+        toast.toast({ title: `${file.name} is larger than 4 MB`, description: 'Choose a smaller document.', variant: 'warning' })
+        continue
+      }
+      next.push({ id: `${file.name}-${file.lastModified}-${next.length}`, name: file.name, content: (await file.text()).slice(0, 8000) })
     }
-    if (next.length) setAttachments((current) => [...current, ...next].slice(0, 4))
+    if (next.length) setAttachments((current) => [...current, ...next].slice(0, MAX_ATTACHMENTS))
     if (fileInput.current) fileInput.current.value = ''
   }
 
-  const submit = async (value?: string) => {
-    const base = (value ?? text).trim()
-    if (!base && attachments.length === 0) return
-    if (chat.sending) return
-    let composed = base
-    if (attachments.length) {
-      const blocks = attachments.map((item) => item.kind === 'text'
-        ? `\n\n[Attached document: ${item.name}]\n${item.content ?? ''}`
-        : `\n\n[Image attached: ${item.name} — preview only; describe it in text for analysis]`)
-      composed = `${base || 'Please review the attached file in the context of this project.'}${blocks.join('')}`
-    }
+  const submit = () => {
+    const base = text.trim()
+    if ((!base && attachments.length === 0) || chat.sending) return
+    const kept = attachments
+    const message = kept.length
+      ? `${base || 'Please review the attached document for this project.'}${kept.map((item) => `\n\n[Attached document: ${item.name}]\n${item.content}`).join('')}`
+      : base
+    recognition.current?.stop()
     setText('')
     setAttachments([])
-    onSent?.()
-    await chat.send(composed)
+    // If the message does not go through, the typed words and the documents come back.
+    onSubmit(message, () => {
+      setText(base)
+      setAttachments(kept)
+    })
   }
 
-  const lastAssistant = [...chat.messages].reverse().find((message) => message.role === 'assistant')
-
   return (
-    <div className={cn('border-t border-line bg-surface/95 backdrop-blur', compact ? 'p-3' : 'p-3 sm:p-4')}>
-      {aiFocus ? (
-        <div className="mb-2 flex flex-wrap items-center gap-1.5">
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-info/25 bg-info-soft px-2.5 py-1 text-[10.5px] font-bold text-info">
-            <Layers size={11} /> Focused on {aiFocus.label}
-          </span>
-          <span className="truncate text-[10px] font-medium text-ink-3">Answers read live {aiFocus.label} records within your permissions and active project.</span>
-        </div>
-      ) : null}
+    <div className={cn('shrink-0 border-t border-line bg-surface py-3', compact ? 'px-3 sm:px-4' : 'px-3 sm:px-5')}>
       {attachments.length > 0 && (
-        <div className="mb-2 flex flex-wrap gap-1.5">
+        <ul className="mb-2 flex flex-wrap gap-2" aria-label="Attached documents">
           {attachments.map((item) => (
-            <span key={item.id} className="inline-flex max-w-full items-center gap-2 rounded-xl border border-line bg-surface-2 py-1 pl-2 pr-1 text-[11px] font-semibold text-ink-2">
-              {item.kind === 'image' && item.preview ? <img src={item.preview} alt="" className="size-7 rounded-md object-cover" /> : <FileText size={14} className="text-gold" />}
-              <span className="max-w-[150px] truncate">{item.name}</span>
-              <button type="button" onClick={() => setAttachments((current) => current.filter((entry) => entry.id !== item.id))} className="grid size-5 place-items-center rounded-md text-ink-3 hover:bg-surface-3 hover:text-ink" aria-label={`Remove ${item.name}`}><X size={11} /></button>
-            </span>
-          ))}
-        </div>
-      )}
-      <div className="rounded-2xl border border-line bg-input p-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.02)] transition-colors focus-within:border-gold-bright/60 focus-within:shadow-[0_0_0_3px_var(--gold-ring)]">
-        <textarea
-          ref={textarea}
-          value={text}
-          onChange={(event) => setText(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void submit() }
-          }}
-          rows={1}
-          placeholder={listening ? 'Listening… speak your question' : aiFocus ? `Ask about ${aiFocus.label} or any register you can access…` : 'Ask about permits, workforce, observations, NCRs…'}
-          className="block max-h-[160px] w-full resize-none bg-transparent px-2.5 pb-1 pt-1.5 text-[13px] leading-relaxed text-ink outline-none placeholder:text-ink-3"
-          aria-label="Message Biggie"
-        />
-        <div className="flex items-center gap-0.5 px-0.5 pt-0.5">
-          <input ref={fileInput} type="file" multiple accept="image/*,.txt,.md,.csv,.json,.log" className="hidden" onChange={(event) => void onFiles(event.target.files)} aria-label="Attach file or image" />
-          <Tooltip content="Attach document or image">
-            <IconButton label="Attach document or image" onClick={() => fileInput.current?.click()} className="size-8 rounded-lg"><Paperclip size={15} /></IconButton>
-          </Tooltip>
-          <Tooltip content={listening ? 'Stop listening' : 'Ask by voice'}>
-            <IconButton label={listening ? 'Stop voice input' : 'Voice input'} onClick={toggleVoiceInput} className={cn('size-8 rounded-lg', listening && 'bg-critical-soft text-critical animate-pulse-soft')} aria-pressed={listening}>
-              {listening ? <MicOff size={15} /> : <Mic size={15} />}
-            </IconButton>
-          </Tooltip>
-          <Tooltip content={speakOn ? 'Spoken replies on (click to disable)' : 'Speak replies aloud'}>
-            <IconButton label="Toggle spoken replies" onClick={toggleSpeak} className={cn('size-8 rounded-lg', speakOn && 'bg-gold-soft text-gold')} aria-pressed={speakOn}>
-              {speakOn ? <Volume2 size={15} /> : <VolumeX size={15} />}
-            </IconButton>
-          </Tooltip>
-          {speakOn && lastAssistant && (
-            <Tooltip content={speaking ? 'Stop reading reply' : 'Read latest reply'}>
-              <IconButton label={speaking ? 'Stop reading reply' : 'Read latest reply'} onClick={() => speak(lastAssistant)} className={cn('size-8 rounded-lg', speaking && 'bg-gold-soft text-gold')}>
-                {speaking ? <Square size={13} /> : <Volume2 size={15} />}
+            <li key={item.id} className="flex max-w-full items-center gap-2 rounded-md border border-line bg-surface-2 py-0.5 pl-2.5 pr-0.5 text-label text-ink-2">
+              <FileText size={16} className="shrink-0 text-ink-3" aria-hidden="true" />
+              <span className="max-w-[180px] truncate">{item.name}</span>
+              <IconButton label={`Remove ${item.name}`} className="size-9" onClick={() => setAttachments((current) => current.filter((entry) => entry.id !== item.id))}>
+                <X size={16} aria-hidden="true" />
               </IconButton>
-            </Tooltip>
-          )}
-          <div className="mx-1 h-5 w-px bg-line" />
-          <select
-            value={chat.language}
-            onChange={(event) => chat.setLanguage(event.target.value as AiLanguage)}
-            aria-label="Reply language"
-            className="h-8 rounded-lg border-0 bg-transparent px-1.5 text-[11px] font-bold text-ink-2 outline-none hover:bg-surface-3 focus-visible:outline-2 focus-visible:outline-gold"
+            </li>
+          ))}
+        </ul>
+      )}
+      <label htmlFor={fieldId} className="sr-only">Message to Biggie</label>
+      <textarea
+        id={fieldId}
+        ref={field}
+        rows={1}
+        value={text}
+        onChange={(event) => setText(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+            event.preventDefault()
+            submit()
+          }
+        }}
+        placeholder={listening ? 'Listening. Speak your question.' : aiFocus ? 'Ask about this page or anything on site' : 'Ask about permits, people or reports'}
+        className="field block max-h-[168px] resize-none leading-normal"
+      />
+      <div className="mt-2 flex flex-wrap items-center gap-1">
+        <input ref={fileInput} type="file" multiple accept={ATTACH_TYPES} className="hidden" onChange={(event) => void onFiles(event.target.files)} tabIndex={-1} aria-hidden="true" />
+        {/* Text documents are rarely at hand on a phone, and the row needs the room there for Send. */}
+        <IconButton label="Attach a text document" className="hidden sm:inline-grid" onClick={() => fileInput.current?.click()}>
+          <Paperclip size={18} aria-hidden="true" />
+        </IconButton>
+        {micSupported && (
+          <IconButton
+            label={listening ? 'Stop listening' : 'Speak your question'}
+            aria-pressed={listening}
+            onClick={toggleMic}
+            className={cn(listening && 'bg-critical-soft text-critical hover:bg-critical-soft hover:text-critical')}
           >
-            <option value="auto">Auto · EN/தமிழ்</option>
-            <option value="en">English</option>
-            <option value="ta">தமிழ் Tamil</option>
-            <option value="tanglish">Tanglish</option>
-          </select>
-          <span className="ml-auto hidden truncate px-1 text-[10px] text-ink-3 lg:block">{activeProject ? `Context: ${activeProject.name}` : 'Portfolio context'}</span>
-          <Button variant="primary" size="sm" className="ml-1 h-8 shrink-0 rounded-xl px-3" onClick={() => void submit()} disabled={chat.sending || (!text.trim() && attachments.length === 0)} aria-label="Send message">
-            {chat.sending ? <Loader2 size={14} className="animate-spin" /> : <Send size={13} />}
-            <span className="hidden sm:inline">Send</span>
-          </Button>
-        </div>
+            <Mic size={18} aria-hidden="true" />
+          </IconButton>
+        )}
+        <select
+          value={chat.language}
+          onChange={(event) => chat.setLanguage(event.target.value as AiLanguage)}
+          aria-label="Reply language"
+          className="field ml-1 h-10 min-h-10 w-auto py-0 text-ui"
+        >
+          {aiLanguages.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+        </select>
+        <Button
+          variant="primary"
+          className="ml-auto"
+          onClick={submit}
+          disabled={chat.sending || (!text.trim() && attachments.length === 0)}
+          icon={chat.sending ? <Loader2 size={16} className="animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <Send size={16} aria-hidden="true" />}
+        >
+          Send
+        </Button>
       </div>
-      <div className="mt-1.5 flex items-center justify-between gap-2 px-1 text-[10px] text-ink-3">
-        <span aria-live="polite">
-          {listening ? <span className="font-semibold text-critical">Listening… speak your question.</span> : chat.sending ? <span className="font-semibold text-gold">Biggie is thinking through live project records…</span> : 'Biggie reads live project records. Verify before acting.'}
-        </span>
-        <span className="hidden shrink-0 sm:inline">Enter to send · Shift+Enter for a new line</span>
+      <div className="mt-2 flex items-start justify-between gap-3 text-meta text-ink-3">
+        <p className="min-w-0">{listening ? 'Listening. Press the microphone again to stop.' : brainLine(status)}</p>
+        {!compact && <p className="hidden shrink-0 sm:block">Enter sends. Shift+Enter adds a line.</p>}
       </div>
     </div>
   )
 }
 
+// ---------------------------------------------------------------------------------------------------------
+
+/**
+ * Biggie's chat, used by the drawer and by the full Biggie page. Before the first message it shows the
+ * site's briefing (or questions for the page the person is on); then the conversation, with what each
+ * answer checked, where it came from, the records it used, next steps, and any record it drafted, which is
+ * saved only when the person presses "Save record".
+ */
 export function AiChatPanel({ chat, compact = false, autoFocus = false, emptyHint, onSuggestionNavigate, onSent }: {
   chat: Chat
   compact?: boolean
@@ -452,102 +900,111 @@ export function AiChatPanel({ chat, compact = false, autoFocus = false, emptyHin
   onSuggestionNavigate?: (key: string) => void
   onSent?: () => void
 }) {
-  const { navigate, openRecord, aiFocus } = useApp()
+  const { navigate, openRecord, activeNav } = useApp()
+  const reducedMotion = useMediaQuery('(prefers-reduced-motion: reduce)')
+  const [text, setText] = useState('')
   const scrollRef = useRef<HTMLDivElement>(null)
-  const languageRef = useRef(chat.language)
-  languageRef.current = chat.language
-  const lastAssistantId = useRef<string | null>(null)
-  const wasSending = useRef(false)
+  const lastAnswerRef = useRef<HTMLDivElement>(null)
+  const [copied, copy] = useCopyToClipboard()
+  const speech = useSpeech(chat.language)
+  const statusQuery = useQuery({ queryKey: ['ai-status'], queryFn: ({ signal }) => getAiStatus(signal), staleTime: 5 * 60_000 })
 
-  useEffect(() => {
-    const node = scrollRef.current
-    if (node) node.scrollTo({ top: node.scrollHeight, behavior: 'smooth' })
-  }, [chat.messages.length, chat.sending])
+  const deliver = useCallback((message: string, restore: () => void) => {
+    onSent?.()
+    void chat.send(message, { page: activeNav }).then((sent) => {
+      if (!sent) restore()
+    })
+  }, [activeNav, chat, onSent])
 
-  useEffect(() => {
-    const last = chat.messages[chat.messages.length - 1]
-    const assistantId = last?.role === 'assistant' ? last.id : null
-    if (!chat.sending && wasSending.current && assistantId && assistantId !== lastAssistantId.current) {
-      pulseBiggieMood('talk', 2400)
-      lastAssistantId.current = assistantId
-    } else if (!chat.sending && assistantId && lastAssistantId.current === null) {
-      lastAssistantId.current = assistantId
-    }
-    wasSending.current = chat.sending
-  }, [chat.messages, chat.sending])
+  const ask = useCallback((prompt: string) => {
+    if (chat.sending) return
+    deliver(prompt, () => setText(prompt))
+  }, [chat.sending, deliver])
 
-  const handlePrompt = (prompt: string) => { void chat.send(prompt) }
   const handleNavigate = (key: string) => {
     if (onSuggestionNavigate) onSuggestionNavigate(key)
     else navigate(key)
   }
-  const handleSourceClick = (source: SourceRef) => {
+  const openSource = (source: SourceRef) => {
     if (source.id) openRecord({ id: source.id, type: source.type, module: source.module })
   }
 
+  // A new question scrolls to the bottom; a new answer scrolls to where it starts.
+  const count = chat.messages.length
+  const lastRole = chat.messages[count - 1]?.role
+  useEffect(() => {
+    const scroller = scrollRef.current
+    if (!scroller || count === 0) return
+    const behavior = reducedMotion ? 'auto' : 'smooth'
+    const answer = lastAnswerRef.current
+    if (lastRole === 'assistant' && answer && !chat.sending) scroller.scrollTo({ top: Math.max(0, answer.offsetTop - 16), behavior })
+    else scroller.scrollTo({ top: scroller.scrollHeight, behavior })
+  }, [count, lastRole, chat.sending, reducedMotion])
+
+  // When a message does not go through, the note about it sits at the end, so bring it into view.
+  const showError = Boolean(chat.error) && !chat.sending
+  useEffect(() => {
+    const scroller = scrollRef.current
+    if (!showError || !scroller) return
+    scroller.scrollTo({ top: scroller.scrollHeight, behavior: reducedMotion ? 'auto' : 'smooth' })
+  }, [showError, reducedMotion])
+
+  const lastAssistantIndex = chat.messages.reduce((found, message, index) => (message.role === 'assistant' ? index : found), -1)
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div ref={scrollRef} className="muted-scroll min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-5" aria-live="polite">
-        {chat.messages.length === 0 ? (
-          <div className="mx-auto flex h-full max-w-lg flex-col items-center justify-center py-4 text-center">
-            <Biggie3D size={compact ? 104 : 128} className="mb-1" />
-            <h3 className="font-display text-lg font-semibold tracking-tight text-ink">Ask Biggie</h3>
-            <p className="mt-1 max-w-sm text-[12.5px] leading-relaxed text-ink-2">SENTRAVA’s safety companion — grounded in live records for the active project scope. English, தமிழ் or Tanglish; type or use voice.</p>
-            {aiFocus && (
-              <div className="mt-2.5 inline-flex items-center gap-1.5 rounded-full border border-info/25 bg-info-soft px-2.5 py-1 text-[10.5px] font-bold text-info">
-                <Layers size={11} /> Currently showing {aiFocus.label} — ask about this register
-              </div>
-            )}
-            {emptyHint}
-            <div className="mt-5 grid w-full gap-1.5 sm:grid-cols-2">
-              {savedPrompts.slice(0, compact ? 4 : 6).map((item) => (
-                <button key={item.label} type="button" onClick={() => handlePrompt(item.prompt)} className="group flex items-start gap-2 rounded-xl border border-line bg-surface-2/70 px-3 py-2.5 text-left transition-all hover:-translate-y-px hover:border-gold-bright/40 hover:bg-surface-2">
-                  <Sparkles size={13} className="mt-0.5 shrink-0 text-ink-3 transition-colors group-hover:text-gold" />
-                  <span className="min-w-0">
-                    <span className="block text-[12px] font-bold leading-snug text-ink">{item.label}</span>
-                    <span className="mt-0.5 block text-[10px] font-semibold uppercase tracking-[0.1em] text-ink-3">{item.category}</span>
-                  </span>
-                </button>
-              ))}
-            </div>
-          </div>
+      <div ref={scrollRef} className={cn('muted-scroll relative min-h-0 flex-1 overflow-y-auto py-5', compact ? 'px-4 sm:px-5' : 'px-4 sm:px-6')}>
+        {count === 0 ? (
+          <Welcome compact={compact} sending={chat.sending} onAsk={ask} onNavigate={handleNavigate} hint={emptyHint} />
         ) : (
-          <div className="mx-auto max-w-3xl space-y-5">
-            {chat.messages.map((message) => (
-              <MessageRow key={message.id} message={message} onPrompt={handlePrompt} onNavigate={handleNavigate} onSourceClick={handleSourceClick} />
+          <div className="mx-auto max-w-3xl space-y-6">
+            {chat.messages.map((message, index) => (
+              <div key={message.id} ref={index === lastAssistantIndex ? lastAnswerRef : undefined}>
+                {message.role === 'user' ? (
+                  <Question message={message} />
+                ) : (
+                  <Answer
+                    message={message}
+                    isLast={index === count - 1}
+                    sending={chat.sending}
+                    onAsk={ask}
+                    onNavigate={handleNavigate}
+                    onOpenRecord={openSource}
+                    copied={copied === message.id}
+                    onCopy={(item) => void copy(item.content, item.id)}
+                    speech={speech}
+                  />
+                )}
+              </div>
             ))}
             {chat.sending && (
-              <div className="flex gap-2.5 sm:gap-3">
-                <BiggieBadge size={31} className="mt-0.5 animate-pulse-soft" />
-                <div className="flex items-center gap-2 rounded-2xl rounded-tl-md border border-line bg-surface-2/70 px-3.5 py-3">
-                  <span className="flex items-end gap-1" aria-hidden="true">
-                    {[0, 1, 2].map((index) => <span key={index} className="size-1.5 rounded-full bg-gold" style={{ animation: 'dot-bounce 1.1s ease-in-out infinite', animationDelay: `${index * 0.14}s` }} />)}
-                  </span>
-                  <span className="text-[11.5px] font-medium text-ink-2">Reading live project records…</span>
-                </div>
-              </div>
-            )}
-            {chat.error && (
-              <div className="flex flex-wrap items-center gap-2 rounded-xl border border-critical/25 bg-critical-soft px-3.5 py-2.5 text-[12px] text-critical" role="alert">
-                <span className="min-w-0 flex-1">{chat.error}</span>
-                <Button size="xs" variant="secondary" icon={<RefreshCw size={11} />} onClick={() => chat.refreshConversations()}>Dismiss</Button>
+              <div className="flex items-center gap-2.5" role="status">
+                <BiggieBadge size={28} />
+                <Loader2 size={16} className="animate-spin text-ink-3 motion-reduce:animate-none" aria-hidden="true" />
+                <span className="text-ui text-ink-2">Checking the site records…</span>
               </div>
             )}
           </div>
         )}
+        {showError && (
+          <div className="mx-auto mt-6 max-w-3xl">
+            <InlineAlert tone="critical" title="Biggie could not answer">
+              <span className="block">{friendlyError(chat.error ?? '')} Your message is back in the box below.</span>
+              <Button variant="secondary" size="md" className="mt-2" onClick={chat.clearError}>Dismiss</Button>
+            </InlineAlert>
+          </div>
+        )}
       </div>
 
-      {chat.messages.length > 0 && !chat.sending && (
-        <div className="no-scrollbar flex shrink-0 items-center gap-1.5 overflow-x-auto border-t border-line-soft px-3 py-2 sm:px-4">
-          {savedPrompts.slice(0, compact ? 4 : 6).map((item) => (
-            <button key={item.label} type="button" onClick={() => handlePrompt(item.prompt)} disabled={chat.sending} className="shrink-0 rounded-full border border-line bg-surface-2 px-2.5 py-1 text-[10.5px] font-semibold text-ink-2 transition-colors hover:border-gold-bright/40 hover:text-ink disabled:opacity-50">
-              {item.label}
-            </button>
-          ))}
-        </div>
-      )}
-
-      <Composer chat={chat} onSent={onSent} autoFocus={autoFocus} compact={compact} />
+      <Composer
+        chat={chat}
+        text={text}
+        setText={setText}
+        onSubmit={deliver}
+        autoFocus={autoFocus}
+        compact={compact}
+        status={statusQuery.data}
+      />
     </div>
   )
 }

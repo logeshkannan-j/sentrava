@@ -218,27 +218,27 @@ function PhotoCaptureBody({ personName, onConfirm, confirmLabel, onClose }: { pe
               type="button"
               onClick={() => { void startCamera(facing) }}
               disabled={starting}
-              className="group flex min-h-[148px] flex-col items-center justify-center gap-2.5 rounded-2xl border-2 border-dashed border-gold-bright/40 bg-gold-soft/40 p-5 text-center transition-colors hover:border-gold-bright hover:bg-gold-soft focus-visible:outline-2 focus-visible:outline-gold disabled:opacity-60"
+              className="group flex min-h-[148px] flex-col items-center justify-center gap-2.5 rounded-xl border-2 border-dashed border-action bg-info-soft p-5 text-center transition-colors hover:bg-surface-3 focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-60"
             >
-              <span className="grid size-12 place-items-center rounded-2xl bg-gold-bright text-[#13213A]"><Camera size={22} /></span>
-              <span className="text-[14px] font-bold text-ink">{starting ? 'Opening camera…' : 'Take photo'}</span>
-              <span className="text-[11.5px] leading-snug text-ink-2">{canUseCamera ? 'Use this device’s camera' : 'Opens your phone’s camera'}</span>
+              <Camera size={28} className="text-action" aria-hidden="true" />
+              <span className="text-lead font-bold text-ink">{starting ? 'Opening camera…' : 'Take photo'}</span>
+              <span className="text-label leading-snug text-ink-2">{canUseCamera ? 'Use this device’s camera' : 'Opens your phone’s camera'}</span>
             </button>
             <button
               type="button"
               onClick={() => fileRef.current?.click()}
-              className="group flex min-h-[148px] flex-col items-center justify-center gap-2.5 rounded-2xl border-2 border-dashed border-line bg-surface-2 p-5 text-center transition-colors hover:border-ink-3/60 hover:bg-surface-3 focus-visible:outline-2 focus-visible:outline-gold"
+              className="group flex min-h-[148px] flex-col items-center justify-center gap-2.5 rounded-xl border-2 border-dashed border-line-strong bg-surface-2 p-5 text-center transition-colors hover:bg-surface-3 focus-visible:outline-2 focus-visible:outline-focus"
             >
-              <span className="grid size-12 place-items-center rounded-2xl border border-line bg-surface text-ink"><ImageUp size={22} /></span>
-              <span className="text-[14px] font-bold text-ink">Upload photo</span>
-              <span className="text-[11.5px] leading-snug text-ink-2">JPG, PNG or WebP from this device</span>
+              <ImageUp size={28} className="text-ink-3" aria-hidden="true" />
+              <span className="text-lead font-bold text-ink">Upload photo</span>
+              <span className="text-label leading-snug text-ink-2">JPG, PNG or WebP from this device</span>
             </button>
           </div>
         )}
 
         {mode === 'camera' && (
           <div className="mx-auto w-full max-w-[340px]">
-            <div className="relative aspect-[4/5] overflow-hidden rounded-2xl border border-line bg-[#05080d]">
+            <div className="relative aspect-[4/5] overflow-hidden rounded-xl border border-line bg-black">
               <video
                 ref={videoRef}
                 playsInline
@@ -259,7 +259,7 @@ function PhotoCaptureBody({ personName, onConfirm, confirmLabel, onClose }: { pe
                 type="button"
                 onClick={capture}
                 disabled={!stream}
-                className="grid size-16 place-items-center rounded-full border-4 border-gold-bright bg-white text-[#13213A] shadow-[0_10px_24px_-10px_rgba(0,0,0,.6)] transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold disabled:opacity-50"
+                className="grid size-16 place-items-center rounded-full border-4 border-action bg-white text-black focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:opacity-50"
                 aria-label="Take the photo"
               >
                 <Camera size={24} />
@@ -398,7 +398,7 @@ function CropEditor({ source, crop, onChange }: { source: Source; crop: Crop; on
         onPointerUp={onPointerEnd}
         onPointerCancel={onPointerEnd}
         onKeyDown={onKeyDown}
-        className="relative aspect-[4/5] cursor-grab touch-none select-none overflow-hidden rounded-2xl border border-line bg-[#05080d] outline-none focus-visible:ring-2 focus-visible:ring-gold-bright active:cursor-grabbing"
+        className="relative aspect-[4/5] cursor-grab touch-none select-none overflow-hidden rounded-xl border border-line bg-black outline-none focus-visible:ring-2 focus-visible:ring-focus active:cursor-grabbing"
       >
         {scale > 0 && (
           <img
@@ -416,7 +416,7 @@ function CropEditor({ source, crop, onChange }: { source: Source; crop: Crop; on
         <FaceGuide />
       </div>
       <div className="mt-3 flex items-center gap-2.5">
-        <button type="button" onClick={() => zoomBy(1 / 1.15)} className="grid size-9 shrink-0 place-items-center rounded-lg text-ink-2 hover:bg-surface-3 hover:text-ink focus-visible:outline-2 focus-visible:outline-gold" aria-label="Zoom out"><ZoomOut size={17} /></button>
+        <button type="button" onClick={() => zoomBy(1 / 1.15)} className="grid size-9 shrink-0 place-items-center rounded-lg text-ink-2 hover:bg-surface-3 hover:text-ink focus-visible:outline-2 focus-visible:outline-focus" aria-label="Zoom out"><ZoomOut size={17} /></button>
         <input
           type="range"
           min={1}
@@ -425,11 +425,11 @@ function CropEditor({ source, crop, onChange }: { source: Source; crop: Crop; on
           value={crop.zoom}
           onChange={(event) => apply({ ...cropRef.current, zoom: Number(event.target.value) })}
           aria-label="Zoom"
-          className="h-2 min-w-0 flex-1 cursor-pointer accent-[var(--gold-bright)]"
+          className="h-2 min-w-0 flex-1 cursor-pointer accent-[var(--action)]"
         />
-        <button type="button" onClick={() => zoomBy(1.15)} className="grid size-9 shrink-0 place-items-center rounded-lg text-ink-2 hover:bg-surface-3 hover:text-ink focus-visible:outline-2 focus-visible:outline-gold" aria-label="Zoom in"><ZoomIn size={17} /></button>
+        <button type="button" onClick={() => zoomBy(1.15)} className="grid size-9 shrink-0 place-items-center rounded-lg text-ink-2 hover:bg-surface-3 hover:text-ink focus-visible:outline-2 focus-visible:outline-focus" aria-label="Zoom in"><ZoomIn size={17} /></button>
       </div>
-      <p className="mt-1.5 text-center text-[11.5px] text-ink-3">Drag to move · pinch or use the slider to zoom</p>
+      <p className="mt-1.5 text-center text-label text-ink-3">Drag to move the photo. Pinch or use the slider to zoom.</p>
     </div>
   )
 }

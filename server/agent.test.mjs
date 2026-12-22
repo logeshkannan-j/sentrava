@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { agentConfig, agentStatus, extractWithModel, runAgent, toWhatsAppText } from './agent.mjs'
+import { agentConfig, agentStatus, customProvider, deepSeekProvider, extractWithModel, ollamaProvider, runAgent, toWhatsAppText } from './agent.mjs'
 import { allowedTypesForRole } from './access.mjs'
 import { registers } from './registers.mjs'
 import { createStore } from './store.mjs'
@@ -349,4 +349,35 @@ test('WhatsApp agent drafts reports from one structured call and status changes 
   const yes = await runWhatsAppAgent({ ...common, text: 'hello there', config, fetchImpl: yesFetch })
   assert.equal(yes.reply, 'PTW-2026-196 is pending approval.')
   store.close()
+})
+
+test('a custom OpenAI-compatible server needs an address and a model, gets a key only when one is set, and reports the model it served', async () => {
+  assert.equal(customProvider({}), null)
+  assert.equal(customProvider({ SENTRAVA_AI_BASE_URL: 'http://127.0.0.1:1234/v1' }), null)
+  assert.equal(customProvider({ SENTRAVA_AI_MODEL: 'qwen2.5-3b-instruct' }), null)
+  assert.equal(customProvider({ SENTRAVA_AI_BASE_URL: 'ftp://models.test/v1', SENTRAVA_AI_MODEL: 'm' }), null)
+  assert.equal(customProvider({ SENTRAVA_AI_BASE_URL: 'not an address', SENTRAVA_AI_MODEL: 'm' }), null)
+  const local = customProvider({ SENTRAVA_AI_BASE_URL: 'http://127.0.0.1:1234/v1/', SENTRAVA_AI_MODEL: 'qwen2.5-3b-instruct' })
+  assert.deepEqual({ provider: local.provider, kind: local.kind, baseUrl: local.baseUrl, apiKey: local.apiKey, local: local.local }, { provider: 'custom', kind: 'openai', baseUrl: 'http://127.0.0.1:1234/v1', apiKey: '', local: true })
+  assert.equal(local.label, 'qwen2.5-3b-instruct at 127.0.0.1:1234 (local)')
+  const hosted = customProvider({ SENTRAVA_AI_BASE_URL: 'https://llm.example.test/v1', SENTRAVA_AI_MODEL: 'm', SENTRAVA_AI_API_KEY: 'sk-custom' })
+  assert.equal(hosted.local, false)
+  assert.equal(hosted.label, 'm at llm.example.test')
+  // The WhatsApp agent keeps its own providers: these settings are for Biggie's web chat.
+  assert.equal(agentConfig({ SENTRAVA_AI_BASE_URL: 'http://127.0.0.1:1234/v1', SENTRAVA_AI_MODEL: 'm' }).enabled, false)
+  assert.deepEqual(agentConfig({ DEEPSEEK_API_KEY: 'sk-x', OLLAMA_MODEL: 'qwen3:4b' }).providers, [deepSeekProvider({ DEEPSEEK_API_KEY: 'sk-x' }), ollamaProvider({ OLLAMA_MODEL: 'qwen3:4b' })])
+
+  const seen = []
+  const fetchImpl = async (url, init) => {
+    seen.push({ url, headers: init.headers, body: JSON.parse(init.body) })
+    return jsonResponse(200, { model: 'served-model-q4', choices: [{ message: { content: 'Fine.' } }] })
+  }
+  const ask = (provider) => runAgent({ config: { enabled: true, providers: [provider], timeoutMs: 5000 }, system: 's', messages: [{ role: 'user', content: 'hi' }], tools: [], executeTool: async () => ({}), fetchImpl, logPrefix: '[test]' })
+  const fromLocal = await ask(local)
+  assert.deepEqual({ content: fromLocal.content, provider: fromLocal.provider, model: fromLocal.model, responseModel: fromLocal.responseModel }, { content: 'Fine.', provider: 'custom', model: 'qwen2.5-3b-instruct', responseModel: 'served-model-q4' })
+  assert.equal(seen[0].url, 'http://127.0.0.1:1234/v1/chat/completions')
+  assert.equal('authorization' in seen[0].headers, false)
+  assert.equal(seen[0].body.thinking, undefined, 'only DeepSeek gets the thinking switch')
+  await ask(hosted)
+  assert.equal(seen[1].headers.authorization, 'Bearer sk-custom')
 })

@@ -71,18 +71,18 @@ export function CameraQrScanner({ onResult, onClose }: { onResult: (value: strin
 
   return (
     <div className="w-full">
-      <div className="relative mx-auto aspect-square w-full max-w-[300px] overflow-hidden rounded-2xl border border-[#8DB9F0]/35 bg-black">
+      <div className="relative mx-auto aspect-square w-full max-w-[300px] overflow-hidden rounded-xl border border-line-strong bg-black">
         <video ref={videoRef} playsInline muted autoPlay aria-label="Camera view for scanning a QR code" className="absolute inset-0 h-full w-full object-cover" />
-        <div className="pointer-events-none absolute inset-[14%] rounded-2xl border-2 border-[#8DB9F0]/80 shadow-[0_0_0_999px_rgba(0,0,0,.35)]" aria-hidden="true" />
-        {!ready && !error && <div className="absolute inset-0 grid place-items-center text-[12px] font-semibold text-[#C7D1E0]"><span className="flex items-center gap-2"><Camera size={15} />Opening camera…</span></div>}
-        {error && <div className="absolute inset-0 grid place-items-center bg-black/80 p-5 text-center text-[12.5px] font-semibold leading-relaxed text-[#F5B69E]" role="alert">{error}</div>}
+        <div className="pointer-events-none absolute inset-[14%] rounded-xl border-2 border-white/80 shadow-[0_0_0_999px_rgba(0,0,0,.35)]" aria-hidden="true" />
+        {!ready && !error && <div className="absolute inset-0 grid place-items-center text-ui font-semibold text-white/85"><span className="flex items-center gap-2"><Camera size={15} />Opening camera…</span></div>}
+        {error && <div className="absolute inset-0 grid place-items-center bg-black/80 p-5 text-center text-ui font-semibold leading-relaxed text-white" role="alert">{error}</div>}
       </div>
-      <p className="mt-2.5 text-center text-[12px] text-[#9EACC0]" aria-live="polite">{error ? 'Use a QR scanner or type the ID instead.' : 'Hold the card’s QR code inside the square.'}</p>
+      <p className="mt-2.5 text-center text-ui text-ink-2" aria-live="polite">{error ? 'Use a QR scanner or type the ID instead.' : 'Hold the card’s QR code inside the square.'}</p>
       <div className="mt-3 flex justify-center gap-2">
         {cameras > 1 && !error && (
-          <Button type="button" variant="secondary" size="sm" icon={<SwitchCamera size={14} />} className="border-white/12 bg-white/[0.05] text-[#DCE4EF] hover:bg-white/[0.09]" onClick={() => setFacing((current) => (current === 'environment' ? 'user' : 'environment'))}>Switch camera</Button>
+          <Button type="button" variant="secondary" size="md" icon={<SwitchCamera size={14} />} onClick={() => setFacing((current) => (current === 'environment' ? 'user' : 'environment'))}>Switch camera</Button>
         )}
-        <Button type="button" variant="secondary" size="sm" icon={<X size={14} />} className="border-white/12 bg-white/[0.05] text-[#DCE4EF] hover:bg-white/[0.09]" onClick={() => { stop(); onClose() }}>Close camera</Button>
+        <Button type="button" variant="secondary" size="md" icon={<X size={14} />} onClick={() => { stop(); onClose() }}>Close camera</Button>
       </div>
     </div>
   )

@@ -1,8 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import {
-  AlertTriangle, ArrowDownLeft, ArrowUpRight, CheckCircle2, ChevronDown, FileText, Info, Loader2, MessageCircle, Phone, RefreshCw,
-  Search, Send, ShieldCheck, Sparkles, Users, Wrench, XCircle,
-} from 'lucide-react'
+import { ArrowDownLeft, ArrowUpRight, ChevronDown, FileText, Loader2, MessageCircle, Phone, RefreshCw, Search, Send, Wrench } from 'lucide-react'
 import { useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import { useApp } from '../lib/app-context'
 import { getRecords, getWhatsAppHealth, getWhatsAppStatus, sendWhatsApp } from '../lib/api'
@@ -11,8 +8,9 @@ import { getNav, navKeyForRecord } from '../lib/navigation'
 import { registerDefinition } from '../lib/registers'
 import type { RecordRow, WhatsAppHealth, WhatsAppMessage, WhatsAppSendResponse, WhatsAppStatus } from '../lib/types'
 import { cn, formatDate, formatDateTime, formatRelative, statusTone } from '../lib/utils'
-import { Badge, Button, PageHeader } from '../components/ui/primitives'
+import { Badge, Button, PageHeader, ProgressBar, SignMark } from '../components/ui/primitives'
 import { EmptyState, ErrorState, InlineAlert, Skeleton } from '../components/ui/states'
+import { SegmentedControl } from '../components/ui/tabs'
 import { useToast } from '../components/ui/toast'
 
 const DEFAULT_INTRO = 'Safety notification'
@@ -43,7 +41,7 @@ function agentExamples(projectName: string | null): HelpExample[] {
     { title: 'Just ask', example: 'Any permits expiring today?', note: 'Biggie checks the live records this person is allowed to see and answers in their language (English, Tamil or Tanglish). It remembers the chat for 12 hours.' },
     { title: 'Report what happened', example: 'Guardrail missing near the Deck 4 stairs, looks high risk', note: 'Biggie writes the record and sends it back to check. Nothing is saved until they reply YES. NO cancels.' },
     { title: 'Move work forward', example: 'Close my guardrail observation from this morning', note: 'Status changes their role allows are made only after they reply YES. Steps that need checklist proof stay in the app.' },
-    { title: 'Change project or start over', example: projectName ? `Switch to ${projectName} · reset` : 'reset', note: '“reset” clears the chat memory and any draft waiting for YES.' },
+    { title: 'Change project or start over', example: projectName ? `Switch to ${projectName}, or reset` : 'reset', note: '“reset” clears the chat memory and any draft waiting for YES.' },
   ]
 }
 
@@ -81,14 +79,14 @@ interface Connection { tone: ConnectionTone; badge: string; title: string; text:
 /** Connection state for people on site, from the live check with Meta (not just "settings are filled in"). */
 function connectionOf(status: WhatsAppStatus, health: WhatsAppHealth | undefined, checking: boolean, agentOn: boolean): Connection {
   const notSetUp: Connection = {
-    tone: 'warning', badge: 'Not set up', title: 'WhatsApp is not set up yet',
-    text: 'Messages can’t be sent or received until IT adds the WhatsApp account details to the settings file. The steps are under “Technical details (for IT)” at the bottom of this page.',
+    tone: 'neutral', badge: 'Not set up', title: 'WhatsApp is not set up yet',
+    text: 'Messages can’t be sent or received until IT adds the WhatsApp account details to the settings file. The steps are under “For your IT person” at the bottom of this page.',
   }
   if (!status.configured) return notSetUp
   if (!health) {
     return checking
-      ? { tone: 'neutral', badge: 'Checking', title: 'Checking the WhatsApp connection…', text: 'This takes a few seconds.' }
-      : { tone: 'warning', badge: 'Could not check', title: 'Couldn’t check the WhatsApp connection', text: 'The connection check did not answer. Try again in a minute.' }
+      ? { tone: 'neutral', badge: 'Checking', title: 'Checking the WhatsApp connection', text: 'This takes a few seconds.' }
+      : { tone: 'warning', badge: 'Needs attention', title: 'Couldn’t check the WhatsApp connection', text: 'The connection check did not answer. Try again in a minute.' }
   }
   const { meta } = health
   if (meta.state === 'ok') {
@@ -96,17 +94,10 @@ function connectionOf(status: WhatsAppStatus, health: WhatsAppHealth | undefined
     return { tone: 'success', badge: 'Connected', title: 'WhatsApp is connected', text: `${from}Messages from staff arrive here and get ${agentOn ? 'an answer from Biggie' : 'an automatic reply'}.` }
   }
   if (meta.state === 'token_invalid') {
-    return { tone: 'critical', badge: 'Disconnected', title: 'Disconnected: the WhatsApp access has expired', text: 'Create a new access token in Meta and put it in the settings file. Until then, messages can’t be sent or received.' }
+    return { tone: 'critical', badge: 'Not working', title: 'Not working: the WhatsApp access has expired', text: 'Create a new access token in Meta and put it in the settings file. Until then, messages can’t be sent or received.' }
   }
   if (meta.state === 'unconfigured') return notSetUp
-  return { tone: 'warning', badge: 'Could not check', title: 'Couldn’t reach WhatsApp just now', text: 'WhatsApp (Meta) did not answer the connection check. It may still be working. Check again in a few minutes.' }
-}
-
-const connectionStyles: Record<ConnectionTone, { box: string; icon: string; badge: 'success' | 'critical' | 'warning' | 'neutral' }> = {
-  success: { box: 'border-success/30 bg-[linear-gradient(120deg,var(--success-bg),transparent_60%)]', icon: 'border-success/30 bg-success-soft text-success', badge: 'success' },
-  critical: { box: 'border-critical/35 bg-[linear-gradient(120deg,var(--critical-bg),transparent_60%)]', icon: 'border-critical/30 bg-critical-soft text-critical', badge: 'critical' },
-  warning: { box: 'border-warning/35 bg-[linear-gradient(120deg,var(--warning-bg),transparent_60%)]', icon: 'border-warning/30 bg-warning-soft text-warning', badge: 'warning' },
-  neutral: { box: 'border-line bg-surface', icon: 'border-line bg-surface-2 text-ink-3', badge: 'neutral' },
+  return { tone: 'warning', badge: 'Needs attention', title: 'Couldn’t reach WhatsApp just now', text: 'WhatsApp (Meta) did not answer the connection check. It may still be working. Check again in a few minutes.' }
 }
 
 function MessageRow({ message, actorLabel, projectLabel, onOpenRecord }: { message: WhatsAppMessage; actorLabel: string | null; projectLabel: string | null; onOpenRecord: (record: { id: string }) => void }) {
@@ -120,23 +111,21 @@ function MessageRow({ message, actorLabel, projectLabel, onOpenRecord }: { messa
   return (
     <li className="px-4 py-3 sm:px-5">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <span className={cn('grid size-7 shrink-0 place-items-center rounded-lg border', failed ? 'border-critical/25 bg-critical-soft text-critical' : inbound ? 'border-info/25 bg-info-soft text-info' : 'border-success/25 bg-success-soft text-success')} aria-hidden="true">
-          {inbound ? <ArrowDownLeft size={13} /> : <ArrowUpRight size={13} />}
-        </span>
-        <span className="text-[12px] font-bold text-ink">{inbound ? 'From' : 'To'} {phoneLabel(message.phone)}</span>
+        <span className="shrink-0 text-ink-3" aria-hidden="true">{inbound ? <ArrowDownLeft size={15} /> : <ArrowUpRight size={15} />}</span>
+        <span className="text-ui font-bold text-ink">{inbound ? 'From' : 'To'} {phoneLabel(message.phone)}</span>
         <Badge tone={tone}>{statusWord(message.status)}</Badge>
-        {actorLabel && <span className="truncate text-[11px] text-ink-3">{inbound ? 'linked to' : 'by'} <span className="font-semibold text-ink-2">{actorLabel}</span></span>}
-        {projectLabel && <span className="truncate text-[11px] text-ink-3">· {projectLabel}</span>}
-        <span className="ml-auto shrink-0 text-[11px] text-ink-3" title={formatDateTime(message.createdAt)}>{formatRelative(message.createdAt)}</span>
+        {actorLabel && <span className="truncate text-label text-ink-2">{inbound ? 'linked to' : 'by'} <span className="font-semibold text-ink">{actorLabel}</span></span>}
+        {projectLabel && <span className="truncate text-label text-ink-2">{projectLabel}</span>}
+        <span className="ml-auto shrink-0 text-label text-ink-2" title={formatDateTime(message.createdAt)}>{formatRelative(message.createdAt)}</span>
       </div>
-      <div className="mt-1.5 flex items-start gap-2 pl-9">
-        <div className="min-w-0 flex-1">
-          {failure && <p className="mb-1 text-[11.5px] font-semibold text-critical">Reason: {failure.reason}</p>}
-          {(text || !failure) && <p className={cn('whitespace-pre-wrap break-words rounded-lg border border-line-soft bg-surface-2/50 px-2.5 py-1.5 text-[12px] leading-relaxed text-ink-2', !expanded && 'line-clamp-2')}>{text || '—'}</p>}
+      <div className="mt-1.5 flex flex-wrap items-start gap-2 sm:pl-6">
+        <div className="min-w-0 flex-1 basis-full sm:basis-0">
+          {failure && <p className="mb-1 text-label font-semibold text-ink">Reason: {failure.reason}</p>}
+          {(text || !failure) && <p className={cn('whitespace-pre-wrap break-words rounded-md bg-surface-2 px-2.5 py-1.5 text-ui leading-relaxed text-ink', !expanded && 'line-clamp-2')}>{text || '—'}</p>}
         </div>
-        <div className="flex shrink-0 flex-col items-end gap-1">
-          {long && <button type="button" onClick={() => setExpanded((current) => !current)} className="rounded-md px-1.5 py-0.5 text-[11px] font-bold text-ink-3 hover:bg-surface-3 hover:text-ink">{expanded ? 'Less' : 'More'}</button>}
-          {message.recordId && <button type="button" onClick={() => onOpenRecord({ id: message.recordId as string })} className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-bold text-gold hover:bg-gold-soft">Open record <ArrowUpRight size={11} /></button>}
+        <div className="flex shrink-0 flex-wrap items-center gap-1">
+          {long && <button type="button" onClick={() => setExpanded((current) => !current)} className="h-10 rounded-md px-2 text-label font-semibold text-ink-2 hover:bg-surface-3 hover:text-ink">{expanded ? 'Less' : 'More'}</button>}
+          {message.recordId && <button type="button" onClick={() => onOpenRecord({ id: message.recordId as string })} className="inline-flex h-10 items-center gap-1 rounded-md px-2 text-label font-semibold text-action hover:bg-info-soft">Open record</button>}
         </div>
       </div>
     </li>
@@ -146,8 +135,8 @@ function MessageRow({ message, actorLabel, projectLabel, onOpenRecord }: { messa
 function TechRow({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 border-b border-line-soft py-1.5 last:border-b-0">
-      <dt className="text-[11px] text-ink-3">{label}</dt>
-      <dd className="min-w-0 break-all text-right font-mono text-[11px] font-semibold text-ink-2">{children}</dd>
+      <dt className="text-label text-ink-2">{label}</dt>
+      <dd className="min-w-0 break-all text-right text-label font-semibold text-ink">{children}</dd>
     </div>
   )
 }
@@ -158,31 +147,40 @@ function TechnicalDetails({ status, health, copied, onCopy }: { status: WhatsApp
   const publicUrl = status.publicWebhookUrl ?? health?.publicWebhookUrl ?? null
   const deliveringHere = Boolean(meta?.state === 'ok' && publicUrl && meta.deliveringTo === publicUrl)
   const copyButton = (text: string, key: string, done: string) => (
-    <button type="button" onClick={() => onCopy(text, key, done)} className="rounded-md px-1.5 py-0.5 text-[11px] font-bold text-gold hover:bg-gold-soft">{copied === key ? 'Copied' : 'Copy'}</button>
+    <button type="button" onClick={() => onCopy(text, key, done)} className="h-10 rounded-md px-2 text-label font-semibold text-action hover:bg-info-soft">{copied === key ? 'Copied' : 'Copy'}</button>
   )
   return (
     <details className="surface group overflow-hidden">
-      <summary className="flex cursor-pointer list-none items-center gap-2.5 px-4 py-3 sm:px-5 [&::-webkit-details-marker]:hidden">
-        <span className="grid size-9 shrink-0 place-items-center rounded-xl border border-line bg-surface-2 text-ink-2"><Wrench size={15} /></span>
+      <summary className="flex min-h-10 cursor-pointer list-none items-center gap-2.5 px-4 py-3 sm:px-5 [&::-webkit-details-marker]:hidden">
+        <Wrench size={16} className="shrink-0 text-ink-3" />
         <span className="min-w-0 flex-1">
-          <span className="block text-[13px] font-bold text-ink">Technical details (for IT)</span>
-          <span className="block text-[11.5px] text-ink-3">Connection settings, webhook and AI model. Site staff don’t need this.</span>
+          <span className="block text-body font-bold text-ink">For your IT person</span>
+          <span className="block text-label text-ink-2">Connection settings, webhook and AI model. Site staff don’t need this.</span>
         </span>
         <ChevronDown size={16} className="shrink-0 text-ink-3 transition-transform group-open:rotate-180" />
       </summary>
       <div className="grid gap-4 border-t border-line-soft p-4 sm:p-5 lg:grid-cols-2">
         <div className="space-y-4">
           <div>
-            <div className="eyebrow mb-1.5">Meta connection check</div>
-            <dl className="rounded-xl border border-line-soft bg-surface-2/40 px-3 py-1">
+            <h3 className="mb-1.5 text-ui font-semibold text-ink">Set-up steps</h3>
+            <ol className="list-decimal space-y-1.5 pl-5 text-label leading-relaxed text-ink-2">
+              <li>Create a WhatsApp Business app in Meta and note its access token and phone number ID.</li>
+              <li>Copy the settings file example below into the server’s settings file and fill in your values.</li>
+              <li>Restart the server, then give Meta the webhook link shown under Webhook.</li>
+              <li>Add each staff member’s WhatsApp number to their account under Users &amp; Access.</li>
+            </ol>
+          </div>
+          <div>
+            <h3 className="mb-1.5 text-ui font-semibold text-ink">Meta connection check</h3>
+            <dl className="rounded-md bg-surface-2 px-3 py-1">
               <TechRow label="Result">{meta ? meta.state : 'not checked'}</TechRow>
               {meta?.number && <TechRow label="Sending number">{meta.number}{meta.name ? ` (${meta.name})` : ''}</TechRow>}
               {meta?.checkedAt && <TechRow label="Checked">{formatDateTime(meta.checkedAt)}</TechRow>}
               {meta?.deliveringTo && <TechRow label="Meta delivers to">{meta.deliveringTo}</TechRow>}
             </dl>
-            {meta?.message && <p className="mt-2 whitespace-pre-wrap break-words rounded-lg border border-critical/25 bg-critical-soft/50 px-2.5 py-1.5 font-mono text-[11px] leading-relaxed text-ink-2">{meta.message}</p>}
-            <ul className="mt-2 space-y-1.5 text-[11.5px] leading-relaxed text-ink-2">
-              {meta?.state === 'token_invalid' && <li>Create a never-expiring <b>System User</b> token (Meta Business Settings → Users → System users), set it as WHATSAPP_ACCESS_TOKEN in .env and restart the server.</li>}
+            {meta?.message && <p className="mt-2 whitespace-pre-wrap break-words rounded-md bg-critical-soft px-2.5 py-1.5 text-label leading-relaxed text-ink">{meta.message}</p>}
+            <ul className="mt-2 space-y-1.5 text-label leading-relaxed text-ink-2">
+              {meta?.state === 'token_invalid' && <li>Create a never-expiring <b>System User</b> token (in Meta Business Settings, under Users, then System users), set it as WHATSAPP_ACCESS_TOKEN in .env and restart the server.</li>}
               {meta?.testNumber && <li>This is Meta’s free test number: it only talks to up to 5 phone numbers verified in Meta → WhatsApp → API Setup.</li>}
               {meta?.state === 'ok' && (
                 <li>
@@ -196,8 +194,8 @@ function TechnicalDetails({ status, health, copied, onCopy }: { status: WhatsApp
             </ul>
           </div>
           <div>
-            <div className="eyebrow mb-1.5">Settings</div>
-            <dl className="rounded-xl border border-line-soft bg-surface-2/40 px-3 py-1">
+            <h3 className="mb-1.5 text-ui font-semibold text-ink">Settings</h3>
+            <dl className="rounded-md bg-surface-2 px-3 py-1">
               <TechRow label="Mode">{status.mode}</TechRow>
               <TechRow label="Graph API version">{status.graphVersion}</TechRow>
               <TechRow label="Phone number ID">{status.phoneNumberId ?? 'not set'}</TechRow>
@@ -206,30 +204,30 @@ function TechnicalDetails({ status, health, copied, onCopy }: { status: WhatsApp
               <TechRow label="WHATSAPP_APP_SECRET">{status.appSecretSet ? 'set' : 'missing (recommended)'}</TechRow>
               <TechRow label="Numbers in WHATSAPP_AUTHORIZED_USERS">{status.authorizedSenders}</TechRow>
               <TechRow label="Users with a phone number">{status.registeredPhoneUsers}</TechRow>
-              {status.agent && <TechRow label="AI replies">{status.agent.label}{status.agent.fallback.length ? ` · fallback ${status.agent.fallback.join(', ')}` : ''}</TechRow>}
+              {status.agent && <TechRow label="AI replies">{status.agent.label}{status.agent.fallback.length ? `, fallback ${status.agent.fallback.join(', ')}` : ''}</TechRow>}
               {status.missing.length > 0 && <TechRow label="Missing">{status.missing.join(', ')}</TechRow>}
             </dl>
           </div>
         </div>
         <div className="space-y-4">
           <div>
-            <div className="eyebrow mb-1.5">Webhook</div>
-            <div className="rounded-xl border border-line-soft bg-surface-2/40 px-3 py-2.5">
+            <h3 className="mb-1.5 text-ui font-semibold text-ink">Webhook</h3>
+            <div className="rounded-md bg-surface-2 px-3 py-2.5">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] text-ink-3">Path</span>
+                <span className="text-label text-ink-2">Path</span>
                 {copyButton(status.webhookPath, 'path', 'Webhook path copied')}
               </div>
-              <div className="mt-0.5 break-all font-mono text-[11.5px] font-semibold text-ink">{status.webhookPath}</div>
+              <div className="mt-0.5 break-all text-label font-semibold text-ink">{status.webhookPath}</div>
               {publicUrl && (
                 <>
                   <div className="mt-2 flex items-center justify-between gap-2">
-                    <span className="text-[11px] text-ink-3">Public callback URL</span>
+                    <span className="text-label text-ink-2">Public callback URL</span>
                     {copyButton(publicUrl, 'public', 'Callback URL copied')}
                   </div>
-                  <div className="mt-0.5 break-all font-mono text-[11.5px] font-semibold text-ink">{publicUrl}</div>
+                  <div className="mt-0.5 break-all text-label font-semibold text-ink">{publicUrl}</div>
                 </>
               )}
-              <p className="mt-2 text-[11px] leading-relaxed text-ink-3">
+              <p className="mt-2 text-label leading-relaxed text-ink-2">
                 GET verifies Meta’s subscribe challenge against WHATSAPP_VERIFY_TOKEN. POST checks the X-Hub-Signature-256 HMAC with WHATSAPP_APP_SECRET before processing.
                 {status.webhookPort
                   ? ` A webhook-only listener runs on port ${status.webhookPort}${publicUrl ? '; the free Cloudflare quick tunnel exposes only that port, changes on every npm run dev:full restart and is passed to Meta automatically.' : '. Set WHATSAPP_TUNNEL=cloudflared and start npm run dev:full for a free public HTTPS link.'}`
@@ -239,11 +237,11 @@ function TechnicalDetails({ status, health, copied, onCopy }: { status: WhatsApp
           </div>
           <div>
             <div className="mb-1.5 flex items-center justify-between gap-2">
-              <span className="eyebrow">Settings file example (.env)</span>
+              <h3 className="text-ui font-semibold text-ink">Settings file example (.env)</h3>
               {copyButton(ENV_SAMPLE, 'env', 'Example settings copied')}
             </div>
-            <pre className="muted-scroll overflow-x-auto rounded-xl border border-line bg-[#0A111C] px-3 py-2.5 font-mono text-[11px] leading-relaxed text-[#B9C6D8]">{ENV_SAMPLE}</pre>
-            <p className="mt-2 text-[11px] leading-relaxed text-ink-3">Optional: WHATSAPP_API_BASE_URL points at a mock or proxy; WHATSAPP_GRAPH_VERSION overrides v21.0. Restart the server after changing the file. Staff can also be linked by adding a phone number to their account under Users &amp; Access.</p>
+            <pre className="muted-scroll overflow-x-auto rounded-md border border-line bg-surface-2 px-3 py-2.5 font-mono text-label leading-relaxed text-ink">{ENV_SAMPLE}</pre>
+            <p className="mt-2 text-label leading-relaxed text-ink-2">Optional: WHATSAPP_API_BASE_URL points at a mock or proxy; WHATSAPP_GRAPH_VERSION overrides v21.0. Restart the server after changing the file. Staff can also be linked by adding a phone number to their account under Users &amp; Access.</p>
           </div>
         </div>
       </div>
@@ -344,8 +342,7 @@ export function WhatsAppCentrePage() {
   const agent = status?.agent
   const agentOn = Boolean(agent?.enabled)
   const connection = status ? connectionOf(status, health, healthQuery.isLoading || healthRefreshing, agentOn) : null
-  const connectionStyle = connection ? connectionStyles[connection.tone] : null
-  const examples = agentOn ? agentExamples(currentProject?.name ?? null) : ruleExamples(currentProject?.id ?? null)
+    const examples = agentOn ? agentExamples(currentProject?.name ?? null) : ruleExamples(currentProject?.id ?? null)
   const linkedPhones = (status?.registeredPhoneUsers ?? 0) + (status?.authorizedSenders ?? 0)
   const freeTier = health?.freeTier
   const freePercent = freeTier ? Math.min(100, Math.round((freeTier.used / Math.max(1, freeTier.limit)) * 100)) : 0
@@ -367,7 +364,7 @@ export function WhatsAppCentrePage() {
         ? await sendWhatsApp({ to, recordId: selectedRecord.id, intro: intro.trim() || DEFAULT_INTRO })
         : await sendWhatsApp({ to, message: message.trim() })
       setLastSent(result)
-      toast.success('Message sent to WhatsApp', `${phoneLabel(result.to)}${result.recordId ? ' · with record details' : ''}`)
+      toast.success('Message sent to WhatsApp', `${phoneLabel(result.to)}${result.recordId ? ', with record details' : ''}`)
       if (mode === 'custom') setMessage('')
     } catch (caught) {
       setSendError(caught instanceof Error ? caught.message : 'The message could not be sent.')
@@ -388,13 +385,12 @@ export function WhatsAppCentrePage() {
     : ''
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       <PageHeader
-        eyebrow="Communication"
-        title="WhatsApp Centre"
+        title="WhatsApp centre"
         description="Send record alerts to staff on WhatsApp, and let linked staff ask Biggie about site records or report issues from their phone."
         actions={
-          <Button variant="secondary" size="sm" icon={<RefreshCw size={13} className={statusQuery.isFetching ? 'animate-spin' : ''} />} onClick={refresh}>Refresh</Button>
+          <Button variant="secondary" icon={<RefreshCw size={15} className={statusQuery.isFetching ? 'animate-spin' : ''} />} onClick={refresh}>Refresh</Button>
         }
       />
 
@@ -404,53 +400,38 @@ export function WhatsAppCentrePage() {
         <div className="surface space-y-3 p-5"><Skeleton className="h-5 w-56" /><Skeleton className="h-3 w-full max-w-xl" /><Skeleton className="h-3 w-2/3" /></div>
       )}
 
-      {status && connection && connectionStyle && (
+      {status && connection && (
         <>
           {/* Connection status, from the live check with Meta */}
-          <section className={cn('relative overflow-hidden rounded-[1.35rem] border p-4 sm:p-5', connectionStyle.box)} role={connection.tone === 'critical' ? 'alert' : 'status'}>
-            <div className="flex flex-wrap items-start gap-3.5">
-              <span className={cn('grid size-11 shrink-0 place-items-center rounded-2xl border', connectionStyle.icon)} aria-hidden="true">
-                {connection.tone === 'success' ? <CheckCircle2 size={21} /> : connection.tone === 'critical' ? <XCircle size={21} /> : connection.tone === 'warning' ? <AlertTriangle size={21} /> : <Loader2 size={21} className="animate-spin" />}
-              </span>
+          <section className="surface p-4 sm:p-5" role={connection.tone === 'critical' ? 'alert' : 'status'}>
+            <div className="flex flex-wrap items-start gap-3">
+              {connection.badge === 'Checking' ? <Loader2 size={20} className="mt-1 animate-spin text-ink-3" aria-hidden="true" /> : <SignMark tone={connection.tone} size={20} className="mt-1" />}
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="font-display text-[16px] font-semibold tracking-tight text-ink">{connection.title}</h2>
-                  <Badge tone={connectionStyle.badge} dot>{connection.badge}</Badge>
+                  <h2 className="font-display text-title font-semibold text-ink">{connection.title}</h2>
                 </div>
-                <p className="mt-1 max-w-3xl text-[12.5px] leading-relaxed text-ink-2">{connection.text}</p>
-                <div className="mt-3 flex flex-wrap gap-1.5">
-                  {agent && (
-                    <span className={cn('inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold', agentOn ? 'border-gold-bright/30 bg-gold-soft text-gold' : 'border-line bg-surface-2 text-ink-2')}>
-                      <Sparkles size={11} />{agentOn ? 'Biggie AI replies on' : 'Basic automatic replies'}
-                    </span>
-                  )}
-                  <span className="rounded-lg border border-line bg-surface-2 px-2.5 py-1 text-[11px] font-bold text-ink-2">{linkedPhones} staff phone{linkedPhones === 1 ? '' : 's'} linked</span>
-                  {freeTier && <span className="rounded-lg border border-line bg-surface-2 px-2.5 py-1 text-[11px] font-bold text-ink-2">{freeTier.remaining.toLocaleString('en-IN')} free replies left this month</span>}
-                  {Boolean(status.pendingReplies) && <span className="inline-flex items-center gap-1 rounded-lg border border-info/25 bg-info-soft px-2.5 py-1 text-[11px] font-bold text-info"><Loader2 size={11} className="animate-spin" />Replying to {status.pendingReplies}</span>}
-                </div>
+                <p className="mt-1 max-w-[70ch] text-body leading-relaxed text-ink-2">{connection.text}</p>
+                <p className="mt-2 text-label text-ink-2">
+                  {agent ? (agentOn ? 'Biggie replies are on. ' : 'Basic automatic replies. ') : ''}
+                  {linkedPhones} staff phone{linkedPhones === 1 ? '' : 's'} linked.
+                  {freeTier ? ` ${freeTier.remaining.toLocaleString('en-IN')} free replies left this month.` : ''}
+                  {status.pendingReplies ? ` Replying to ${status.pendingReplies} now.` : ''}
+                </p>
               </div>
               {configured && (
-                <div className="w-full pl-[3.6rem] sm:w-auto sm:pl-0">
-                  <Button variant="secondary" size="xs" icon={<RefreshCw size={12} className={healthRefreshing ? 'animate-spin' : undefined} />} onClick={() => void refreshHealth()} disabled={healthRefreshing}>
-                    Check again
-                  </Button>
-                </div>
+                <Button variant="secondary" className="w-full sm:w-auto" icon={<RefreshCw size={15} className={healthRefreshing ? 'animate-spin' : undefined} />} onClick={() => void refreshHealth()} disabled={healthRefreshing}>
+                  Check again
+                </Button>
               )}
             </div>
           </section>
 
-          <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
+          <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
             {/* Composer */}
             <section className="surface overflow-hidden">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line-soft px-4 py-3 sm:px-5">
-                <div className="flex items-center gap-2.5">
-                  <span className="grid size-9 place-items-center rounded-xl border border-gold-bright/25 bg-gold-soft text-gold"><Send size={16} /></span>
-                  <div>
-                    <div className="eyebrow">Outgoing</div>
-                    <h2 className="font-display text-[15px] font-semibold tracking-tight text-ink">Send a WhatsApp message</h2>
-                  </div>
-                </div>
-                <Badge tone={connectionStyle.badge} dot>{connection.badge}</Badge>
+                <h2 className="font-display text-title font-semibold text-ink">Send a WhatsApp message</h2>
+                <Badge tone={connection.tone}>{connection.badge}</Badge>
               </div>
 
               {!canSend ? (
@@ -464,27 +445,19 @@ export function WhatsAppCentrePage() {
                       {connection.tone === 'critical' ? 'WhatsApp is disconnected, so anything you send now will fail. It will be kept in the log as not sent.' : 'Anything you send now will fail and be kept in the log as not sent.'}
                     </InlineAlert>
                   )}
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {([['record', 'Share a record', <FileText key="r" size={13} />], ['custom', 'Write a message', <MessageCircle key="c" size={13} />]] as const).map(([value, label, icon]) => (
-                      <button
-                        key={value}
-                        type="button"
-                        onClick={() => { setMode(value); setSendError(null) }}
-                        aria-pressed={mode === value}
-                        className={cn('inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[12px] font-bold transition-colors', mode === value ? 'border-gold-bright/45 bg-gold-soft text-gold' : 'border-line bg-surface-2 text-ink-2 hover:border-ink-3/40 hover:text-ink')}
-                      >
-                        {icon}{label}
-                      </button>
-                    ))}
-                  </div>
+                  <SegmentedControl
+                    value={mode}
+                    onChange={(value) => { setMode(value); setSendError(null) }}
+                    options={[{ value: 'record', label: 'Share a record', icon: <FileText size={15} /> }, { value: 'custom', label: 'Write a message', icon: <MessageCircle size={15} /> }]}
+                  />
 
                   <label className="block">
                     <span className="label">WhatsApp number</span>
                     <span className="relative block">
-                      <Phone size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-3" />
-                      <input value={to} onChange={(event) => setTo(event.target.value)} className="field pl-9 font-mono" placeholder="+91 98765 43210" inputMode="tel" autoComplete="off" aria-label="WhatsApp number" />
+                      <Phone size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-3" />
+                      <input value={to} onChange={(event) => setTo(event.target.value)} className="field pl-9" placeholder="+91 98765 43210" inputMode="tel" autoComplete="off" aria-label="WhatsApp number" />
                     </span>
-                    <span className="mt-1.5 block text-[11px] leading-relaxed text-ink-3">Include the country code (+91 for India). Spaces don’t matter.</span>
+                    <span className="mt-1.5 block text-label leading-relaxed text-ink-2">Include the country code (+91 for India). Spaces don’t matter.</span>
                   </label>
 
                   {mode === 'record' ? (
@@ -492,33 +465,33 @@ export function WhatsAppCentrePage() {
                       <div>
                         <span className="label">Record to share</span>
                         {selectedRecord ? (
-                          <div className="rounded-xl border border-gold-bright/35 bg-gold-soft/40 p-3">
+                          <div className="rounded-lg border border-action bg-info-soft p-3">
                             <div className="flex flex-wrap items-start justify-between gap-2">
                               <div className="min-w-0">
                                 <div className="flex flex-wrap items-center gap-2">
                                   <Badge tone={statusTone(selectedRecord.status)}>{selectedRecord.status}</Badge>
                                   {selectedRecord.priority && <Badge tone="neutral">{selectedRecord.priority}</Badge>}
-                                  <span className="font-mono text-[11px] font-bold text-ink-3">{selectedRecord.code}</span>
+                                  <span className="tabular text-label font-semibold text-ink-2">{selectedRecord.code}</span>
                                 </div>
-                                <div className="mt-1 text-[13px] font-bold text-ink">{selectedRecord.name}</div>
-                                <div className="mt-0.5 text-[11.5px] text-ink-2">{selectedDefinition?.label ?? selectedRecord.type} · {selectedDefinition?.dateLabel ?? 'Due date'} {formatDate(selectedRecord.date)} · {selectedDefinition?.ownerLabel ?? 'Owner'}: {selectedRecord.owner}</div>
+                                <div className="mt-1 text-body font-bold text-ink">{selectedRecord.name}</div>
+                                <div className="mt-0.5 text-label text-ink-2">{selectedDefinition?.label ?? selectedRecord.type}. {selectedDefinition?.dateLabel ?? 'Due date'} {formatDate(selectedRecord.date)}. {selectedDefinition?.ownerLabel ?? 'Owner'}: {selectedRecord.owner}</div>
                               </div>
-                              <Button size="xs" variant="secondary" onClick={() => { setSelectedRecord(null); setSendError(null) }}>Choose another</Button>
+                              <Button variant="secondary" onClick={() => { setSelectedRecord(null); setSendError(null) }}>Choose another</Button>
                             </div>
-                            <p className="mt-2 text-[11px] leading-relaxed text-ink-3">The message is built from the record as it is when you send: type, title, status, date, owner and key details.</p>
+                            <p className="mt-2 text-label leading-relaxed text-ink-2">The message is built from the record as it is when you send: type, title, status, date, owner and key details.</p>
                           </div>
                         ) : (
                           <>
                             <div className="relative">
-                              <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-3" />
-                              <input value={recordQuery} onChange={(event) => setRecordQuery(event.target.value)} className="field pl-9" placeholder="Search by title, number or owner…" aria-label="Search records to share" autoComplete="off" />
-                              {recordsQuery.isFetching && <Loader2 size={14} className="absolute right-3 top-1/2 -translate-y-1/2 animate-spin text-ink-3" />}
+                              <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-3" />
+                              <input value={recordQuery} onChange={(event) => setRecordQuery(event.target.value)} className="field pl-9" placeholder="Search by title, number or owner" aria-label="Search records to share" autoComplete="off" />
+                              {recordsQuery.isFetching && <Loader2 size={15} className="absolute right-3 top-1/2 -translate-y-1/2 animate-spin text-ink-3" />}
                             </div>
                             <div className="muted-scroll mt-2 max-h-[228px] space-y-1 overflow-y-auto pr-1">
-                              {recordsQuery.isLoading && Array.from({ length: 4 }).map((_, index) => <div key={index} className="rounded-xl border border-line-soft p-2.5"><Skeleton className="h-3 w-2/3" /><Skeleton className="mt-1.5 h-2.5 w-1/3" /></div>)}
-                              {recordsQuery.isError && <p className="rounded-xl border border-critical/25 bg-critical-soft px-3 py-2 text-[12px] text-critical">{(recordsQuery.error as Error).message}</p>}
+                              {recordsQuery.isLoading && Array.from({ length: 4 }).map((_, index) => <div key={index} className="rounded-lg border border-line-soft p-2.5"><Skeleton className="h-3 w-2/3" /><Skeleton className="mt-1.5 h-2.5 w-1/3" /></div>)}
+                              {recordsQuery.isError && <p className="rounded-lg bg-critical-soft px-3 py-2 text-ui text-ink">{(recordsQuery.error as Error).message}</p>}
                               {!recordsQuery.isLoading && !recordsQuery.isError && shareRecords.length === 0 && (
-                                <p className="rounded-xl border border-line-soft bg-surface-2/40 px-3 py-4 text-center text-[12px] leading-relaxed text-ink-2">
+                                <p className="rounded-lg bg-surface-2 px-3 py-4 text-center text-ui leading-relaxed text-ink-2">
                                   {projectId === 'all' ? 'Choose a project in the top bar to search its records.' : 'No records match this search.'}
                                 </p>
                               )}
@@ -530,12 +503,12 @@ export function WhatsAppCentrePage() {
                                     key={record.id}
                                     type="button"
                                     onClick={() => { setSelectedRecord(record); setSendError(null) }}
-                                    className="flex w-full items-center gap-2.5 rounded-xl border border-line-soft bg-surface-2/40 px-2.5 py-2 text-left transition-colors hover:border-gold-bright/40 hover:bg-surface-2"
+                                    className="flex min-h-12 w-full items-center gap-2.5 rounded-lg border border-line-soft bg-surface px-2.5 py-2 text-left transition-colors hover:border-line-strong hover:bg-surface-2"
                                   >
-                                    <span className="grid size-8 shrink-0 place-items-center rounded-lg border border-line bg-surface text-gold" title={label} aria-hidden="true"><Icon size={15} /></span>
+                                    <span className="shrink-0 text-ink-3" title={label} aria-hidden="true"><Icon size={16} /></span>
                                     <span className="min-w-0 flex-1">
-                                      <span className="block truncate text-[12.5px] font-bold text-ink">{record.name}</span>
-                                      <span className="mt-0.5 block truncate text-[11px] text-ink-3">{label} · {formatDate(record.date)} · <span className="font-mono">{record.code}</span></span>
+                                      <span className="block truncate text-ui font-bold text-ink">{record.name}</span>
+                                      <span className="mt-0.5 block truncate text-label text-ink-2">{label}, {formatDate(record.date)}, <span className="tabular">{record.code}</span></span>
                                     </span>
                                     <Badge tone={statusTone(record.status)}>{record.status}</Badge>
                                   </button>
@@ -548,14 +521,14 @@ export function WhatsAppCentrePage() {
                       <label className="block">
                         <span className="label">Message heading</span>
                         <input value={intro} onChange={(event) => setIntro(event.target.value)} maxLength={80} className="field" placeholder={DEFAULT_INTRO} aria-label="Message heading" />
-                        <span className="mt-1.5 block text-[11px] text-ink-3">Shown in bold at the top, for example “Observation alert” or “Permit expiring today”.</span>
+                        <span className="mt-1.5 block text-label text-ink-2">Shown in bold at the top, for example “Observation alert” or “Permit expiring today”.</span>
                       </label>
                     </div>
                   ) : (
                     <label className="block">
-                      <span className="label flex items-center justify-between gap-2"><span>Message</span><span className="font-mono font-semibold normal-case tracking-normal text-ink-3">{message.length} / 4096</span></span>
-                      <textarea value={message} onChange={(event) => setMessage(event.target.value)} rows={5} maxLength={4096} className="field resize-y leading-relaxed" placeholder="Write your message…" aria-label="WhatsApp message" />
-                      <span className="mt-1.5 block text-[11px] leading-relaxed text-ink-3">Plain text only. The message is kept in the log below; it isn’t added to any register.</span>
+                      <span className="label flex items-center justify-between gap-2"><span>Message</span><span className="tabular font-medium text-ink-2">{message.length} / 4096</span></span>
+                      <textarea value={message} onChange={(event) => setMessage(event.target.value)} rows={5} maxLength={4096} className="field resize-y leading-relaxed" placeholder="Write your message" aria-label="WhatsApp message" />
+                      <span className="mt-1.5 block text-label leading-relaxed text-ink-2">Plain text only. The message is kept in the log below; it isn’t added to any register.</span>
                     </label>
                   )}
 
@@ -566,16 +539,16 @@ export function WhatsAppCentrePage() {
                   )}
 
                   {lastSent && (
-                    <div className="rounded-xl border border-success/30 bg-success-soft/60 p-3">
-                      <div className="flex flex-wrap items-center gap-2 text-[12.5px] font-bold text-success" title={lastSent.messageId ?? undefined}><CheckCircle2 size={14} /> Sent to {phoneLabel(lastSent.to)}</div>
-                      <div className="mt-1 text-[11px] text-ink-2">WhatsApp accepted it for delivery{lastSent.recordId ? ' with the record details' : ''}. This is what they will see:</div>
-                      <pre className="muted-scroll mt-2 max-h-44 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-line bg-surface px-2.5 py-2 font-sans text-[12px] leading-relaxed text-ink-2">{lastSent.preview}</pre>
+                    <div className="rounded-lg bg-success-soft p-3">
+                      <div className="flex flex-wrap items-center gap-2 text-ui font-semibold text-ink" title={lastSent.messageId ?? undefined}><SignMark tone="success" size={12} /> Sent to {phoneLabel(lastSent.to)}</div>
+                      <div className="mt-1 text-label text-ink-2">WhatsApp accepted it for delivery{lastSent.recordId ? ' with the record details' : ''}. This is what they will see:</div>
+                      <pre className="muted-scroll mt-2 max-h-44 overflow-auto whitespace-pre-wrap break-words rounded-md border border-line bg-surface px-2.5 py-2 font-sans text-ui leading-relaxed text-ink-2">{lastSent.preview}</pre>
                     </div>
                   )}
 
                   <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line-soft pt-3.5">
-                    <span className="text-[11px] leading-relaxed text-ink-3">Every message is kept in the log below with its result.</span>
-                    <Button type="submit" variant="primary" size="sm" loading={sending} icon={<Send size={13} />}>{sending ? 'Sending…' : 'Send WhatsApp'}</Button>
+                    <span className="text-label leading-relaxed text-ink-2">Every message is kept in the log below with its result.</span>
+                    <Button type="submit" variant="primary" loading={sending} icon={<Send size={15} />}>{sending ? 'Sending' : 'Send message'}</Button>
                   </div>
                 </form>
               )}
@@ -583,59 +556,52 @@ export function WhatsAppCentrePage() {
 
             {/* Incoming: how staff use it */}
             <section className="surface overflow-hidden">
-              <div className="flex items-center gap-2.5 border-b border-line-soft px-4 py-3 sm:px-5">
-                <span className="grid size-9 place-items-center rounded-xl border border-info/25 bg-info-soft text-info"><Users size={16} /></span>
-                <div>
-                  <div className="eyebrow">Incoming</div>
-                  <h2 className="font-display text-[15px] font-semibold tracking-tight text-ink">How staff use it</h2>
-                </div>
+              <div className="border-b border-line-soft px-4 py-3 sm:px-5">
+                <h2 className="font-display text-title font-semibold text-ink">How staff use it</h2>
               </div>
               <div className="space-y-4 p-4 sm:p-5">
-                <div className="grid grid-cols-2 gap-2">
-                  <div className="rounded-xl border border-line bg-surface-2/50 px-3 py-2.5">
-                    <div className="text-[11px] font-bold text-ink-3">Linked staff phones</div>
-                    <div className="mt-1 font-display text-[20px] font-semibold leading-none text-ink">{linkedPhones}</div>
-                    <div className="mt-1 text-[11px] leading-snug text-ink-3">
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <div className="text-meta font-semibold text-ink-3">Linked staff phones</div>
+                    <div className="tabular mt-1 font-display text-d3 font-bold leading-none text-ink">{linkedPhones}</div>
+                    <div className="mt-1 text-label leading-snug text-ink-2">
                       Only these numbers get answers.
-                      {context?.canManageUsers ? <> <button type="button" onClick={() => navigate('users')} className="font-bold text-gold hover:underline">Add phones</button></> : null}
+                      {context?.canManageUsers ? <> <button type="button" onClick={() => navigate('users')} className="font-semibold text-action hover:underline">Add phones</button></> : null}
                     </div>
                   </div>
-                  <div className="rounded-xl border border-line bg-surface-2/50 px-3 py-2.5">
-                    <div className="text-[11px] font-bold text-ink-3">Free replies left</div>
-                    <div className={cn('mt-1 font-display text-[20px] font-semibold leading-none', nearLimit ? 'text-critical' : 'text-ink')}>{freeTier ? freeTier.remaining.toLocaleString('en-IN') : '—'}</div>
+                  <div>
+                    <div className="text-meta font-semibold text-ink-3">Free replies left</div>
+                    <div className="tabular mt-1 font-display text-d3 font-bold leading-none text-ink">{freeTier ? freeTier.remaining.toLocaleString('en-IN') : '—'}</div>
                     {freeTier ? (
                       <>
-                        <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-surface-3" role="progressbar" aria-label="Free replies used this month" aria-valuemin={0} aria-valuemax={freeTier.limit} aria-valuenow={freeTier.used}>
-                          <div className={cn('h-full rounded-full transition-all', nearLimit ? 'bg-critical' : 'bg-success')} style={{ width: `${freePercent}%` }} />
-                        </div>
-                        <div className="mt-1 text-[11px] leading-snug text-ink-3">of {freeTier.limit.toLocaleString('en-IN')} this month</div>
+                        <ProgressBar className="mt-2" value={freePercent} tone={nearLimit ? 'critical' : 'success'} label="Free replies used this month" />
+                        <div className="mt-1 text-label leading-snug text-ink-2">of {freeTier.limit.toLocaleString('en-IN')} this month{nearLimit ? ', nearly used up' : ''}</div>
                       </>
                     ) : (
-                      <div className="mt-1 text-[11px] leading-snug text-ink-3">{healthQuery.isLoading ? 'Checking…' : 'Not available'}</div>
+                      <div className="mt-1 text-label leading-snug text-ink-2">{healthQuery.isLoading ? 'Checking' : 'Not available'}</div>
                     )}
                   </div>
                 </div>
                 {freeTier && (
-                  <p className="text-[11px] leading-relaxed text-ink-3">Meta gives 1,000 free replies a month. With no payment card on the WhatsApp account, replies pause after that until {formatDate(freeTier.resetsOn)}, so you are never charged. Messages staff send in are always free.</p>
+                  <p className="text-label leading-relaxed text-ink-2">Meta gives 1,000 free replies a month. With no payment card on the WhatsApp account, replies pause after that until {formatDate(freeTier.resetsOn)}, so you are never charged. Messages staff send in are always free.</p>
                 )}
 
                 <div>
-                  <div className="mb-1.5 flex items-center gap-1.5 text-[11.5px] font-bold text-ink-2"><Sparkles size={12} className="text-gold" />{agentOn ? 'Staff can write normally, for example:' : 'Messages staff can send:'}</div>
-                  <ul className="space-y-2">
+                  <h3 className="mb-2 text-ui font-semibold text-ink">{agentOn ? 'Staff can write normally, for example:' : 'Messages staff can send:'}</h3>
+                  <ul className="divide-y divide-line-soft border-y border-line-soft">
                     {examples.map((item) => (
-                      <li key={item.title} className="rounded-xl border border-line-soft bg-surface-2/40 px-3 py-2.5">
-                        <div className="text-[12px] font-bold text-ink">{item.title}</div>
-                        <p className="mt-1 whitespace-pre-wrap break-words rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[12px] leading-relaxed text-ink">“{item.example}”</p>
-                        <p className="mt-1.5 text-[11px] leading-relaxed text-ink-3">{item.note}</p>
+                      <li key={item.title} className="py-3">
+                        <div className="text-ui font-semibold text-ink">{item.title}</div>
+                        <p className="mt-1 whitespace-pre-wrap break-words rounded-md bg-surface-2 px-2.5 py-1.5 text-ui leading-relaxed text-ink">“{item.example}”</p>
+                        <p className="mt-1.5 text-label leading-relaxed text-ink-2">{item.note}</p>
                       </li>
                     ))}
                   </ul>
                 </div>
 
-                <div className="flex items-start gap-2 rounded-xl border border-line bg-surface-2/40 px-3 py-2.5 text-[11.5px] leading-relaxed text-ink-2">
-                  <ShieldCheck size={14} className="mt-0.5 shrink-0 text-success" />
-                  <span><span className="font-bold text-ink">Safe by design.</span> Unknown numbers get no data. Each person only sees records their role and project allow. {agentOn ? 'Biggie can read and prepare drafts, but nothing is saved or changed until the person replies YES.' : 'Records are only created when the person’s role allows it.'}</span>
-                </div>
+                <InlineAlert tone="success" title="Safe by design">
+                  Unknown numbers get no data. Each person only sees records their role and project allow. {agentOn ? 'Biggie can read and prepare drafts, but nothing is saved or changed until the person replies YES.' : 'Records are only created when the person’s role allows it.'}
+                </InlineAlert>
               </div>
             </section>
           </div>
@@ -643,37 +609,26 @@ export function WhatsAppCentrePage() {
           {/* Message log */}
           <section className="surface overflow-hidden">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line-soft px-4 py-3 sm:px-5">
-              <div className="flex items-center gap-2.5">
-                <span className="grid size-9 place-items-center rounded-xl border border-line bg-surface-2 text-ink-2"><MessageCircle size={16} /></span>
-                <div>
-                  <div className="eyebrow">Message log</div>
-                  <h2 className="font-display text-[15px] font-semibold tracking-tight text-ink">WhatsApp messages</h2>
-                </div>
-              </div>
+              <h2 className="font-display text-title font-semibold text-ink">WhatsApp messages</h2>
               <div className="flex flex-wrap items-center gap-1.5">
                 <Badge tone="success">{counts.sent} sent</Badge>
                 <Badge tone={counts.failed ? 'critical' : 'neutral'}>{counts.failed} not sent</Badge>
-                <Badge tone="info">{counts.inbound} received</Badge>
+                <Badge tone="gold">{counts.inbound} received</Badge>
               </div>
             </div>
-            <div className="flex flex-wrap items-center gap-1.5 border-b border-line-soft px-4 py-2.5 sm:px-5">
-              {(['all', 'inbound', 'outbound', 'failed'] as const).map((filter) => (
-                <button
-                  key={filter}
-                  type="button"
-                  onClick={() => setLogFilter(filter)}
-                  aria-pressed={logFilter === filter}
-                  className={cn('rounded-lg px-2.5 py-1 text-[11.5px] font-bold transition-colors', logFilter === filter ? 'bg-gold-soft text-gold' : 'text-ink-2 hover:bg-surface-3 hover:text-ink')}
-                >
-                  {filter === 'all' ? `All ${messages.length}` : filter === 'failed' ? `Not sent ${counts.failed}` : filter === 'inbound' ? `Received ${counts.inbound}` : `Sent by us ${counts.sent + counts.failed}`}
-                </button>
-              ))}
-              {!context?.isAdmin && <span className="ml-auto flex items-center gap-1 text-[11px] text-ink-3"><Info size={11} />Showing messages you sent or received</span>}
+            <div className="flex flex-wrap items-center gap-2 border-b border-line-soft px-4 py-3 sm:px-5">
+              <SegmentedControl
+                value={logFilter}
+                onChange={setLogFilter}
+                options={(['all', 'inbound', 'outbound', 'failed'] as const).map((filter) => ({ value: filter, label: filter === 'all' ? `All ${messages.length}` : filter === 'failed' ? `Not sent ${counts.failed}` : filter === 'inbound' ? `Received ${counts.inbound}` : `Sent by us ${counts.sent + counts.failed}` }))}
+                className="max-w-full flex-wrap"
+              />
+              {!context?.isAdmin && <span className="ml-auto text-label text-ink-2">Showing messages you sent or received</span>}
             </div>
 
             {messages.length === 0 ? (
               <EmptyState
-                icon={<MessageCircle size={22} />}
+                icon={<MessageCircle size={24} />}
                 title="No WhatsApp messages yet"
                 description={configured ? 'Send a message above, or message the WhatsApp number from a linked phone. Everything sent and received shows up here.' : 'Once WhatsApp is set up, messages you send and messages staff send in will show up here.'}
               />
@@ -692,7 +647,7 @@ export function WhatsAppCentrePage() {
                 ))}
               </ul>
             )}
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line-soft px-4 py-2.5 text-[11px] text-ink-3 sm:px-5">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line-soft px-4 py-2.5 text-label text-ink-3 sm:px-5">
               <span>Updates every 30 seconds.</span>
               <span>Showing {filteredMessages.length} of {messages.length} most recent</span>
             </div>

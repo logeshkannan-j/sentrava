@@ -67,7 +67,9 @@ export function departmentDefinition(department) {
   return DEPARTMENTS[department] ?? { label: department, description: '' }
 }
 
-export const DEMO_PASSWORD = process.env.SENTRAVA_DEMO_PASSWORD?.trim() || 'Sentrava@2026'
+/** The sample accounts' password, printed in the README and on the demo sign-in page, so never safe for real data. */
+export const PUBLIC_DEMO_PASSWORD = 'Sentrava@2026'
+export const DEMO_PASSWORD = process.env.SENTRAVA_DEMO_PASSWORD?.trim() || PUBLIC_DEMO_PASSWORD
 
 /** Seeded local demo accounts — one for each of the eight department roles. */
 export const DEMO_USERS = [

@@ -26,12 +26,24 @@ export interface NavCreateConfig {
 
 export interface NavItem {
   key: string
+  /** The page's name in sentence case: shown in the menus and as the page title. */
   label: string
+  /** One short word for the phone's bottom menu, where there is room for about ten letters. */
+  short?: string
   group: string
   icon: LucideIcon
+  /** One plain line: what the page is for. Shown in search and in the Quick create menu. */
   description: string
+  /** Other words people may search for (older names, abbreviations). Never shown. */
+  keywords?: string
   kind: NavKind
+  /**
+   * The name notifications and older links use for this page (a register's module name, or the page's earlier
+   * title). Never shown. For the module a register page filters its records by, see `recordsModule`.
+   */
   module?: string
+  /** Only where two pages share one record type: this page lists just the records filed under this module. */
+  recordsModule?: string
   type?: string
   types?: string[]
   initialStatus?: string
@@ -46,14 +58,14 @@ export interface NavGroup {
 
 export const navGroups: NavGroup[] = [
   { id: 'overview', label: 'Overview' },
-  { id: 'operations', label: 'Project Operations' },
-  { id: 'safety', label: 'Safety Management' },
+  { id: 'operations', label: 'Project operations' },
+  { id: 'safety', label: 'Safety management' },
   { id: 'engineering', label: 'Engineering' },
   { id: 'mep', label: 'MEP' },
   { id: 'quality', label: 'Quality' },
-  { id: 'security', label: 'Security & Access' },
-  { id: 'workforce', label: 'Workforce & HR' },
-  { id: 'procurement', label: 'PPE & Materials' },
+  { id: 'security', label: 'Security and access' },
+  { id: 'workforce', label: 'Workforce and HR' },
+  { id: 'procurement', label: 'PPE and materials' },
   { id: 'intelligence', label: 'Intelligence' },
   { id: 'communication', label: 'Communication' },
   { id: 'administration', label: 'Administration' },
@@ -65,88 +77,94 @@ const create = (type: string, module: string, status: string, prefix: string, la
 type RawNavItem = Omit<NavItem, 'description'> & { description?: string }
 const groupLabelById = Object.fromEntries(navGroups.map((group) => [group.id, group.label])) as Record<string, string>
 
+/*
+ * Every page of the app. `key` is the page's address (#key), so keys, kinds and record types never change.
+ * `label` is what people read. Where the label differs from the name used in notifications and older links,
+ * `module` keeps that earlier name (register pages get it from their create settings further down).
+ */
 const rawNavItems: RawNavItem[] = [
   // OVERVIEW
-  { key: 'dashboard', label: 'Global Dashboard', group: 'overview', icon: LayoutDashboard, kind: 'dashboard', description: 'Safety, workforce and site performance for the selected project at a glance.' },
-  { key: 'monthly-report', label: 'Monthly Safety Report', group: 'overview', icon: CalendarCheck, kind: 'monthly-report', description: 'Monthly safety performance: manpower, safe man-hours, training, observations, injuries, NCRs, walk-throughs and the site score.' },
-  { key: 'departments', label: 'Department Dashboards', group: 'overview', icon: Layers, kind: 'departments', description: 'Live register status, workload and activity for every department your role can access.' },
-  { key: 'command-centre', label: 'Command Centre', group: 'overview', icon: Radar, kind: 'command-centre', description: 'Live operational picture combining gates, alerts, approvals and site activity.' },
-  { key: 'project-overview', label: 'Project Overview', group: 'overview', icon: Map, kind: 'project-overview', description: 'Interactive site map, zones, permits, incidents and emergency infrastructure.' },
+  { key: 'dashboard', label: 'Dashboard', module: 'Global Dashboard', group: 'overview', icon: LayoutDashboard, kind: 'dashboard', description: 'The site’s safety figures and what needs attention today.' },
+  { key: 'monthly-report', label: 'Monthly safety report', module: 'Monthly Safety Report', group: 'overview', icon: CalendarCheck, kind: 'monthly-report', description: 'The month’s safety figures: manpower, safe man-hours, training, observations, injuries and the site score.' },
+  { key: 'departments', label: 'Department dashboards', short: 'Departments', module: 'Department Dashboards', group: 'overview', icon: Layers, kind: 'departments', description: 'Each department’s registers, open work and recent activity.' },
+  { key: 'command-centre', label: 'Command centre', module: 'Command Centre', group: 'overview', icon: Radar, kind: 'command-centre', description: 'What is happening on site right now: gates, alerts, approvals and activity.' },
+  { key: 'project-overview', label: 'Project overview', module: 'Project Overview', group: 'overview', icon: Map, kind: 'project-overview', description: 'The site map with its zones, active permits, incidents and emergency points.' },
 
   // PROJECT OPERATIONS
   { key: 'projects', label: 'Projects', group: 'operations', icon: FolderKanban, kind: 'projects', description: 'Your projects with progress, client and site location.' },
-  { key: 'site-activities', label: 'Site Activities', group: 'operations', icon: Activity, kind: 'records', types: ['activity'], create: create('activity', 'Site Activities', 'Planned', 'ACT', 'New site activity', 'Planned date') },
-  // One daily site report covers both progress and manpower (earlier listed twice, as "DPR" and "DLR"); #dlr links still open it.
-  { key: 'dpr', label: 'Daily Progress Reports', group: 'operations', icon: FileText, kind: 'records', types: ['dlr'], create: create('dlr', 'Daily Progress Reports', 'Draft', 'DLR', 'New daily progress report', 'Report date') },
-  { key: 'workforce', label: 'Workforce', group: 'operations', icon: HardHat, kind: 'records', types: ['worker'], create: create('worker', 'Workforce', 'Draft', 'WRK', 'Register worker', 'Induction date') },
+  { key: 'site-activities', label: 'Site activities', group: 'operations', icon: Activity, kind: 'records', types: ['activity'], create: create('activity', 'Site Activities', 'Planned', 'ACT', 'New site activity', 'Planned date') },
+  // One daily site report covers both progress and manpower. It was once listed twice, as the daily progress
+  // report (DPR) and the daily labour report (DLR): old #dlr links open this page, and searching either name finds it.
+  { key: 'dpr', label: 'Daily progress reports', keywords: 'DPR DLR daily labour report daily site report manpower report', group: 'operations', icon: FileText, kind: 'records', types: ['dlr'], create: create('dlr', 'Daily Progress Reports', 'Draft', 'DLR', 'New daily progress report', 'Report date') },
+  { key: 'workforce', label: 'Workforce', keywords: 'workers labour list', group: 'operations', icon: HardHat, kind: 'records', types: ['worker'], create: create('worker', 'Workforce', 'Draft', 'WRK', 'Add worker record', 'Induction date') },
   { key: 'contractors', label: 'Contractors', group: 'operations', icon: Building2, kind: 'records', types: ['contractor'], create: create('contractor', 'Contractors', 'Draft', 'CON', 'New contractor') },
 
   // SAFETY MANAGEMENT
-  { key: 'permits', label: 'Permit to Work', group: 'safety', icon: ShieldCheck, kind: 'records', types: ['permit'], create: create('permit', 'Permit to Work', 'Draft', 'PTW', 'New permit', 'Valid until') },
-  { key: 'permit-checklists', label: 'Permit Checklists', group: 'safety', icon: ListChecks, kind: 'permit-checklists', description: 'Compliance checklists for each permit type. Upload your company list from Excel.' },
-  { key: 'risk-assessments', label: 'Risk Assessment', group: 'safety', icon: ClipboardList, kind: 'records', types: ['risk_assessment'], create: create('risk_assessment', 'Risk Assessment', 'Draft', 'RA', 'New risk assessment', 'Review date') },
-  { key: 'jsa', label: 'JSA / HIRA', group: 'safety', icon: SearchCheck, kind: 'records', types: ['jsa'], create: create('jsa', 'JSA / HIRA', 'Draft', 'JSA', 'New JSA / HIRA', 'Review date') },
+  { key: 'permits', label: 'Permit to work', short: 'Permits', keywords: 'PTW work permit hot work height', group: 'safety', icon: ShieldCheck, kind: 'records', types: ['permit'], create: create('permit', 'Permit to Work', 'Draft', 'PTW', 'New permit', 'Valid until') },
+  { key: 'permit-checklists', label: 'Permit checklists', module: 'Permit Checklists', group: 'safety', icon: ListChecks, kind: 'permit-checklists', description: 'The checks to tick for each type of permit. You can upload your company’s list from Excel.' },
+  { key: 'risk-assessments', label: 'Risk assessment', group: 'safety', icon: ClipboardList, kind: 'records', types: ['risk_assessment'], create: create('risk_assessment', 'Risk Assessment', 'Draft', 'RA', 'New risk assessment', 'Review date') },
+  { key: 'jsa', label: 'JSA / HIRA', keywords: 'job safety analysis hazard identification', group: 'safety', icon: SearchCheck, kind: 'records', types: ['jsa'], create: create('jsa', 'JSA / HIRA', 'Draft', 'JSA', 'New JSA / HIRA', 'Review date') },
   { key: 'inspections', label: 'Inspections', group: 'safety', icon: ClipboardCheck, kind: 'records', types: ['inspection'], create: create('inspection', 'Inspections', 'Scheduled', 'INS', 'Schedule inspection', 'Scheduled date') },
   { key: 'observations', label: 'Observations', group: 'safety', icon: Eye, kind: 'records', types: ['observation'], create: create('observation', 'Observations', 'Open', 'OBS', 'Report observation', 'Due date') },
-  { key: 'ncr', label: 'NCR / CAPA', group: 'safety', icon: FileWarning, kind: 'records', types: ['ncr'], create: create('ncr', 'NCR / CAPA', 'Open', 'NCR', 'Raise NCR', 'Target closure') },
-  { key: 'incidents', label: 'Incidents', group: 'safety', icon: AlertTriangle, kind: 'records', types: ['incident'], create: create('incident', 'Incidents', 'Open', 'INC', 'Report incident', 'Target close') },
+  { key: 'ncr', label: 'NCR / CAPA', keywords: 'non-conformance corrective preventive action', group: 'safety', icon: FileWarning, kind: 'records', types: ['ncr'], create: create('ncr', 'NCR / CAPA', 'Open', 'NCR', 'Raise NCR', 'Target closure') },
+  { key: 'incidents', label: 'Incidents', keywords: 'accident injury', group: 'safety', icon: AlertTriangle, kind: 'records', types: ['incident'], create: create('incident', 'Incidents', 'Open', 'INC', 'Report incident', 'Target close') },
   { key: 'audits', label: 'Audits', group: 'safety', icon: ScrollText, kind: 'records', types: ['audit'], create: create('audit', 'Audits', 'Planned', 'AUD', 'Plan audit', 'Audit date') },
-  { key: 'ppe', label: 'PPE', group: 'safety', icon: Glasses, kind: 'records', types: ['ppe'], create: create('ppe', 'PPE', 'In stock', 'PPE', 'Add PPE item', 'Re-order date') },
-  { key: 'equipment', label: 'Equipment', group: 'safety', icon: Wrench, kind: 'records', types: ['equipment'], create: create('equipment', 'Equipment', 'Available', 'EQ', 'Register equipment', 'Inspection due') },
-  { key: 'lifting', label: 'Lifting', group: 'safety', icon: ArrowUpFromLine, kind: 'records', types: ['lifting'], create: create('lifting', 'Lifting', 'In review', 'LFT', 'New lift plan', 'Lift date') },
-  { key: 'scaffolding', label: 'Scaffolding', group: 'safety', icon: Building2, kind: 'records', types: ['scaffolding'], create: create('scaffolding', 'Scaffolding', 'Inspection due', 'SCF', 'Register scaffold', 'Next inspection') },
-  { key: 'emergency', label: 'Emergency Management', group: 'safety', icon: Siren, kind: 'records', types: ['emergency'], create: create('emergency', 'Emergency Management', 'Open', 'EMR', 'Add emergency item', 'Due date') },
+  { key: 'ppe', label: 'PPE', keywords: 'helmet harness gloves safety shoes', group: 'safety', icon: Glasses, kind: 'records', types: ['ppe'], create: create('ppe', 'PPE', 'In stock', 'PPE', 'Add PPE item', 'Re-order date') },
+  { key: 'equipment', label: 'Equipment', keywords: 'plant machinery', group: 'safety', icon: Wrench, kind: 'records', types: ['equipment'], create: create('equipment', 'Equipment', 'Available', 'EQ', 'Register equipment', 'Inspection due') },
+  { key: 'lifting', label: 'Lifting', keywords: 'lift plan crane', group: 'safety', icon: ArrowUpFromLine, kind: 'records', types: ['lifting'], create: create('lifting', 'Lifting', 'In review', 'LFT', 'New lift plan', 'Lift date') },
+  { key: 'scaffolding', label: 'Scaffolding', keywords: 'scaffold tag', group: 'safety', icon: Building2, kind: 'records', types: ['scaffolding'], create: create('scaffolding', 'Scaffolding', 'Inspection due', 'SCF', 'Register scaffold', 'Next inspection') },
+  { key: 'emergency', label: 'Emergency management', group: 'safety', icon: Siren, kind: 'records', types: ['emergency'], create: create('emergency', 'Emergency Management', 'Open', 'EMR', 'Add emergency item', 'Due date') },
   { key: 'environment', label: 'Environment', group: 'safety', icon: Leaf, kind: 'records', types: ['environment'], create: create('environment', 'Environment', 'Open', 'ENV', 'New environmental check', 'Due date') },
 
   // SECURITY & ACCESS
-  { key: 'gate-dashboard', label: 'Gate Dashboard', group: 'security', icon: DoorOpen, kind: 'gate-dashboard', description: 'Control-room view of workers, visitors, vehicles and gate events.' },
-  { key: 'worker-entry', label: 'Worker Entry / Exit', group: 'security', icon: ScanLine, kind: 'gate-terminal', description: 'Fast gate terminal with QR scanning, checks and entry / exit actions.' },
-  { key: 'visitors', label: 'Visitor Management', group: 'security', icon: UserCheck, kind: 'records', types: ['visitor'], create: create('visitor', 'Visitor Management', 'Pending', 'VIS', 'Pre-register visitor', 'Visit date') },
-  { key: 'vehicles', label: 'Vehicle Management', group: 'security', icon: Car, kind: 'records', types: ['vehicle'], create: create('vehicle', 'Vehicle Management', 'Scheduled', 'VEH', 'Register vehicle', 'Expected date') },
-  { key: 'materials', label: 'Material Gate Pass', group: 'security', icon: PackageCheck, kind: 'records', types: ['material'], create: create('material', 'Material Gate Pass', 'Pending', 'MGP', 'New material gate pass', 'Movement date') },
-  { key: 'access-control', label: 'Access Control', group: 'security', icon: KeyRound, kind: 'records', types: ['access'], create: create('access', 'Access Control', 'Pending', 'GA', 'Issue gate pass', 'Valid until') },
-  { key: 'security-team', label: 'Security Team', group: 'security', icon: ShieldCheck, kind: 'security-team', description: 'Security roster with designations, gate assignments, shifts and on-duty status.' },
+  { key: 'gate-dashboard', label: 'Gate dashboard', short: 'Gate', module: 'Gate Dashboard', group: 'security', icon: DoorOpen, kind: 'gate-dashboard', description: 'Who and what has come through the gate: workers, visitors and vehicles.' },
+  { key: 'worker-entry', label: 'Worker entry and exit', module: 'Worker Entry / Exit', keywords: 'gate terminal scan QR', group: 'security', icon: ScanLine, kind: 'gate-terminal', description: 'The gate terminal: scan an ID card to let a worker in or out.' },
+  { key: 'visitors', label: 'Visitor management', group: 'security', icon: UserCheck, kind: 'records', types: ['visitor'], create: create('visitor', 'Visitor Management', 'Pending', 'VIS', 'Pre-register visitor', 'Visit date') },
+  { key: 'vehicles', label: 'Vehicle management', group: 'security', icon: Car, kind: 'records', types: ['vehicle'], create: create('vehicle', 'Vehicle Management', 'Scheduled', 'VEH', 'Register vehicle', 'Expected date') },
+  { key: 'materials', label: 'Material gate pass', group: 'security', icon: PackageCheck, kind: 'records', types: ['material'], create: create('material', 'Material Gate Pass', 'Pending', 'MGP', 'New material gate pass', 'Movement date') },
+  { key: 'access-control', label: 'Access control', keywords: 'gate pass', group: 'security', icon: KeyRound, kind: 'records', types: ['access'], create: create('access', 'Access Control', 'Pending', 'GA', 'Issue gate pass', 'Valid until') },
+  { key: 'security-team', label: 'Security team', module: 'Security Team', keywords: 'guards roster', group: 'security', icon: ShieldCheck, kind: 'security-team', description: 'The security guards, their gates and shifts, and who is on duty.' },
 
   // WORKFORCE
-  { key: 'worker-registration', label: 'Worker Registration', group: 'workforce', icon: UserPlus, kind: 'worker-registration', description: 'Eight-step onboarding from personal details to digital ID.' },
-  { key: 'staff-directory', label: 'Staff Directory', group: 'workforce', icon: Contact, kind: 'staff-directory', description: 'Employees and contractors with live IN / OUT status, movement history and date, month and year filters.' },
-  { key: 'induction-documents', label: 'Induction Documents', group: 'workforce', icon: FileUp, kind: 'induction-documents', description: 'Contractor-uploaded worker induction documents with uploader details, timestamps and screening decisions.' },
-  { key: 'identity-verification', label: 'Identity Verification', group: 'workforce', icon: BadgeCheck, kind: 'records', types: ['worker'], initialStatus: 'Pending verification', description: 'Review submitted worker identities and clear them for induction.' },
+  { key: 'worker-registration', label: 'Worker registration', short: 'Register', module: 'Worker Registration', keywords: 'onboarding new worker sign up', group: 'workforce', icon: UserPlus, kind: 'worker-registration', description: 'Sign up a new worker step by step, from personal details to the ID card.' },
+  { key: 'staff-directory', label: 'Staff directory', module: 'Staff Directory', group: 'workforce', icon: Contact, kind: 'staff-directory', description: 'Employees and contractors’ people, with who is in or out and their gate history.' },
+  { key: 'induction-documents', label: 'Induction documents', module: 'Induction Documents', group: 'workforce', icon: FileUp, kind: 'induction-documents', description: 'Induction papers uploaded by contractors, checked and then accepted or sent back.' },
+  { key: 'identity-verification', label: 'Identity verification', module: 'Identity Verification', group: 'workforce', icon: BadgeCheck, kind: 'records', types: ['worker'], initialStatus: 'Pending verification', description: 'Check a new worker’s identity papers and clear them for induction.' },
   { key: 'induction', label: 'Induction', group: 'workforce', icon: BookOpen, kind: 'records', types: ['induction'], create: create('induction', 'Induction', 'Scheduled', 'IND', 'Schedule induction', 'Induction date') },
-  { key: 'id-cards', label: 'Digital ID Cards', group: 'workforce', icon: IdCard, kind: 'id-cards', description: 'Create, check and print worker ID cards.' },
-  { key: 'id-card-control', label: 'ID Card Control', group: 'workforce', icon: ShieldAlert, kind: 'id-card-control', description: 'Approve, reject or reset worker ID cards; rejected cards are blocked at the gate terminal.' },
+  { key: 'id-cards', label: 'Digital ID cards', module: 'Digital ID Cards', group: 'workforce', icon: IdCard, kind: 'id-cards', description: 'Create, check and print worker ID cards.' },
+  { key: 'id-card-control', label: 'ID card control', module: 'ID Card Control', group: 'workforce', icon: ShieldAlert, kind: 'id-card-control', description: 'Approve, reject or reset worker ID cards. A rejected card is stopped at the gate.' },
   { key: 'training', label: 'Training', group: 'workforce', icon: GraduationCap, kind: 'records', types: ['training'], create: create('training', 'Training', 'Planned', 'TRN', 'Plan training', 'Training date') },
-  { key: 'attendance', label: 'Attendance', group: 'workforce', icon: CalendarCheck, kind: 'records', types: ['attendance'], create: create('attendance', 'Attendance', 'Draft', 'ATT', 'Add daily attendance', 'Date') },
+  { key: 'attendance', label: 'Attendance', keywords: 'head count muster roll present absent', group: 'workforce', icon: CalendarCheck, kind: 'records', types: ['attendance'], create: create('attendance', 'Attendance', 'Draft', 'ATT', 'Add daily attendance', 'Date') },
 
   // INTELLIGENCE
-  { key: 'ai', label: 'Biggie', group: 'intelligence', icon: Sparkles, kind: 'ai', description: 'Biggie, SENTRAVA’s safety companion, answers from your live project records.' },
-  { key: 'analytics', label: 'Analytics', group: 'intelligence', icon: BarChart3, kind: 'analytics', description: 'Safety, workforce, risk and contractor performance analytics.' },
-  { key: 'reports', label: 'Reports', group: 'intelligence', icon: FileBarChart, kind: 'reports', description: 'Board-ready reports with branded PDF and Excel export.' },
-  { key: 'predictive-risk', label: 'Predictive Risk', group: 'intelligence', icon: TrendingUp, kind: 'predictive-risk', description: 'Where risk is building up on site, with a heat map and a 30-day outlook.' },
-  { key: 'document-intelligence', label: 'Document Intelligence', group: 'intelligence', icon: FileSearch, kind: 'records', types: ['document'], create: create('document', 'Document Intelligence', 'Draft', 'DOC', 'Add document', 'Review date') },
+  { key: 'ai', label: 'Biggie', keywords: 'assistant ask chat AI', group: 'intelligence', icon: Sparkles, kind: 'ai', description: 'Ask Biggie, the safety assistant, about your site’s records and safe ways of working.' },
+  { key: 'analytics', label: 'Analytics', keywords: 'charts trends', group: 'intelligence', icon: BarChart3, kind: 'analytics', description: 'Charts of safety, workforce, risk and contractor performance over time.' },
+  { key: 'reports', label: 'Reports', group: 'intelligence', icon: FileBarChart, kind: 'reports', description: 'Ready-made reports to download as PDF or Excel.' },
+  { key: 'predictive-risk', label: 'Predictive risk', module: 'Predictive Risk', group: 'intelligence', icon: TrendingUp, kind: 'predictive-risk', description: 'Where risk is building up on site, with a heat map and a 30-day outlook.' },
+  { key: 'document-intelligence', label: 'Document intelligence', group: 'intelligence', icon: FileSearch, kind: 'records', types: ['document'], create: create('document', 'Document Intelligence', 'Draft', 'DOC', 'Add document', 'Review date') },
 
   // COMMUNICATION
-  { key: 'whatsapp', label: 'WhatsApp Centre', group: 'communication', icon: MessageCircle, kind: 'whatsapp', description: 'Send WhatsApp messages about records, and let your team ask SENTRAVA questions on WhatsApp.' },
-  { key: 'email', label: 'Email Centre', group: 'communication', icon: Mail, kind: 'records', module: 'Email Centre', types: ['message'], create: create('message', 'Email Centre', 'Scheduled', 'MSG', 'New email', 'Send date') },
-  { key: 'notifications', label: 'Notifications', group: 'communication', icon: Bell, kind: 'notifications', description: 'Alerts and approval requests for the selected project.' },
-  { key: 'support-tickets', label: 'Support Tickets', group: 'communication', icon: LifeBuoy, kind: 'records', types: ['ticket'], create: create('ticket', 'Support Tickets', 'Open', 'TKT', 'Raise support ticket', 'Target date') },
+  { key: 'whatsapp', label: 'WhatsApp centre', short: 'WhatsApp', module: 'WhatsApp Centre', group: 'communication', icon: MessageCircle, kind: 'whatsapp', description: 'Send WhatsApp messages about records, and let your team ask SENTRAVA questions on WhatsApp.' },
+  { key: 'email', label: 'Email centre', group: 'communication', icon: Mail, kind: 'records', module: 'Email Centre', recordsModule: 'Email Centre', types: ['message'], create: create('message', 'Email Centre', 'Scheduled', 'MSG', 'New email', 'Send date') },
+  { key: 'notifications', label: 'Notifications', keywords: 'alerts approvals', group: 'communication', icon: Bell, kind: 'notifications', description: 'Alerts and approvals waiting for you on this project.' },
+  { key: 'support-tickets', label: 'Support tickets', keywords: 'help', group: 'communication', icon: LifeBuoy, kind: 'records', types: ['ticket'], create: create('ticket', 'Support Tickets', 'Open', 'TKT', 'Raise support ticket', 'Target date') },
 
   // ADMINISTRATION
-  { key: 'users', label: 'Users & Access', group: 'administration', icon: Users, kind: 'users', description: 'Create department accounts, assign roles and projects, and manage phone numbers linked to WhatsApp.' },
-  { key: 'org-settings', label: 'Organization Settings', group: 'administration', icon: Settings, kind: 'settings', description: 'Organization profile, regional formats, security and notification preferences.' },
-  { key: 'user-permissions', label: 'User Permissions', group: 'administration', icon: UserCog, kind: 'permissions', description: 'What each role can see and do, and which projects it covers.' },
+  { key: 'users', label: 'Users and access', module: 'Users & Access', keywords: 'accounts roles passwords', group: 'administration', icon: Users, kind: 'users', description: 'Add people, give them a role and projects, and manage their WhatsApp numbers.' },
+  { key: 'org-settings', label: 'Organization settings', module: 'Organization Settings', keywords: 'workspace settings preferences', group: 'administration', icon: Settings, kind: 'settings', description: 'Your organization’s name, date and number formats, security and alert settings.' },
+  { key: 'user-permissions', label: 'User permissions', module: 'User Permissions', keywords: 'roles rights', group: 'administration', icon: UserCog, kind: 'permissions', description: 'What each role can see and do, and which projects it covers.' },
   { key: 'integrations', label: 'Integrations', group: 'administration', icon: Plug, kind: 'records', types: ['integration'], create: create('integration', 'Integrations', 'Not configured', 'INT', 'Add integration', 'Review date') },
-  { key: 'legal-documents', label: 'Legal Document Vault', group: 'administration', icon: FolderLock, kind: 'legal-documents', description: 'Store statutory licences, policies and legal documents with attached copies, version history and expiry tracking.' },
-  { key: 'audit-logs', label: 'Audit Logs', group: 'administration', icon: ScrollText, kind: 'audit', description: 'A permanent record of approvals, gate actions and changes to records.' },
-  { key: 'system-health', label: 'System Health', group: 'administration', icon: Server, kind: 'system', description: 'Whether SENTRAVA’s server, database and connected services are working.' },
+  { key: 'legal-documents', label: 'Legal document vault', module: 'Legal Document Vault', keywords: 'licences statutory policies', group: 'administration', icon: FolderLock, kind: 'legal-documents', description: 'Licences, policies and legal papers, with copies, earlier versions and expiry dates.' },
+  { key: 'audit-logs', label: 'Audit logs', module: 'Audit Logs', keywords: 'history who changed', group: 'administration', icon: ScrollText, kind: 'audit', description: 'A permanent record of approvals, gate actions and changes to records.' },
+  { key: 'system-health', label: 'System health', module: 'System Health', group: 'administration', icon: Server, kind: 'system', description: 'Whether SENTRAVA’s server, database and connected services are working.' },
 
   // DOWNLOADS — exact sections in the listed order (1 → 6). Files are served from /downloads/<folder>/.
-  { key: 'downloads-work-permits', label: 'Work Permits', group: 'downloads', icon: ShieldCheck, kind: 'downloads', description: 'Downloadable work permit soft copies for general, lifting, height, excavation, electrical, night and confined-space work.' },
-  { key: 'downloads-checklists', label: 'Site Inspection Checklists', group: 'downloads', icon: ClipboardCheck, kind: 'downloads', description: 'Downloadable site inspection checklists and test sheets for gondolas, MIVAN platforms, RCCB / ELCB, earth pits and labour camps.' },
-  { key: 'downloads-audits', label: 'Rapid Safety Audit Reports', group: 'downloads', icon: FileSearch, kind: 'downloads', description: 'Downloadable rapid safety audit reports for housekeeping and electrical inspections.' },
-  { key: 'downloads-worker-fitness', label: 'Worker Fitness', group: 'downloads', icon: HeartPulse, kind: 'downloads', description: 'Downloadable worker fitness screening forms for height work.' },
-  { key: 'downloads-coshh', label: 'Hazardous Substances (COSHH)', group: 'downloads', icon: FlaskConical, kind: 'downloads', description: 'Downloadable COSHH risk assessment sheets for hazardous substances.' },
-  { key: 'downloads-monthly', label: 'Monthly Reporting', group: 'downloads', icon: FileBarChart, kind: 'downloads', description: 'Monthly safety data sheet, performance score card and archived monthly performance reports.' },
+  { key: 'downloads-work-permits', label: 'Work permits', module: 'Work Permits', keywords: 'blank forms soft copy', group: 'downloads', icon: ShieldCheck, kind: 'downloads', description: 'Blank work permit forms to download: general, lifting, height, excavation, electrical, night and confined space.' },
+  { key: 'downloads-checklists', label: 'Site inspection checklists', module: 'Site Inspection Checklists', group: 'downloads', icon: ClipboardCheck, kind: 'downloads', description: 'Checklists and test sheets to download: gondolas, MIVAN platforms, RCCB / ELCB, earth pits and labour camps.' },
+  { key: 'downloads-audits', label: 'Rapid safety audit reports', module: 'Rapid Safety Audit Reports', group: 'downloads', icon: FileSearch, kind: 'downloads', description: 'Rapid safety audit report forms to download, for housekeeping and electrical inspections.' },
+  { key: 'downloads-worker-fitness', label: 'Worker fitness', module: 'Worker Fitness', group: 'downloads', icon: HeartPulse, kind: 'downloads', description: 'Fitness screening forms to download, for workers who will work at height.' },
+  { key: 'downloads-coshh', label: 'Hazardous substances (COSHH)', module: 'Hazardous Substances (COSHH)', keywords: 'chemicals', group: 'downloads', icon: FlaskConical, kind: 'downloads', description: 'COSHH risk assessment sheets to download, for hazardous substances.' },
+  { key: 'downloads-monthly', label: 'Monthly reporting', module: 'Monthly Reporting', group: 'downloads', icon: FileBarChart, kind: 'downloads', description: 'The monthly safety data sheet, the score card and past monthly performance reports.' },
 ]
 
 const registerNavGroup: Record<string, string> = {
@@ -159,15 +177,21 @@ const registerNavIcon: Record<string, LucideIcon> = {
   administration: Building2, security: KeyRound, procurement: PackageCheck,
 }
 
-// PPE and material requests raised by safety staff stay in the Safety Management group.
+// PPE and material requests raised by safety staff stay in the Safety management group.
 const registerGroupFor = (type: string, department: string) => (type === 'purchase_request' ? 'safety' : registerNavGroup[department] ?? 'safety')
 
 /** Words kept in capitals when a register name is used inside a sentence ("New PPE & material request"). */
 const KEEP_UPPER = /^(?:[A-Z]{2,}|[A-Z]+\d+|\d+[A-Z]+)$/
 
-/** Sentence-case a register name while keeping acronyms such as PPE, NCR, TPI or LOTO in capitals. */
+/** Lower-case a register name for use inside a sentence, keeping acronyms such as PPE, NCR, TPI or LOTO in capitals. */
 export function sentenceLabel(label: string): string {
   return label.split(/(\s+|\/)/).map((word) => (KEEP_UPPER.test(word.replace(/[^A-Za-z0-9]/g, '')) ? word : word.toLowerCase())).join('')
+}
+
+/** A register name as a title in sentence case: "Tower Crane Inspection" becomes "Tower crane inspection". */
+export function titleLabel(label: string): string {
+  const lower = sentenceLabel(label)
+  return lower.charAt(0).toUpperCase() + lower.slice(1)
 }
 
 /** Action wording for the create button of each catalog register (falls back to "New <register>"). */
@@ -191,7 +215,7 @@ const catalogNavItems: RawNavItem[] = Object.entries(registerCatalog)
   .filter(([, register]) => register.nav)
   .map(([type, register]) => ({
     key: type.replace(/_/g, '-'),
-    label: register.label,
+    label: titleLabel(register.label).replace(/ & /g, ' and '),
     group: registerGroupFor(type, register.department),
     icon: registerNavIcon[register.department] ?? ClipboardList,
     kind: 'records',
@@ -202,8 +226,8 @@ const catalogNavItems: RawNavItem[] = Object.entries(registerCatalog)
 /** One plain line per register page: what it is for. Keyed by navigation key. */
 const registerDescriptions: Record<string, string> = {
   'site-activities': 'Plan and track the work going on in each area of the site.',
-  dpr: 'The daily site report: work done, manpower on site, progress and weather.',
-  workforce: 'Every worker on the project, with induction, document and ID card status.',
+  dpr: 'One report for each day: the work done, progress, weather and how many workers were on site.',
+  workforce: 'Every worker on the project, with induction, documents and ID card status.',
   contractors: 'Contractors working on the project, with contacts and compliance status.',
   permits: 'Issue, approve and close permits for hot work, work at height, electrical and other high-risk jobs.',
   'risk-assessments': 'Assess the hazards of a task or area and record the controls in place.',
@@ -225,11 +249,11 @@ const registerDescriptions: Record<string, string> = {
   'access-control': 'Issue and track the gate passes that allow entry to the site.',
   induction: 'Schedule safety inductions for new workers and record who attended.',
   training: 'Plan safety training sessions and record who attended.',
-  attendance: 'Daily attendance totals for workers on site.',
-  'document-intelligence': 'Project documents with their review dates.',
+  attendance: 'The daily head count: how many workers were present, absent or on leave.',
+  'document-intelligence': 'Project documents, each with the date it must be reviewed.',
   email: 'Write and schedule emails about records.',
   'support-tickets': 'Ask for help with SENTRAVA and follow the request until it is solved.',
-  integrations: 'Connections between SENTRAVA and other systems your organization uses.',
+  integrations: 'Links between SENTRAVA and the other systems your organization uses.',
   'toolbox-talk': 'Daily toolbox talks: topic, presenter, attendees and actions agreed.',
   'near-miss': 'Events that could have caused injury or damage, and what was done about them.',
   'unsafe-act': 'Unsafe behaviour seen on site and how it was corrected.',
@@ -279,9 +303,11 @@ const registerDescriptions: Record<string, string> = {
 
 export const navItems: NavItem[] = [...rawNavItems, ...catalogNavItems].map((item) => ({
   ...item,
+  // The name notifications and older links know this page by: a register's module name, or the earlier title.
+  module: item.module ?? item.create?.module,
   description: item.description ?? registerDescriptions[item.key] ?? (item.kind === 'records'
     ? `${item.label} records for the selected project.`
-    : `${item.label} · ${groupLabelById[item.group] ?? 'Workspace'}.`),
+    : `${item.label}, in ${groupLabelById[item.group] ?? 'the workspace'}.`),
 }))
 
 /** Old page addresses that now open another page (kept so saved links and favourites keep working). */
@@ -295,7 +321,31 @@ export function resolveNavKey(key: string): string {
 export const navByKey: Record<string, NavItem> = Object.fromEntries(navItems.map((item) => [item.key, item]))
 
 export function getNav(key: string): NavItem {
-  return navByKey[key] ?? navByKey.dashboard
+  return navByKey[key] ?? navByKey[resolveNavKey(key)] ?? navByKey.dashboard
+}
+
+/** The name a group of pages is listed under in the menus. */
+export function navGroupLabel(groupId: string): string {
+  return groupLabelById[groupId] ?? groupId
+}
+
+/**
+ * The page a notification points to. Notifications name a page by its register's module ("Permit to Work")
+ * or by a page title, in any letter case; returns null when no page matches.
+ */
+export function navKeyForLink(link: string | null | undefined): string | null {
+  const wanted = (link ?? '').trim().toLowerCase()
+  if (!wanted) return null
+  const match = navItems.find((item) => item.label.toLowerCase() === wanted || item.module?.toLowerCase() === wanted || item.create?.module.toLowerCase() === wanted)
+  return match?.key ?? null
+}
+
+/** Whether a page matches what someone typed in a search box: its name, description, group or other known names. */
+export function navItemMatches(item: NavItem, query: string): boolean {
+  const q = query.trim().toLowerCase()
+  if (!q) return true
+  return [item.label, item.short, item.description, item.keywords, item.module, groupLabelById[item.group], item.create?.label]
+    .some((value) => value?.toLowerCase().includes(q))
 }
 
 const typeToNav: Record<string, string> = {
@@ -368,12 +418,8 @@ export function canCreateType(type: string | undefined, scope: CreateScope | nul
 export const COMMON_CREATE_KEYS = ['permits', 'observations', 'incidents', 'inspections', 'toolbox-talk']
 const PREFERRED_CREATE_KEYS = [...COMMON_CREATE_KEYS, 'purchase-request', 'ncr']
 
-/**
- * Create actions available to the current role, with the actor's own departments and the
- * most-used registers first. No hard cap by default so every permitted register stays
- * reachable from the Quick create menu and command palette search, even when it has no workspace.
- */
-export function quickCreateNavItems(scope: (NavScope & CreateScope) | null | undefined, limit = Number.POSITIVE_INFINITY): NavItem[] {
+/** Every create action the role may use, ranked: the person's own departments first, then the most-used registers. */
+function rankedCreateItems(scope: (NavScope & CreateScope) | null | undefined) {
   const owned = new Set(scope?.departments ?? [])
   const rank = (item: NavItem) => {
     const type = item.types?.[0]
@@ -386,8 +432,40 @@ export function quickCreateNavItems(scope: (NavScope & CreateScope) | null | und
     .filter((item) => item.kind === 'records' && item.create && item.types?.some((type) => canCreateType(type, scope)))
     .map((item, order) => ({ item, order, rank: rank(item) }))
     .sort((a, b) => a.rank[0] - b.rank[0] || a.rank[1] - b.rank[1] || a.order - b.order)
-    .slice(0, limit)
-    .map((entry) => entry.item)
+}
+
+/**
+ * Create actions available to the current role, with the actor's own departments and the
+ * most-used registers first. No hard cap by default so every permitted register stays
+ * reachable from the Quick create menu and command palette search, even when it has no workspace.
+ */
+export function quickCreateNavItems(scope: (NavScope & CreateScope) | null | undefined, limit = Number.POSITIVE_INFINITY): NavItem[] {
+  return rankedCreateItems(scope).slice(0, limit).map((entry) => entry.item)
+}
+
+export interface NavItemGroup {
+  id: string
+  label: string
+  items: NavItem[]
+}
+
+/**
+ * The same create actions under the side menu's headings. The person's own departments come first, then the
+ * group with the most-used registers, then the side menu's order; inside a group the most-used come first.
+ */
+export function quickCreateGroups(scope: (NavScope & CreateScope) | null | undefined): NavItemGroup[] {
+  // (`Map` in this file is the map icon, so a plain object keeps the buckets.)
+  const buckets: Record<string, { items: NavItem[]; foreign: number; preferred: number }> = {}
+  for (const { item, rank } of rankedCreateItems(scope)) {
+    const bucket = buckets[item.group] ?? (buckets[item.group] = { items: [], foreign: 1, preferred: 1 })
+    bucket.items.push(item)
+    bucket.foreign = Math.min(bucket.foreign, rank[0])
+    if (rank[1] < PREFERRED_CREATE_KEYS.length) bucket.preferred = 0
+  }
+  const order = (id: string) => { const index = navGroups.findIndex((group) => group.id === id); return index === -1 ? navGroups.length : index }
+  return Object.entries(buckets)
+    .sort(([a, x], [b, y]) => x.foreign - y.foreign || x.preferred - y.preferred || order(a) - order(b))
+    .map(([id, bucket]) => ({ id, label: navGroupLabel(id), items: bucket.items }))
 }
 
 export function iconProps(props: LucideProps = {}) {

@@ -2,7 +2,8 @@
 # One-click deploy: https://render.com/deploy?repo=https://github.com/logeshkannan-j/sentrava
 #
 # The free plan sleeps after 15 minutes without visitors and takes about a minute to wake up.
-# Its disk is temporary: the sample data is created again whenever the service sleeps, restarts or redeploys.
+# Its disk is temporary: as deployed here it is a demo, and the sample data is created again whenever the
+# service sleeps, restarts or redeploys. To run your real site on it, see the settings at the end of this file.
 services:
   - type: web
     name: sentrava-safety
@@ -22,12 +23,21 @@ services:
         value: "true"
       - key: SENTRAVA_DEMO_SIGN_IN
         value: "true"
-      # Optional: free cloud document storage + database backups (Cloudflare R2 or any S3-compatible bucket).
-      # Add these in the Render dashboard (Environment) so document copies and SQLite snapshots survive
-      # the temporary disk. Keep the secrets out of this file. See README → "Free cloud document storage".
-      # - key: SENTRAVA_STORAGE_DRIVER   value: s3
-      # - key: SENTRAVA_S3_ENDPOINT      value: https://<account-id>.r2.cloudflarestorage.com
-      # - key: SENTRAVA_S3_REGION        value: auto
-      # - key: SENTRAVA_S3_BUCKET        value: <bucket>
-      # - key: SENTRAVA_S3_ACCESS_KEY_ID (secret)
-      # - key: SENTRAVA_S3_SECRET_ACCESS_KEY (secret)
+      # Sign-in limits count each visitor separately behind Render's proxy.
+      - key: SENTRAVA_TRUST_PROXY
+        value: "true"
+      #
+      # A real site instead of the demo. Add these in the Render dashboard (service → Environment), never in
+      # this file. Steps: README → "Run your own site there instead of the demo".
+      #   SENTRAVA_ADMIN_PASSWORD          private password for the only account, "admin" (sample accounts are off)
+      #   Secret File "workspace.json"     your projects and monthly reports, with
+      #   SENTRAVA_WORKSPACE_FILE          /etc/secrets/workspace.json
+      #   SENTRAVA_STORAGE_DRIVER          s3   (a free S3-compatible bucket, for example Backblaze B2)
+      #   SENTRAVA_S3_ENDPOINT             for example https://s3.us-west-004.backblazeb2.com
+      #   SENTRAVA_S3_REGION               for example us-west-004
+      #   SENTRAVA_S3_BUCKET               <bucket>
+      #   SENTRAVA_S3_ACCESS_KEY_ID        (secret)
+      #   SENTRAVA_S3_SECRET_ACCESS_KEY    (secret)
+      # With the bucket set, the database is saved to it within a minute of each change and restored when the
+      # service wakes up, so records, accounts and documents are kept.
+      #   BREVO_API_KEY and MAIL_FROM      optional: sign-in emails (Render's free plan blocks SMTP ports)

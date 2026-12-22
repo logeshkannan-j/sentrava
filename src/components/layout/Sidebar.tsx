@@ -1,9 +1,5 @@
-import { useMemo, useState, type CSSProperties } from 'react'
-import {
-  ChevronDown, EyeOff, LifeBuoy, LogIn, LogOut, Monitor, Moon, PanelLeftClose, PanelLeftOpen, Search, Settings, Star, Sun, X,
-} from 'lucide-react'
-import { Compass } from 'lucide-react'
-import { useTheme } from '../../lib/theme'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { ChevronDown, ChevronsUpDown, Compass, EyeOff, LifeBuoy, LogIn, LogOut, PanelLeftClose, PanelLeftOpen, Search, Settings, Star, Users, X } from 'lucide-react'
 import { useApp } from '../../lib/app-context'
 import { startGuidedTour } from '../../lib/tour'
 import { canViewNavItem, navByKey, navGroups, visibleNavItems, type NavItem } from '../../lib/navigation'
@@ -11,7 +7,8 @@ import { cn, roleLabel } from '../../lib/utils'
 import { Avatar } from '../ui/states'
 import { BrandLockup, ShieldMark } from '../brand/Logo'
 import { Tooltip } from '../ui/controls'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '../ui/menu'
+import { IconButton, Kbd } from '../ui/primitives'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '../ui/menu'
 
 const FAV_KEY = 'sentrava.favourites'
 const GROUPS_KEY = 'sentrava.collapsedGroups'
@@ -25,38 +22,73 @@ function readList(key: string, fallback: string[]): string[] {
   } catch { return fallback }
 }
 
-function NavButton({ item, collapsed, active, onSelect, trailing, compact = false }: { item: NavItem; collapsed: boolean; active: boolean; onSelect: () => void; trailing?: React.ReactNode; compact?: boolean }) {
+/** One page in the menu. Folded to icons it shows only the icon, with the name as a tooltip. */
+function NavRow({ item, collapsed, active, onSelect, onWarm, star }: { item: NavItem; collapsed: boolean; active: boolean; onSelect: () => void; onWarm: () => void; star?: ReactNode }) {
   const Icon = item.icon
   const button = (
-    <button type="button" onClick={onSelect} data-active={active} aria-current={active ? 'page' : undefined} className={cn('sidebar-item group', collapsed && 'justify-center px-0', compact && 'min-h-8 py-1 text-[12px]')}>
-      <Icon size={compact ? 15 : 16.5} strokeWidth={active ? 2.1 : 1.8} className={cn('shrink-0', active ? 'text-[#A9CCF7]' : 'text-[#8A98B0] group-hover:text-[#E9E8F8]')} />
-      {!collapsed && <span className="min-w-0 flex-1 truncate">{item.label}</span>}
+    <button
+      type="button"
+      onClick={onSelect}
+      onPointerEnter={onWarm}
+      onPointerDown={onWarm}
+      onFocus={onWarm}
+      data-active={active}
+      data-nav-key={item.key}
+      aria-current={active ? 'page' : undefined}
+      aria-label={collapsed ? item.label : undefined}
+      className={cn('sidebar-item group', collapsed ? 'justify-center px-0' : star && 'pr-10')}
+    >
+      <Icon size={18} strokeWidth={active ? 2.1 : 1.8} className={cn('shrink-0', active ? 'text-ink' : 'text-ink-3 group-hover:text-ink-2')} aria-hidden="true" />
+      {!collapsed && <span className="min-w-0 flex-1 break-words">{item.label}</span>}
     </button>
   )
-  const withTrailing = !collapsed && trailing ? (
-    <div className="group/row relative">
-      {button}
-      <div className="absolute right-1 top-1/2 -translate-y-1/2 opacity-0 transition-opacity focus-within:opacity-100 group-hover/row:opacity-100">{trailing}</div>
-    </div>
-  ) : button
-  if (collapsed) {
-    return <Tooltip content={item.label} side="right" align="center"><div>{withTrailing}</div></Tooltip>
-  }
-  return withTrailing
+  if (collapsed) return <Tooltip content={item.label} side="right">{button}</Tooltip>
+  if (!star) return button
+  return <div className="group/row relative">{button}{star}</div>
 }
 
-export function Sidebar({ mobileOpen, onCloseMobile, collapsed, onToggleCollapsed }: { mobileOpen: boolean; onCloseMobile: () => void; collapsed: boolean; onToggleCollapsed: () => void }) {
-  const { activeNav, navigate, context, recentNav, lockWorkspace, openCommandPalette, openLogin, logout } = useApp()
-  const { theme, setTheme } = useTheme()
+/** The star at the end of a row. A mouse shows it when the row is pointed at; a touch screen always shows it. */
+function FavouriteStar({ item, on, onToggle }: { item: NavItem; on: boolean; onToggle: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={on}
+      aria-label={on ? `Remove ${item.label} from favourites` : `Add ${item.label} to favourites`}
+      title={on ? 'Remove from favourites' : 'Add to favourites'}
+      onClick={onToggle}
+      className="absolute right-0 top-0 grid size-10 place-items-center rounded-lg text-ink-3 opacity-0 transition-opacity hover:text-ink focus-visible:opacity-100 group-hover/row:opacity-100 [@media(hover:none)]:opacity-100"
+    >
+      <Star size={15} className={on ? 'fill-current' : undefined} aria-hidden="true" />
+    </button>
+  )
+}
+
+export function Sidebar({ mobileOpen, onCloseMobile, collapsed, onToggleCollapsed, desktop }: { mobileOpen: boolean; onCloseMobile: () => void; collapsed: boolean; onToggleCollapsed: () => void; desktop: boolean }) {
+  const { activeNav, navigate, context, lockWorkspace, openCommandPalette, openLogin, logout, warmPage, warmCommandPalette } = useApp()
   const [favourites, setFavourites] = useState<string[]>(() => readList(FAV_KEY, ['dashboard', 'permits', 'gate-dashboard']))
   const [collapsedGroups, setCollapsedGroups] = useState<string[]>(() => readList(GROUPS_KEY, []))
-  const width = collapsed ? 78 : 272
+  const asideRef = useRef<HTMLElement>(null)
+  const closeRef = useRef<HTMLButtonElement>(null)
+  const navRef = useRef<HTMLElement>(null)
+
   const roleText = context?.roleLabel ?? roleLabel(context?.role ?? 'org_admin')
   const departmentText = context?.departmentLabel ?? ''
   const isSession = context?.authMode === 'session'
   // Without a sign-in the server acts as a built-in local account; show its role, never the account id.
   const displayName = isSession ? (context?.user?.name ?? context?.name ?? 'Workspace user') : (context?.role === 'org_admin' || !context?.role ? 'Local admin' : `Local ${roleText}`)
-  const visibleItems = useMemo(() => visibleNavItems(context), [context])
+  const roleLine = departmentText && departmentText !== roleText ? `${roleText}, ${departmentText}` : roleText
+  // The pages this role may open, under the menu's headings.
+  const groups = useMemo(() => {
+    const visible = visibleNavItems(context)
+    return navGroups.map((group) => ({ ...group, items: visible.filter((item) => item.group === group.id) })).filter((group) => group.items.length > 0)
+  }, [context])
+  const favouriteItems = useMemo(
+    () => favourites.map((key) => navByKey[key]).filter((item): item is NavItem => Boolean(item) && canViewNavItem(item, context)),
+    [favourites, context],
+  )
+  // On a phone the menu is a drawer over the page; closed, it must not be reachable with the keyboard.
+  const drawer = !desktop
+  const hiddenDrawer = drawer && !mobileOpen
 
   const toggleFavourite = (key: string) => {
     setFavourites((current) => {
@@ -73,146 +105,179 @@ export function Sidebar({ mobileOpen, onCloseMobile, collapsed, onToggleCollapse
     })
   }
   const go = (key: string) => { navigate(key); onCloseMobile() }
-  const favouriteItems = useMemo(
-    () => favourites.map((key) => navByKey[key]).filter((item): item is NavItem => Boolean(item) && canViewNavItem(item, context)),
-    [favourites, context],
-  )
-  const recentItems = useMemo(
-    () => recentNav.map((key) => navByKey[key]).filter((item): item is NavItem => Boolean(item) && canViewNavItem(item, context)).slice(0, 4),
-    [recentNav, context],
-  )
+
+  // Keep the current page's row in view (after a reload, or when the page was opened from search).
+  useEffect(() => {
+    if (hiddenDrawer) return
+    const rows = navRef.current?.querySelectorAll<HTMLElement>('[data-active="true"]')
+    const row = rows?.[rows.length - 1]
+    const box = navRef.current
+    if (!row || !box) return
+    // Scroll only the page list itself (scrollIntoView could also shift the whole menu under the search box).
+    const rowBox = row.getBoundingClientRect()
+    const listBox = box.getBoundingClientRect()
+    if (rowBox.top < listBox.top) box.scrollTop -= listBox.top - rowBox.top + 8
+    else if (rowBox.bottom > listBox.bottom) box.scrollTop += rowBox.bottom - listBox.bottom + 8
+  }, [activeNav, hiddenDrawer, collapsed])
+
+  // The phone drawer behaves like a dialog: focus moves in, and goes back to where it was on closing.
+  useEffect(() => {
+    if (!drawer || !mobileOpen) return
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    closeRef.current?.focus({ preventScroll: true })
+    return () => { if (opener?.isConnected) opener.focus({ preventScroll: true }) }
+  }, [drawer, mobileOpen])
+
+  const onDrawerKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (!drawer || !mobileOpen) return
+    // Keys pressed inside a menu opened from the drawer belong to that menu.
+    if (!(event.target instanceof Node) || !asideRef.current?.contains(event.target)) return
+    if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); onCloseMobile(); return }
+    if (event.key !== 'Tab') return
+    const focusable = Array.from(asideRef.current.querySelectorAll<HTMLElement>('button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])')).filter((node) => node.offsetParent !== null)
+    if (!focusable.length) return
+    const first = focusable[0]
+    const last = focusable[focusable.length - 1]
+    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus() }
+    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus() }
+  }
 
   return (
     <>
-      {mobileOpen && <button type="button" aria-label="Close navigation" className="fixed inset-0 z-40 bg-black/60 backdrop-blur-[2px] lg:hidden" onClick={onCloseMobile} />}
+      {drawer && mobileOpen && <button type="button" tabIndex={-1} aria-label="Close navigation" className="fixed inset-0 z-40 bg-scrim" onClick={onCloseMobile} />}
       <aside
-        className={cn('fixed inset-y-0 left-0 z-50 flex flex-col border-r border-[#1A2536] bg-sidebar text-[#F7F9FC] transition-[width,transform] duration-300 ease-[cubic-bezier(.2,.7,.2,1)] lg:translate-x-0', mobileOpen ? 'translate-x-0 shadow-[20px_0_60px_-20px_rgba(0,0,0,.8)]' : '-translate-x-full')}
-        style={{ width, backgroundImage: 'radial-gradient(120% 50% at 0% 0%, rgba(141,185,240,.16), transparent 55%), radial-gradient(90% 40% at 100% 100%, rgba(245,182,158,.1), transparent 60%), linear-gradient(180deg, #141c30 0%, #0f1627 100%)' }}
+        ref={asideRef}
+        data-theme="dark"
         aria-label="Primary navigation"
+        aria-modal={drawer && mobileOpen ? true : undefined}
+        role={drawer && mobileOpen ? 'dialog' : undefined}
+        inert={hiddenDrawer}
+        onKeyDown={onDrawerKeyDown}
+        className={cn(
+          'fixed inset-y-0 left-0 z-50 flex w-[min(20rem,88vw)] flex-col border-r border-line bg-sidebar text-ink transition-transform duration-200 ease-out motion-reduce:transition-none lg:w-[var(--sidebar-w)] lg:translate-x-0 lg:transition-none',
+          mobileOpen ? 'translate-x-0' : '-translate-x-full',
+        )}
       >
-        <div className={cn('flex h-16 shrink-0 items-center border-b border-[#1A2536] px-4', collapsed ? 'justify-center px-2' : 'justify-between')}>
-          <button type="button" onClick={() => go('dashboard')} className="flex items-center rounded-lg text-left focus-visible:outline-gold" aria-label="SENTRAVA home">
-            {collapsed ? <ShieldMark size={34} animated /> : <BrandLockup light size={33} subtitle />}
+        <div className={cn('flex h-16 shrink-0 items-center gap-2 border-b border-line', collapsed ? 'justify-center px-2' : 'pl-3 pr-2')}>
+          <button type="button" onClick={() => go('dashboard')} onPointerEnter={() => warmPage('dashboard')} className="flex h-11 min-w-0 items-center rounded-lg px-1.5 text-left" aria-label="SENTRAVA, open the dashboard">
+            {collapsed ? <ShieldMark size={32} /> : <BrandLockup light size={32} />}
           </button>
-          {!collapsed && (
-            <div className="flex items-center gap-1">
-              <button type="button" className="grid size-8 place-items-center rounded-lg text-[#7D8BA0] hover:bg-white/[0.06] hover:text-white lg:hidden" onClick={onCloseMobile} aria-label="Close navigation"><X size={17} /></button>
-              <button type="button" className="hidden size-8 place-items-center rounded-lg text-[#7D8BA0] hover:bg-white/[0.06] hover:text-white lg:grid" onClick={onToggleCollapsed} aria-label="Collapse sidebar"><PanelLeftClose size={17} /></button>
-            </div>
-          )}
-          {collapsed && (
-            <button type="button" className="absolute -right-3 top-[22px] hidden size-6 place-items-center rounded-full border border-[#2A3749] bg-[#111927] text-[#93A0B4] shadow-md hover:text-white lg:grid" onClick={onToggleCollapsed} aria-label="Expand sidebar"><PanelLeftOpen size={13} /></button>
+          {drawer && <IconButton ref={closeRef} label="Close menu" className="ml-auto" onClick={onCloseMobile}><X size={20} /></IconButton>}
+        </div>
+
+        <div className="shrink-0 px-3 pt-3">
+          {collapsed ? (
+            <Tooltip content="Search (Ctrl K)" side="right">
+              <button type="button" data-tour="sidebar-search" onClick={() => openCommandPalette('')} onPointerEnter={warmCommandPalette} onFocus={warmCommandPalette} className="sidebar-item justify-center px-0" aria-label="Search pages and records">
+                <Search size={18} aria-hidden="true" />
+              </button>
+            </Tooltip>
+          ) : (
+            <button
+              type="button"
+              data-tour="sidebar-search"
+              onClick={() => { onCloseMobile(); openCommandPalette('') }}
+              onPointerEnter={warmCommandPalette}
+              onFocus={warmCommandPalette}
+              className="flex h-10 w-full items-center gap-2.5 rounded-lg border border-line-strong bg-surface px-3 text-left text-ui text-ink-2 transition-colors hover:bg-surface-2 hover:text-ink"
+            >
+              <Search size={17} className="shrink-0 text-ink-3" aria-hidden="true" />
+              <span className="min-w-0 flex-1 truncate">Search pages and records</span>
+              <span className="hidden shrink-0 lg:inline-flex"><Kbd>Ctrl K</Kbd></span>
+            </button>
           )}
         </div>
 
-        {!collapsed && (
-          <div className="px-3 pb-1 pt-3">
-            <button type="button" data-tour="sidebar-search" onClick={() => { onCloseMobile(); openCommandPalette('') }} className="flex h-9 w-full items-center gap-2 rounded-[0.65rem] border border-[#253247] bg-white/[0.035] px-2.5 text-[12px] text-[#8795AA] transition-colors hover:border-[#3A4A63] hover:text-[#DCE4EF]">
-              <Search size={14} />
-              <span className="flex-1 text-left">Search or jump to…</span>
-              <kbd className="inline-flex h-5 items-center gap-0.5 rounded-md border border-[#2A3749] bg-[#0D1522] px-1.5 font-mono text-[9.5px] text-[#8795AA]">Ctrl K</kbd>
-            </button>
-          </div>
-        )}
-        {collapsed && (
-          <div className="flex justify-center pt-3">
-            <Tooltip content="Search or jump to (Ctrl K)" side="right"><button type="button" data-tour="sidebar-search" onClick={() => openCommandPalette('')} className="grid size-9 place-items-center rounded-xl text-[#8795AA] hover:bg-white/[0.06] hover:text-white" aria-label="Search or jump to"><Search size={17} /></button></Tooltip>
-          </div>
-        )}
-
-        <nav className="muted-scroll min-h-0 flex-1 overflow-y-auto px-3 pb-4 pt-2">
-          {!collapsed && favouriteItems.length > 0 && (
-            <div className="mb-3">
-              <div className="flex items-center gap-1.5 px-2.5 pb-1.5 pt-1 text-[9.5px] font-extrabold uppercase tracking-[0.17em] text-[#7E8CA6]"><Star size={10} className="fill-[#F5B69E] text-[#F5B69E]" />Favourites</div>
-              <div className="space-y-0.5">
-                {favouriteItems.map((item) => <NavButton key={item.key} item={item} collapsed={false} active={activeNav === item.key} onSelect={() => go(item.key)} compact trailing={<button type="button" aria-label={`Remove ${item.label} from favourites`} onClick={() => toggleFavourite(item.key)} className="grid size-6 place-items-center rounded-md text-[#F5B69E] hover:bg-white/10"><Star size={12} className="fill-current" /></button>} />)}
-              </div>
+        {/* px-3 here is the lane line's offset: see .sidebar-item in index.css. */}
+        <nav ref={navRef} aria-label="Pages" className="muted-scroll min-h-0 flex-1 overflow-y-auto px-3 pb-4 pt-3">
+          {favouriteItems.length > 0 && (
+            <div className={cn('mb-2', collapsed && 'border-b border-line pb-2')}>
+              {!collapsed && <div className="flex min-h-9 items-center px-2.5 text-meta font-semibold text-ink-3">Favourites</div>}
+              <ul className="space-y-0.5">
+                {favouriteItems.map((item) => (
+                  <li key={item.key}>
+                    <NavRow item={item} collapsed={collapsed} active={activeNav === item.key} onSelect={() => go(item.key)} onWarm={() => warmPage(item.key)}
+                      star={<FavouriteStar item={item} on onToggle={() => toggleFavourite(item.key)} />} />
+                  </li>
+                ))}
+              </ul>
             </div>
           )}
-          {!collapsed && recentItems.length > 0 && (
-            <div className="mb-3 border-t border-[#182233] pt-3">
-              <div className="px-2.5 pb-1.5 text-[9.5px] font-extrabold uppercase tracking-[0.17em] text-[#63718A]">Recently visited</div>
-              <div className="space-y-0.5">
-                {recentItems.map((item) => <NavButton key={item.key} item={item} collapsed={false} active={activeNav === item.key} onSelect={() => go(item.key)} compact />)}
-              </div>
-            </div>
-          )}
-          {collapsed && favouriteItems.length > 0 && (
-            <div className="mb-2 flex flex-col items-center gap-1 border-b border-[#182233] pb-2">
-              {favouriteItems.map((item) => <NavButton key={item.key} item={item} collapsed active={activeNav === item.key} onSelect={() => go(item.key)} />)}
-            </div>
-          )}
-          {navGroups.map((group, groupIndex) => {
-            const items = visibleItems.filter((item) => item.group === group.id)
-            if (!items.length) return null
-            const isCollapsed = collapsedGroups.includes(group.id)
+          {groups.map(({ items, ...group }, groupIndex) => {
+            const folded = collapsedGroups.includes(group.id)
+            const holdsCurrent = items.some((item) => item.key === activeNav)
+            const listId = `nav-group-${group.id}`
             return (
-              <div key={group.id} className={cn(groupIndex > 0 && 'mt-1 border-t border-[#162031] pt-2')}>
-                {!collapsed ? (
-                  <button type="button" onClick={() => toggleGroup(group.id)} className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-[9.5px] font-extrabold uppercase tracking-[0.17em] text-[#66748D] transition-colors hover:text-[#AEBBCC]" aria-expanded={!isCollapsed}>
-                    <span>{group.label}</span>
-                    <ChevronDown size={12} className={cn('transition-transform', isCollapsed && '-rotate-90')} />
+              <div key={group.id} className="mt-1 first:mt-0">
+                {collapsed ? (groupIndex > 0 && <div className="mx-auto my-2 h-px w-6 bg-line" aria-hidden="true" />) : (
+                  // A folded group that holds the page you are on carries the lane line itself.
+                  <button
+                    type="button"
+                    onClick={() => toggleGroup(group.id)}
+                    aria-expanded={!folded}
+                    aria-controls={listId}
+                    data-active={folded && holdsCurrent}
+                    className={cn(folded && holdsCurrent ? 'sidebar-item' : 'flex min-h-10 w-full items-center gap-2 rounded-lg px-2.5 text-left text-ink-3 transition-colors hover:text-ink', 'justify-between text-meta font-semibold')}
+                  >
+                    <span className="min-w-0 truncate">{group.label}</span>
+                    <ChevronDown size={15} className={cn('shrink-0 transition-transform', folded && '-rotate-90')} aria-hidden="true" />
                   </button>
-                ) : <div className="mx-auto mb-1.5 h-px w-6 bg-[#1D293B]" />}
-                {(!isCollapsed || collapsed) && (
-                  <div className="space-y-0.5">
+                )}
+                {(!folded || collapsed) && (
+                  <ul id={listId} className="space-y-0.5">
                     {items.map((item) => (
-                      <NavButton key={item.key} item={item} collapsed={collapsed} active={activeNav === item.key} onSelect={() => go(item.key)}
-                        trailing={<button type="button" aria-label={favourites.includes(item.key) ? `Remove ${item.label} from favourites` : `Add ${item.label} to favourites`} onClick={(event) => { event.stopPropagation(); toggleFavourite(item.key) }} className={cn('grid size-6 place-items-center rounded-md hover:bg-white/10', favourites.includes(item.key) ? 'text-[#F5B69E]' : 'text-[#8A98B0]')}><Star size={12} className={favourites.includes(item.key) ? 'fill-current' : ''} /></button>}
-                      />
+                      <li key={item.key}>
+                        <NavRow item={item} collapsed={collapsed} active={activeNav === item.key} onSelect={() => go(item.key)} onWarm={() => warmPage(item.key)}
+                          star={<FavouriteStar item={item} on={favourites.includes(item.key)} onToggle={() => toggleFavourite(item.key)} />} />
+                      </li>
                     ))}
-                  </div>
+                  </ul>
                 )}
               </div>
             )
           })}
         </nav>
 
-        <div className="shrink-0 border-t border-[#1A2536] p-2.5">
-          {!collapsed && (
-            <div className="mb-2 flex items-center justify-between rounded-lg bg-white/[0.03] px-2.5 py-2">
-              <span className="flex items-center gap-1.5 text-[10px] font-semibold text-[#8D9AB0]"><span className="relative flex size-1.5"><span className="absolute inline-flex size-full animate-ping rounded-full bg-[#34C596] opacity-60" /><span className="relative inline-flex size-1.5 rounded-full bg-[#34C596]" /></span>{isSession ? 'Signed in · live' : 'Not signed in · this computer'}</span>
-              <span className="font-mono text-[9px] text-[#63718A]">v2.0</span>
-            </div>
-          )}
+        <div className="shrink-0 space-y-0.5 border-t border-line p-3">
+          {desktop && (collapsed ? (
+            <Tooltip content="Show the full menu" side="right">
+              <button type="button" onClick={onToggleCollapsed} aria-expanded={false} aria-label="Show the full menu" className="sidebar-item justify-center px-0"><PanelLeftOpen size={18} aria-hidden="true" /></button>
+            </Tooltip>
+          ) : (
+            <button type="button" onClick={onToggleCollapsed} aria-expanded className="sidebar-item"><PanelLeftClose size={18} className="shrink-0 text-ink-3" aria-hidden="true" /><span className="min-w-0 flex-1">Fold menu to icons</span></button>
+          ))}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <button type="button" className={cn('flex w-full items-center gap-2.5 rounded-xl p-1.5 text-left transition-colors hover:bg-white/[0.055] focus-visible:outline-gold', collapsed && 'justify-center')} aria-label="Account menu">
+              <button type="button" className={cn('flex min-h-12 w-full items-center gap-2.5 rounded-lg p-1.5 text-left transition-colors hover:bg-surface data-[state=open]:bg-surface', collapsed && 'justify-center')} aria-label={`Your account: ${displayName}`}>
                 <Avatar name={displayName} size="sm" />
                 {!collapsed && (
                   <>
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[12px] font-bold text-[#F1F5FB]">{displayName}</span>
-                      <span className="block truncate text-[10px] text-[#7F8DA3]">{roleText}{departmentText ? ` · ${departmentText}` : ''}</span>
+                      <span className="block truncate text-ui font-semibold text-ink">{displayName}</span>
+                      <span className="block truncate text-meta text-ink-3">{isSession ? roleLine : 'Not signed in'}</span>
                     </span>
-                    <ChevronDown size={14} className="text-[#66748D]" />
+                    <ChevronsUpDown size={16} className="shrink-0 text-ink-3" aria-hidden="true" />
                   </>
                 )}
               </button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent side="top" align="start" className="w-[252px]">
+            <DropdownMenuContent side="top" align="start" className="w-[17.5rem]">
               <div className="px-2.5 pb-2 pt-1.5">
-                <div className="truncate text-[12.5px] font-bold text-ink">{displayName}</div>
-                <div className="truncate text-[10.5px] text-ink-3">{roleText}{departmentText ? ` · ${departmentText}` : ''}</div>
-                <div className="mt-0.5 truncate text-[10.5px] text-ink-3">{isSession ? `Signed in as ${context?.user?.email || context?.user?.username || displayName}` : 'Not signed in · working on this computer'}</div>
+                <div className="truncate text-ui font-semibold text-ink">{displayName}</div>
+                <div className="truncate text-meta text-ink-2">{roleLine}</div>
+                <div className="mt-1 text-meta leading-snug text-ink-3">{isSession ? `Signed in as ${context?.user?.email || context?.user?.username || displayName}` : 'Not signed in. Anyone using this computer can open SENTRAVA.'}</div>
               </div>
               <DropdownMenuSeparator />
-              <DropdownMenuLabel>Appearance</DropdownMenuLabel>
-              {([['dark', Moon, 'Obsidian dark'], ['light', Sun, 'Daylight light'], ['system', Monitor, 'System preference']] as const).map(([value, Icon, label]) => (
-                <DropdownMenuItem key={value} onSelect={() => setTheme(value)} className={cn(theme === value && 'bg-gold-soft text-ink')}><Icon size={14} className={theme === value ? 'text-gold' : ''} />{label}{theme === value && <span className="ml-auto size-1.5 rounded-full bg-gold-bright" />}</DropdownMenuItem>
-              ))}
+              {context?.canManageUsers && <DropdownMenuItem onSelect={() => go('users')}><Users size={16} className="text-ink-3" />Users and access</DropdownMenuItem>}
+              <DropdownMenuItem onSelect={() => go('org-settings')}><Settings size={16} className="text-ink-3" />Organization settings</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => { onCloseMobile(); startGuidedTour() }}><Compass size={16} className="text-ink-3" />Show me around</DropdownMenuItem>
+              {canViewNavItem(navByKey['support-tickets'], context) && <DropdownMenuItem onSelect={() => go('support-tickets')}><LifeBuoy size={16} className="text-ink-3" />Help and support</DropdownMenuItem>}
               <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={() => go('departments')}><Star size={14} />Department dashboards</DropdownMenuItem>
-              {context?.canManageUsers && <DropdownMenuItem onSelect={() => go('users')}><Settings size={14} />Users &amp; access</DropdownMenuItem>}
-              <DropdownMenuItem onSelect={() => go('org-settings')}><Settings size={14} />Workspace settings</DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => { onCloseMobile(); startGuidedTour() }}><Compass size={14} />Show me around</DropdownMenuItem>
-              {canViewNavItem(navByKey['support-tickets'], context) && <DropdownMenuItem onSelect={() => go('support-tickets')}><LifeBuoy size={14} />Help &amp; support</DropdownMenuItem>}
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={lockWorkspace}><EyeOff size={14} />Hide screen</DropdownMenuItem>
+              <DropdownMenuItem onSelect={lockWorkspace}><EyeOff size={16} className="text-ink-3" />Hide screen</DropdownMenuItem>
               {isSession ? (
-                <DropdownMenuItem onSelect={() => { void logout() }}><LogOut size={14} />Sign out</DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => { void logout() }}><LogOut size={16} className="text-ink-3" />Sign out</DropdownMenuItem>
               ) : (
-                <DropdownMenuItem onSelect={openLogin}><LogIn size={14} />Sign in</DropdownMenuItem>
+                <DropdownMenuItem onSelect={openLogin}><LogIn size={16} className="text-ink-3" />Sign in</DropdownMenuItem>
               )}
             </DropdownMenuContent>
           </DropdownMenu>
@@ -221,5 +286,3 @@ export function Sidebar({ mobileOpen, onCloseMobile, collapsed, onToggleCollapse
     </>
   )
 }
-
-export const sidebarWidthStyle = (collapsed: boolean) => ({ '--sidebar-w': collapsed ? '78px' : '272px' }) as CSSProperties

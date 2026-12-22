@@ -7,7 +7,7 @@ export const DropdownMenu = DropdownMenuPrimitive.Root
 export const DropdownMenuTrigger = DropdownMenuPrimitive.Trigger
 
 export const DropdownMenuContent = forwardRef<ElementRef<typeof DropdownMenuPrimitive.Content>, ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.Content>>(function DropdownMenuContent(
-  { className, sideOffset = 7, align = 'end', ...props }, ref,
+  { className, sideOffset = 6, align = 'end', ...props }, ref,
 ) {
   return (
     <DropdownMenuPrimitive.Portal>
@@ -15,7 +15,7 @@ export const DropdownMenuContent = forwardRef<ElementRef<typeof DropdownMenuPrim
         ref={ref}
         align={align}
         sideOffset={sideOffset}
-        className={cn('z-[120] min-w-[210px] overflow-hidden rounded-xl border border-line bg-surface p-1.5 text-ink shadow-pop data-[state=open]:animate-scale-in', className)}
+        className={cn('z-[120] min-w-[220px] overflow-hidden rounded-lg border border-line bg-surface p-1.5 text-ink shadow-pop data-[state=open]:animate-scale-in', className)}
         {...props}
       />
     </DropdownMenuPrimitive.Portal>
@@ -28,14 +28,14 @@ export const DropdownMenuItem = forwardRef<ElementRef<typeof DropdownMenuPrimiti
   return (
     <DropdownMenuPrimitive.Item
       ref={ref}
-      className={cn('relative flex min-h-8 cursor-pointer select-none items-center gap-2 rounded-lg px-2.5 py-1.5 text-[12.5px] font-medium text-ink-2 outline-none transition-colors data-[disabled]:pointer-events-none data-[disabled]:opacity-40 data-[highlighted]:bg-surface-3 data-[highlighted]:text-ink', inset && 'pl-8', className)}
+      className={cn('relative flex min-h-10 cursor-pointer select-none items-center gap-2.5 rounded-md px-2.5 py-2 text-ui font-medium text-ink outline-none transition-colors data-[disabled]:pointer-events-none data-[disabled]:opacity-40 data-[highlighted]:bg-surface-3', inset && 'pl-9', className)}
       {...props}
     />
   )
 })
 
 export const DropdownMenuLabel = forwardRef<ElementRef<typeof DropdownMenuPrimitive.Label>, ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.Label>>(function DropdownMenuLabel({ className, ...props }, ref) {
-  return <DropdownMenuPrimitive.Label ref={ref} className={cn('px-2.5 pb-1.5 pt-2 text-[10px] font-bold uppercase tracking-[0.14em] text-ink-3', className)} {...props} />
+  return <DropdownMenuPrimitive.Label ref={ref} className={cn('px-2.5 pb-1.5 pt-2 text-meta font-semibold text-ink-3', className)} {...props} />
 })
 
 export const DropdownMenuSeparator = forwardRef<ElementRef<typeof DropdownMenuPrimitive.Separator>, ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.Separator>>(function DropdownMenuSeparator({ className, ...props }, ref) {
@@ -46,12 +46,12 @@ export const DropdownMenuCheckboxItem = forwardRef<ElementRef<typeof DropdownMen
   return (
     <DropdownMenuPrimitive.CheckboxItem
       ref={ref}
-      className={cn('relative flex min-h-8 cursor-pointer select-none items-center gap-2 rounded-lg py-1.5 pl-7 pr-2.5 text-[12.5px] font-medium text-ink-2 outline-none transition-colors data-[highlighted]:bg-surface-3 data-[highlighted]:text-ink', className)}
+      className={cn('group relative flex min-h-10 cursor-pointer select-none items-center gap-2.5 rounded-md py-2 pl-9 pr-2.5 text-ui font-medium text-ink outline-none transition-colors data-[highlighted]:bg-surface-3', className)}
       {...props}
     >
-      <span className="absolute left-2.5 grid size-3.5 place-items-center rounded border border-line bg-surface-2 data-[state=checked]:border-gold-bright data-[state=checked]:bg-gold-bright data-[state=checked]:text-[#101827]">
+      <span className="absolute left-2.5 grid size-4.5 place-items-center rounded-xs border border-line-strong bg-input text-on-action group-data-[state=checked]:border-action group-data-[state=checked]:bg-action">
         <DropdownMenuPrimitive.ItemIndicator>
-          <svg width="10" height="10" viewBox="0 0 12 12" fill="none"><path d="M2.5 6.2 5 8.5l4.5-5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>
+          <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M2.5 6.2 5 8.5l4.5-5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>
         </DropdownMenuPrimitive.ItemIndicator>
       </span>
       {children}

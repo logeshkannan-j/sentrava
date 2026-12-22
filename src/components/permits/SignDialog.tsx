@@ -5,7 +5,7 @@ import { signPermit } from '../../lib/permit-api'
 import { formatSiteTime, isoToSiteInput, SIGN_BUTTON_LABELS, siteInputToIso } from '../../lib/permit-format'
 import type { PermitPayload, SignatureSlot } from '../../lib/permit-types'
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog'
-import { Button } from '../ui/primitives'
+import { Button, SignMark } from '../ui/primitives'
 import { InlineAlert } from '../ui/states'
 import { SegmentedControl } from '../ui/tabs'
 import { typedSignatureImage } from '../../lib/permit-signature'
@@ -41,7 +41,8 @@ export function SignDialog({ open, onClose, permit, slot, onSigned }: {
   const statementId = useId()
   const [method, setMethod] = useState<'drawn' | 'typed'>('drawn')
   const [hasInk, setHasInk] = useState(false)
-  const [typedName, setTypedName] = useState(context?.name ?? '')
+  // A typed signature starts with the signed-in person's name; the local account has no real name to offer.
+  const [typedName, setTypedName] = useState(context?.authMode === 'session' ? context?.name ?? '' : '')
   const [note, setNote] = useState('')
   const [error, setError] = useState('')
   const [details, setDetails] = useState<string[]>([])
@@ -104,23 +105,22 @@ export function SignDialog({ open, onClose, permit, slot, onSigned }: {
       <DialogContent variant="wide" aria-describedby={`${statementId}-intro`}>
         <form onSubmit={submit}>
           <DialogHeader>
-            <span className="eyebrow">{permit.record.code} · {box.label}</span>
             <DialogTitle>{TITLES[slot]}</DialogTitle>
             <DialogDescription id={`${statementId}-intro`}>{INTRO[slot]}</DialogDescription>
           </DialogHeader>
           <DialogBody className="space-y-4">
-            <div className="flex flex-wrap items-center gap-3 rounded-xl border border-line bg-surface-2/60 px-3.5 py-2.5 text-[12px]">
-              <ShieldCheck size={16} className="text-gold" aria-hidden="true" />
-              <span className="text-ink-2">Signing as <strong className="text-ink">{context?.name ?? 'you'}</strong>{context?.roleLabel ? <> · {context.roleLabel}</> : null}</span>
-              <span className="ml-auto inline-flex items-center gap-1 font-mono text-[10.5px] text-ink-3" title="A code made from everything written on the permit. It is saved with your signature.">
-                <Fingerprint size={12} aria-hidden="true" /> {permit.fingerprint}
+            <div className="flex flex-wrap items-center gap-3 rounded-md bg-surface-2 px-3.5 py-2.5 text-ui">
+              <ShieldCheck size={16} className="text-ink-3" aria-hidden="true" />
+              <span className="text-ink-2">Signing as <strong className="text-ink">{context?.name ?? 'you'}</strong>{context?.roleLabel ? <>, {context.roleLabel}</> : null}</span>
+              <span className="ml-auto inline-flex items-center gap-1 font-mono text-meta text-ink-3" title="A code made from everything written on the permit. It is saved with your signature.">
+                <Fingerprint size={14} aria-hidden="true" /> {permit.fingerprint}
               </span>
             </div>
 
             {slot === 'approve' && (
               <div className="grid gap-2 sm:grid-cols-2">
-                <div className="rounded-xl border border-line px-3 py-2 text-[12px]"><span className="text-ink-3">Checklist answered</span><div className="font-semibold text-ink">{checklistSummary.answered} of {checklistSummary.total}</div></div>
-                <div className="rounded-xl border border-line px-3 py-2 text-[12px]"><span className="text-ink-3">Mandatory items ticked Yes</span><div className={checklistSummary.mandatoryYes === checklistSummary.mandatory ? 'font-semibold text-success' : 'font-semibold text-critical'}>{checklistSummary.mandatoryYes} of {checklistSummary.mandatory}</div></div>
+                <div className="rounded-md bg-surface-2 px-3 py-2 text-ui"><span className="text-ink-3">Checklist answered</span><div className="font-semibold text-ink">{checklistSummary.answered} of {checklistSummary.total}</div></div>
+                <div className="rounded-md bg-surface-2 px-3 py-2 text-ui"><span className="text-ink-3">Mandatory items ticked Yes</span><div className="flex items-center gap-1.5 font-semibold text-ink"><SignMark tone={checklistSummary.mandatoryYes === checklistSummary.mandatory ? 'success' : 'critical'} size={11} />{checklistSummary.mandatoryYes} of {checklistSummary.mandatory}</div></div>
               </div>
             )}
 
@@ -129,9 +129,9 @@ export function SignDialog({ open, onClose, permit, slot, onSigned }: {
                 <div>
                   <label className="label" htmlFor={`${statementId}-end`}>New end time</label>
                   <input id={`${statementId}-end`} type="datetime-local" className="field" value={newEnd} onChange={(event) => setNewEnd(event.target.value)} required />
-                  <p className="mt-1 text-[11px] text-ink-3">Now ends {formatSiteTime(currentEnd, timeZone)}. Up to {limits.maxExtensionHours} hours more.</p>
+                  <p className="mt-1 text-label text-ink-3">Now ends {formatSiteTime(currentEnd, timeZone)}. Up to {limits.maxExtensionHours} hours more.</p>
                 </div>
-                <div className="rounded-xl border border-line bg-surface-2/50 px-3 py-2 text-[12px] text-ink-2">
+                <div className="rounded-md bg-surface-2 px-3 py-2 text-ui text-ink-2">
                   Extension {extensionCount + 1} of {limits.maxExtensions}. After {limits.maxExtensions} extensions, close this permit and raise a new one.
                 </div>
               </div>
@@ -145,23 +145,22 @@ export function SignDialog({ open, onClose, permit, slot, onSigned }: {
                   placeholder={slot === 'extension' ? 'e.g. Concrete pour delayed by rain' : slot === 'handback' ? 'e.g. Work finished. Scrap and tools removed.' : 'e.g. Area inspected, isolations removed.'}
                   aria-invalid={noteRequired && note.length > 0 && !noteValid}
                 />
-                {noteRequired && <p className="mt-1 text-[11px] text-ink-3">At least 8 characters.</p>}
+                {noteRequired && <p className="mt-1 text-label text-ink-3">At least 8 characters.</p>}
               </div>
             )}
 
-            <div className="rounded-xl border border-gold-bright/30 bg-gold-soft/50 px-3.5 py-3">
-              <div className="eyebrow mb-1">By signing you confirm</div>
-              <p id={statementId} className="text-[12.5px] leading-relaxed text-ink">{box.statement}</p>
+            <div className="rounded-md bg-info-soft px-3.5 py-3">
+              <div className="mb-1 text-label font-semibold text-ink-2">By signing you confirm</div>
+              <p id={statementId} className="text-ui leading-relaxed text-ink">{box.statement}</p>
             </div>
 
             <div className="space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="label mb-0">Your signature</span>
                 <SegmentedControl
-                  size="sm"
                   value={method}
                   onChange={(value) => setMethod(value)}
-                  options={[{ value: 'drawn', label: 'Draw', icon: <PenLine size={12} /> }, { value: 'typed', label: 'Type my name', icon: <Keyboard size={12} /> }]}
+                  options={[{ value: 'drawn', label: 'Draw', icon: <PenLine size={14} /> }, { value: 'typed', label: 'Type my name', icon: <Keyboard size={14} /> }]}
                 />
               </div>
               {method === 'drawn' ? (
@@ -170,8 +169,8 @@ export function SignDialog({ open, onClose, permit, slot, onSigned }: {
                 <div className="space-y-2">
                   <label className="sr-only" htmlFor={`${statementId}-typed`}>Type your full name</label>
                   <input id={`${statementId}-typed`} className="field" value={typedName} maxLength={80} onChange={(event) => setTypedName(event.target.value)} placeholder="Your full name" autoComplete="name" />
-                  <div className="grid h-[96px] place-items-center rounded-xl border border-line bg-white px-3" aria-hidden="true">
-                    <span className="truncate text-[30px] text-[#13213A]" style={{ fontFamily: '"Segoe Script", "Brush Script MT", "Lucida Handwriting", cursive', fontStyle: 'italic' }}>{typedName.trim() || 'Your name'}</span>
+                  <div className="grid h-[96px] place-items-center rounded-lg border border-line-strong bg-white px-3" aria-hidden="true">
+                    <span className="truncate text-d3 text-[#13213A]" style={{ fontFamily: '"Segoe Script", "Brush Script MT", "Lucida Handwriting", cursive', fontStyle: 'italic' }}>{typedName.trim() || 'Your name'}</span>
                   </div>
                 </div>
               )}

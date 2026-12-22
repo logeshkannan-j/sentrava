@@ -19,6 +19,8 @@ export const PHOTO_MAX_SIDE = 4096
 export const PERSON_TYPES = ['worker', 'staff']
 
 const GATE_STATUSES = ['Active', 'Inside', 'Outside']
+/** The gate tells the guard when a working card has this many days left, or fewer. */
+const CARD_NOTICE_DAYS = 14
 const isDateOnly = (value) => /^\d{4}-\d{2}-\d{2}$/.test(String(value ?? '')) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`))
 const parseJson = (value, fallback) => { try { return JSON.parse(value) } catch { return fallback } }
 const nowIso = () => new Date().toISOString()
@@ -387,7 +389,7 @@ export function createIdCardStore(db) {
     authorization: { label: 'Authorization', value: 'Not authorised', verified: false },
     message,
   })
-  const unknownCard = (code) => deniedScan(code, 'Access denied — this ID card is not in the site records. Send the person to the safety office.', 'ID card not in the site records')
+  const unknownCard = (code) => deniedScan(code, 'This ID card is not in the site records. Send the person to the safety office.', 'ID card not in the site records')
 
   /**
    * What a gate scan refers to: a card QR address or card code (resolved to the worker it belongs to), the payload of
@@ -400,7 +402,7 @@ export function createIdCardStore(db) {
       const card = findCardRow(cardCode)
       if (!card) return { code: cardCode, result: unknownCard(cardCode) }
       if (card.status !== 'active') {
-        return { code: cardCode, result: deniedScan(cardCode, 'Access denied — this ID card was replaced by a newer card and no longer works. Ask for the new card.', 'Old ID card — replaced by a newer card') }
+        return { code: cardCode, result: deniedScan(cardCode, 'This ID card was replaced by a newer card and no longer works. Ask for the new card.', 'Old ID card, replaced by a newer card') }
       }
       const worker = getWorkerRow(card.person_id)
       if (!worker) return { code: cardCode, result: unknownCard(cardCode) }
@@ -412,8 +414,18 @@ export function createIdCardStore(db) {
   /** Why a scanned card cannot be used even though the worker is cleared, or '' when the card is fine. */
   function cardProblem(scanned, today = todayIn(orgProfile().timezone)) {
     const card = scanned?.card
-    if (card?.validUntil && card.validUntil < today) return `Access denied — this ID card expired on ${card.validUntil}. Ask the safety office for a new card.`
+    if (card?.validUntil && card.validUntil < today) return `This ID card expired on ${card.validUntil}. Ask the safety office for a new card.`
     return ''
+  }
+
+  /** A heads-up for the guard when a card that still works is about to run out, or '' when there is nothing to say. */
+  function cardNotice(scanned, today = todayIn(orgProfile().timezone)) {
+    const until = scanned?.card?.validUntil
+    if (!until || until < today) return ''
+    const daysLeft = Math.round((Date.parse(`${until}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86_400_000)
+    if (!Number.isFinite(daysLeft) || daysLeft > CARD_NOTICE_DAYS) return ''
+    if (daysLeft === 0) return 'This ID card runs out today. Send the worker to the safety office for a new card.'
+    return `This ID card runs out in ${daysLeft} day${daysLeft === 1 ? '' : 's'}, on ${until}. Remind the worker to get a new card.`
   }
 
   /** ID Card Control search: a scanned card address finds the worker it belongs to. */
@@ -503,7 +515,7 @@ export function createIdCardStore(db) {
   return {
     getPerson, getWorkerRow, getPhoto, setPhoto, deletePhoto, photoIndex, photoTag, clearLegacyPhoto,
     ensureCard, ensureCards, reissueCard, cardHistory, findCard, activeCard, workerIdsIn, controlStatus,
-    resolveScanInput, cardProblem, searchTermFor, publicCheck, publicPhoto,
+    resolveScanInput, cardProblem, cardNotice, searchTermFor, publicCheck, publicPhoto,
     getScanSetting, setScanSetting, orgProfile,
   }
 }

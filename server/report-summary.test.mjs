@@ -85,6 +85,18 @@ test('live records still answer register questions; the report answers questions
   assert.doesNotMatch(ask('Show the daily progress report').content, /monthly safety report/)
 })
 
+test('"show me those" after report figures says the report has totals, not a list', () => {
+  const history = []
+  for (const message of ['How many open observations are there?', 'show me those']) {
+    const result = generateAiReply({ message, history: [...history], dashboard: dashboard(), records: [], projectName: 'Harbour Point' })
+    history.push({ role: 'user', content: message }, { role: 'assistant', content: result.content, meta: result.meta })
+  }
+  const followUp = history.at(-1)
+  assert.match(followUp.content, /^The March 2026 monthly safety report gives totals, not a list/)
+  assert.match(followUp.content, /logged in the Observation register/)
+  assert.ok(followUp.meta.suggestedActions.some((action) => action.action === 'navigate' && action.target === 'observations'))
+})
+
 test('without a report Biggie keeps its live-records answers', () => {
   const briefing = ask('Give me today’s safety briefing', { withReport: false })
   assert.match(briefing.content, /live position for Harbour Point/)

@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { validateTransition } from './workflows.mjs'
 import { independenceConflict, prepareStepTransition } from './document-workflows.mjs'
 import { nextReference } from './registers.mjs'
-import { DEMO_PASSWORD, DEMO_USERS, hashPassword, hashToken, normalizePhoneNumber, verifyPassword } from './identity.mjs'
+import { DEMO_PASSWORD, DEMO_USERS, PUBLIC_DEMO_PASSWORD, hashPassword, hashToken, normalizePhoneNumber, verifyPassword } from './identity.mjs'
 import {
   extraRecords, projectProfiles, sampleEmergencyPoints, sampleFireEquipment, sampleGateEvents,
   sampleGateLocations, sampleNotifications, sampleProjects, sampleRecords, sampleZones, trendForProject,
@@ -12,6 +12,7 @@ import { applyWorkspaceToDatabase, readWorkspaceInfo } from './workspace.mjs'
 import { createAccountStore } from './account-store.mjs'
 import { createIdCardStore } from './id-cards.mjs'
 import { createPermitStore } from './permit-document.mjs'
+import { DEFAULT_TIME_ZONE, setSiteTimeZone, siteDay, siteDayPlus } from './site-time.mjs'
 
 const inClause = (items) => items.map(() => '?').join(', ')
 const parseJson = (value, fallback) => {
@@ -56,7 +57,11 @@ const toProject = (row) => ({
  * `workspace` (from loadWorkspaceFile) replaces the sample projects with an organisation's own projects;
  * `backupDir` receives a copy of the database before a workspace removes anything.
  */
-export function createStore(path = ':memory:', { seed = false, workspace = null, backupDir = '' } = {}) {
+/**
+ * adminPassword turns on real-site accounts: only the administrator's own account is created (with this password),
+ * the sample people are never added, and any sample account still on the public demo password is switched off.
+ */
+export function createStore(path = ':memory:', { seed = false, workspace = null, backupDir = '', adminPassword = '' } = {}) {
   const db = new DatabaseSync(path)
   db.exec(`
     PRAGMA foreign_keys = ON;
@@ -308,7 +313,33 @@ export function createStore(path = ':memory:', { seed = false, workspace = null,
       throw error
     }
   }
-  if (seed) {
+  if (seed && adminPassword) {
+    // A real site: the administrator's account only. Accounts left on the public demo password can't be used.
+    const [owner] = DEMO_USERS
+    const users = db.prepare('SELECT id, username, password_hash, active FROM users').all()
+    const admin = users.find((row) => row.username.toLowerCase() === owner.username)
+    // The setting is applied when it is new or has been changed, so a password the administrator later chooses
+    // in the app is kept across restarts, and changing the setting is the way back in after a forgotten password.
+    const marker = db.prepare("SELECT value FROM app_metadata WHERE key = 'admin_password_setting'").get()?.value
+    const settingChanged = !marker || !verifyPassword(adminPassword, marker)
+    if (!admin) {
+      db.prepare(`INSERT INTO users (id, username, display_name, department, role, password_hash, phone, project_ids, active, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`)
+        .run(randomUUID(), owner.username, owner.displayName, owner.department, owner.role, hashPassword(adminPassword), owner.phone ?? '', JSON.stringify(owner.projects), nowIso())
+    } else if (settingChanged) {
+      db.prepare('UPDATE users SET password_hash = ?, active = 1 WHERE id = ?').run(hashPassword(adminPassword), admin.id)
+      db.prepare('DELETE FROM sessions WHERE user_id = ?').run(admin.id)
+    }
+    if (settingChanged) {
+      db.prepare("INSERT INTO app_metadata (key, value) VALUES ('admin_password_setting', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(hashPassword(adminPassword))
+    }
+    const sampleNames = new Set(DEMO_USERS.map((demo) => demo.username))
+    for (const row of users) {
+      if (row === admin || !row.active || !sampleNames.has(row.username.toLowerCase())) continue
+      if (!verifyPassword(PUBLIC_DEMO_PASSWORD, row.password_hash)) continue
+      db.prepare('UPDATE users SET active = 0 WHERE id = ?').run(row.id)
+      db.prepare('DELETE FROM sessions WHERE user_id = ?').run(row.id)
+    }
+  } else if (seed) {
     const findUser = db.prepare('SELECT 1 FROM users WHERE lower(username) = lower(?)')
     const insertUser = db.prepare(`INSERT INTO users (id, username, display_name, department, role, password_hash, phone, project_ids, active, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`)
     for (const demo of DEMO_USERS) {
@@ -641,7 +672,7 @@ export function createStore(path = ':memory:', { seed = false, workspace = null,
         totalWorkforce, workforceInside: gateInside,
         activePermits, pendingPermitApprovals: count("SELECT COUNT(*) AS count FROM records WHERE record_type = 'permit' AND status IN ('Submitted', 'Pending approval', 'Safety checked') AND " + scope),
         expiringPermits: count("SELECT COUNT(*) AS count FROM records WHERE record_type = 'permit' AND status = 'Expiring' AND " + scope),
-        openObservations: openObs, openObservationsOverdue: count("SELECT COUNT(*) AS count FROM records WHERE record_type = 'observation' AND status != 'Closed' AND due_date < date('now') AND " + scope),
+        openObservations: openObs, openObservationsOverdue: count("SELECT COUNT(*) AS count FROM records WHERE record_type = 'observation' AND status != 'Closed' AND due_date < ? AND " + scope, siteDay()),
         openNcr, pendingNcr, closedNcr,
         incidents: incidentTotal, openIncidents: incidentOpen, nearMiss, lostTime, daysSinceLti: workspaceData ? null : lostTime > 0 ? 42 : 187,
         inspectionsTotal: inspectionTotal, inspectionsCompleted: inspectionDone, inspectionRate: inspectionTotal ? Math.round((inspectionDone / inspectionTotal) * 100) : 100,
@@ -685,8 +716,8 @@ export function createStore(path = ':memory:', { seed = false, workspace = null,
     const insideWorkers = workers.filter((worker) => worker.status === 'Inside')
     const insideVisitors = visitors.filter((visitor) => visitor.status === 'Checked in')
     const insideVehicles = vehicles.filter((vehicle) => vehicle.status === 'Inside')
-    const today = new Date().toISOString().slice(0, 10)
-    const eventsToday = events.filter((event) => event.createdAt.slice(0, 10) === today)
+    const today = siteDay()
+    const eventsToday = events.filter((event) => siteDay(event.createdAt) === today)
     const denied = events.filter((event) => event.result === 'Denied')
     return {
       generatedAt: nowIso(),
@@ -730,25 +761,27 @@ export function createStore(path = ':memory:', { seed = false, workspace = null,
       const control = db.prepare('SELECT status, reason, decided_by_name, decided_at FROM id_card_controls WHERE worker_id = ?').get(worker.id)
       const cardRejected = control?.status === 'rejected'
       const statusEligible = ['Active', 'Inside', 'Outside'].includes(worker.status)
-      const cardProblem = idCards.cardProblem({ card: scanned.card ?? idCards.activeCard(worker.id) })
+      const card = scanned.card ?? idCards.activeCard(worker.id)
+      const cardProblem = idCards.cardProblem({ card })
       const eligible = statusEligible && !cardRejected && !cardProblem
       const state = worker.status === 'Inside' ? 'Inside' : 'Outside'
       const inductionValid = !['Draft', 'Pending verification', 'Pending induction', 'Suspended'].includes(worker.status)
       const idCardState = cardStateFor(worker, control)
       const rejectionReason = cardRejected ? control.reason : ''
       return {
-        found: true, kind: 'worker', id: worker.id, code: worker.code, name: worker.name, subtitle: `${worker.trade || 'General operative'} · ${worker.owner}`,
+        found: true, kind: 'worker', id: worker.id, code: worker.code, name: worker.name, subtitle: `${worker.trade || 'General operative'}, ${worker.owner}`,
         status: worker.status, eligible, currentState: state, suggestedDirection: state === 'Inside' ? 'OUT' : 'IN', projectId: worker.projectId,
         idCard: { state: idCardState, rejected: cardRejected, reason: rejectionReason, decidedBy: control?.decided_by_name ?? '', decidedAt: control?.decided_at ?? null },
-        identification: { label: 'Worker ID', value: cardRejected ? `${worker.code} — ID card rejected` : worker.code, verified: eligible },
-        induction: { label: 'Induction & eligibility', value: inductionValid ? 'Valid — induction current' : `Not cleared — ${worker.status}`, verified: inductionValid },
-        authorization: { label: 'Project authorization', value: cardRejected ? `ID card rejected — ${rejectionReason}` : cardProblem && statusEligible ? 'ID card expired' : eligible ? 'Authorised for this project' : 'Not authorised for gate entry', verified: eligible },
+        identification: { label: 'Worker ID', value: cardRejected ? `${worker.code}, ID card rejected` : worker.code, verified: eligible },
+        induction: { label: 'Induction', value: inductionValid ? 'Induction is current' : `Not cleared: ${worker.status}`, verified: inductionValid },
+        authorization: { label: 'Project authorization', value: cardRejected ? `ID card rejected: ${rejectionReason}` : cardProblem && statusEligible ? 'ID card expired' : eligible ? 'Authorised for this project' : 'Not authorised for gate entry', verified: eligible },
         photoTag: idCards.photoTag('worker', worker.id),
+        notice: eligible ? idCards.cardNotice({ card }) : '',
         message: cardRejected
-          ? `Access denied — ID card rejected: ${rejectionReason}. Contact the safety ID card controller.`
+          ? `ID card rejected: ${rejectionReason}. Send the worker to the safety office.`
           : cardProblem && statusEligible ? cardProblem : eligible
-            ? (state === 'Inside' ? 'Worker is currently inside. Ready to record exit.' : 'Worker is eligible. Ready to admit.')
-            : `Access denied — worker status is ${worker.status}.`,
+            ? (state === 'Inside' ? 'This worker is on site now. Record the exit.' : 'This worker is cleared for this site. Record the entry.')
+            : `This worker's status is ${worker.status}, so entry is not allowed.`,
         worker: { ...worker, idCardState, idCardRejected: cardRejected, idCardReason: rejectionReason }, record: worker,
       }
     }
@@ -757,12 +790,12 @@ export function createStore(path = ':memory:', { seed = false, workspace = null,
       const eligible = ['Verified', 'Inside', 'Outside'].includes(pass.status)
       const state = pass.status === 'Inside' ? 'Inside' : 'Outside'
       return {
-        found: true, kind: 'access', id: pass.id, code: pass.code, name: pass.name, subtitle: `Gate pass · ${pass.owner}`,
+        found: true, kind: 'access', id: pass.id, code: pass.code, name: pass.name, subtitle: `Gate pass, ${pass.owner}`,
         status: pass.status, eligible, currentState: state, suggestedDirection: state === 'Inside' ? 'OUT' : 'IN', projectId: pass.projectId,
         identification: { label: 'Gate pass', value: pass.code, verified: true },
         induction: { label: 'Worker clearance', value: pass.meta.workerCode ? `Linked to ${pass.meta.workerCode}` : pass.status === 'Pending' ? 'Pending verification' : 'Verified access', verified: eligible },
-        authorization: { label: 'Gate authorization', value: eligible ? 'Authorised at ' + (pass.meta.gate || 'North Gate') : `Not cleared — ${pass.status}`, verified: eligible },
-        message: eligible ? 'Gate pass is valid.' : `Access denied — pass status is ${pass.status}. Verify the pass with the gate supervisor first.`,
+        authorization: { label: 'Gate authorization', value: eligible ? 'Authorised at ' + (pass.meta.gate || 'North Gate') : `Not cleared: ${pass.status}`, verified: eligible },
+        message: eligible ? 'This gate pass is valid.' : `This pass is marked ${pass.status}. Check it with the gate supervisor first.`,
         worker: pass, record: pass,
       }
     }
@@ -771,12 +804,12 @@ export function createStore(path = ':memory:', { seed = false, workspace = null,
       const eligible = ['Approved', 'Checked in', 'Checked out'].includes(visitor.status)
       const state = visitor.status === 'Checked in' ? 'Inside' : 'Outside'
       return {
-        found: true, kind: 'visitor', id: visitor.id, code: visitor.code, name: visitor.name, subtitle: `${visitor.meta.company ?? 'Visitor'} · Host ${visitor.meta.host ?? 'Reception'}`,
+        found: true, kind: 'visitor', id: visitor.id, code: visitor.code, name: visitor.name, subtitle: `${visitor.meta.company ?? 'Visitor'}, host ${visitor.meta.host ?? 'Reception'}`,
         status: visitor.status, eligible, currentState: state, suggestedDirection: state === 'Inside' ? 'OUT' : 'IN', projectId: visitor.projectId,
-        identification: { label: 'Government ID', value: `Verified · ${visitor.meta.company ?? 'Visitor'}`, verified: visitor.status !== 'Pending' },
+        identification: { label: 'Government ID', value: `Verified, ${visitor.meta.company ?? 'Visitor'}`, verified: visitor.status !== 'Pending' },
         induction: { label: 'Safety briefing', value: visitor.status === 'Pending' ? 'Awaiting host approval' : 'Visitor safety briefing acknowledged', verified: visitor.status !== 'Pending' },
-        authorization: { label: 'Host approval', value: visitor.status === 'Pending' ? 'Host approval pending' : `Approved · Host ${visitor.meta.host ?? 'Reception'}`, verified: visitor.status !== 'Pending' },
-        message: eligible ? 'Visitor pass ready.' : 'Access denied — host approval is pending.', worker: visitor, record: visitor,
+        authorization: { label: 'Host approval', value: visitor.status === 'Pending' ? 'Host approval pending' : `Approved by ${visitor.meta.host ?? 'Reception'}`, verified: visitor.status !== 'Pending' },
+        message: eligible ? 'The host has approved this visit.' : 'The host has not approved this visit yet.', worker: visitor, record: visitor,
       }
     }
     const vehicle = findRecord(['vehicle'], (r) => r.code.toUpperCase() === code || String(r.meta.plate ?? '').toUpperCase() === code)
@@ -784,20 +817,20 @@ export function createStore(path = ':memory:', { seed = false, workspace = null,
       const eligible = ['Scheduled', 'Inside', 'Exited'].includes(vehicle.status)
       const state = vehicle.status === 'Inside' ? 'Inside' : 'Outside'
       return {
-        found: true, kind: 'vehicle', id: vehicle.id, code: vehicle.code, name: vehicle.name, subtitle: `${vehicle.meta.vehicleType ?? 'Vehicle'} · Driver ${vehicle.meta.driver ?? '—'}`,
+        found: true, kind: 'vehicle', id: vehicle.id, code: vehicle.code, name: vehicle.name, subtitle: `${vehicle.meta.vehicleType ?? 'Vehicle'}, driver ${vehicle.meta.driver ?? 'not recorded'}`,
         status: vehicle.status, eligible, currentState: state, suggestedDirection: state === 'Inside' ? 'OUT' : 'IN', projectId: vehicle.projectId,
         identification: { label: 'Registration', value: vehicle.meta.plate ?? vehicle.code, verified: true },
         induction: { label: 'Vehicle safety check', value: eligible ? 'Vehicle fit for site movement' : 'Not cleared', verified: eligible },
         authorization: { label: 'Gate authorization', value: eligible ? 'Authorised' : vehicle.status, verified: eligible },
-        message: eligible ? 'Vehicle cleared for gate movement.' : 'Access denied — vehicle not authorised.', worker: vehicle, record: vehicle,
+        message: eligible ? 'This vehicle is cleared for the site.' : 'This vehicle is not authorised for the site.', worker: vehicle, record: vehicle,
       }
     }
     return {
       found: false, code, kind: 'unknown', eligible: false,
-      identification: { label: 'Credential lookup', value: 'No matching record', verified: false },
+      identification: { label: 'Card or pass', value: 'No matching record', verified: false },
       induction: { label: 'Induction', value: 'Not available', verified: false },
       authorization: { label: 'Authorization', value: 'Not authorised', verified: false },
-      message: 'Access denied — this credential is not registered for the active project.',
+      message: 'This card or pass is not registered for this project.',
     }
   }
 
@@ -931,6 +964,7 @@ export function createStore(path = ':memory:', { seed = false, workspace = null,
 
   function setSetting(key, value) {
     db.prepare('INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, JSON.stringify(value))
+    if (key === 'timezone') setSiteTimeZone(value)
   }
 
   function hasWhatsAppMessage(waMessageId) {
@@ -1503,6 +1537,12 @@ export function createStore(path = ':memory:', { seed = false, workspace = null,
     db.exec(`VACUUM INTO '${String(targetPath).replace(/'/g, "''")}'`)
   }
 
+  // Rows changed through this connection since it opened: the cloud sync uploads a snapshot when this moves.
+  const totalChangesQuery = db.prepare('SELECT total_changes() AS n')
+  function totalChanges() {
+    return Number(totalChangesQuery.get().n)
+  }
+
   // ---------- Legal document vault ----------
 
   const toLegalDocument = (row, attachments = []) => ({
@@ -1513,10 +1553,10 @@ export function createStore(path = ':memory:', { seed = false, workspace = null,
     attachments,
   })
 
-  const legalExpiryState = (doc, today = new Date().toISOString().slice(0, 10)) => {
+  const legalExpiryState = (doc, today = siteDay()) => {
     if (!doc.expiryDate) return 'none'
     if (doc.expiryDate < today) return 'expired'
-    const soon = new Date(Date.now() + 60 * 86400000).toISOString().slice(0, 10)
+    const soon = siteDayPlus(60)
     return doc.expiryDate <= soon ? 'expiring' : 'valid'
   }
 
@@ -1546,8 +1586,8 @@ export function createStore(path = ':memory:', { seed = false, workspace = null,
     else if (sort === 'expiry-asc') filtered.sort((a, b) => String(a.expiryDate || '9999-12-31').localeCompare(String(b.expiryDate || '9999-12-31')))
     else if (sort === 'title') filtered.sort((a, b) => a.title.localeCompare(b.title))
     else filtered.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
-    const today = new Date().toISOString().slice(0, 10)
-    const soonEnd = new Date(Date.now() + 60 * 86400000).toISOString().slice(0, 10)
+    const today = siteDay()
+    const soonEnd = siteDayPlus(60)
     return {
       documents: filtered,
       summary: {
@@ -1741,6 +1781,9 @@ export function createStore(path = ':memory:', { seed = false, workspace = null,
   // Worker photos and QR ID cards (server/id-cards.mjs).
   const idCards = createIdCardStore(db)
 
+  // "Today", overdue and new reference years follow the organization's time zone (India unless Settings say otherwise).
+  setSiteTimeZone(idCards.orgProfile().timezone || DEFAULT_TIME_ZONE)
+
   function getStats() {
     const count = (table) => db.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get().count
     return {
@@ -1768,7 +1811,7 @@ export function createStore(path = ':memory:', { seed = false, workspace = null,
     listIdCardControl, setIdCardControl, idCards,
     listLegalDocuments, getLegalDocument, createLegalDocument, updateLegalDocument, deleteLegalDocument,
     listAttachments, getAttachment, insertAttachment, deleteAttachment, copyAttachment, listAttachmentStorage,
-    listSqliteAttachments, markAttachmentMoved, getAttachmentStorageStats, backupTo,
+    listSqliteAttachments, markAttachmentMoved, getAttachmentStorageStats, backupTo, totalChanges,
     listInductionDocuments, getInductionDocument, listInductionWorkers, createInductionDocument, reviewInductionDocument, deleteInductionDocument,
     INDUCTION_DOCUMENT_TYPES,
     listMonthlyReports, getWorkspaceInfo, workspaceResult,

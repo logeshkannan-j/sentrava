@@ -124,7 +124,7 @@ function SignBox({ permit, slot, signature, onSign, compactTitle }: {
           <span className="ptw-sign-meta">Name: ______________________</span>
           <span className="ptw-sign-meta">Date / time: ________________</span>
           {capability?.allowed && onSign ? (
-            <button type="button" className="ptw-no-print ptw-sign-button mt-2 inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg bg-[#13213a] px-3 text-[12px] font-bold text-white transition hover:bg-[#1f3357] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2f659d]" onClick={() => onSign(slot)}>
+            <button type="button" className="ptw-no-print ptw-sign-button mt-2 inline-flex min-h-10 items-center justify-center gap-1.5 rounded-lg bg-action px-3 text-ui font-semibold text-on-action transition-colors hover:bg-action-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus" onClick={() => onSign(slot)}>
               <PenLine size={13} aria-hidden="true" /> Sign here
             </button>
           ) : null}
@@ -361,7 +361,7 @@ export function PermitDocumentView({ permit, onSign, printedAt }: {
           </div>
         ) : <div className="ptw-text-block" style={{ borderTop: '1px solid var(--p-line)' }}><span className="ptw-muted">Not extended.</span></div>}
         {permit.can.sign.some((entry) => entry.slot === 'extension' && entry.allowed) && onSign ? (
-          <button type="button" className="ptw-no-print mt-2 inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[#13213a] px-3 text-[12px] font-bold text-[#13213a] hover:bg-[#f1f3f7] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2f659d]" onClick={() => onSign('extension')}>
+          <button type="button" className="ptw-no-print mt-2 inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-action px-3 text-ui font-semibold text-on-action transition-colors hover:bg-action-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus" onClick={() => onSign('extension')}>
             <PenLine size={13} aria-hidden="true" /> Sign an extension
           </button>
         ) : null}

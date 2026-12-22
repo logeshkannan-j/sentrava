@@ -44,7 +44,7 @@ async function startServer(name, env = {}) {
   const child = spawn(process.execPath, [resolve(root, 'server/index.mjs')], {
     cwd: root,
     env: {
-      ...process.env, OLLAMA_MODEL: '', AGENT_PROVIDER: '', WHATSAPP_AGENT: '', WHATSAPP_WEBHOOK_PORT: '', HOST: '', SENTRAVA_SERVE_APP: '',
+      ...process.env, OLLAMA_MODEL: '', AGENT_PROVIDER: '', SENTRAVA_AI_BASE_URL: '', SENTRAVA_AI_MODEL: '', SENTRAVA_AI_API_KEY: '', SENTRAVA_AI_CHAT: '', WHATSAPP_AGENT: '', WHATSAPP_WEBHOOK_PORT: '', HOST: '', SENTRAVA_SERVE_APP: '',
       SENTRAVA_DEMO_SIGN_IN: '', SENTRAVA_WORKSPACE_FILE: 'none', SENTRAVA_PUBLIC_URL: '', SENTRAVA_VERIFY_RATE_LIMIT: '', SENTRAVA_AUTH_REQUIRED: 'true',
       ...env, SENTRAVA_DB_PATH: join(tempDir, `${name}.sqlite`), WHATSAPP_TUNNEL_INFO: join(tempDir, `${name}-tunnel.json`), API_PORT: String(port),
     },
@@ -258,6 +258,18 @@ test('cards: first issue, re-issue, expiry, suspension and older photos moved ou
   const history = store.idCards.cardHistory(arun.workerId)
   assert.deepEqual(history.map((card) => [card.issueNo, card.status]), [[2, 'active'], [1, 'replaced']])
 
+  // A card that still works but runs out soon: allowed in, with a heads-up for the guard.
+  const soon = store.idCards.reissueCard(arun.workerId, { reason: 'Renewed', validUntil: daysFromToday(5) }, { name: 'Test' })
+  const soonScan = store.getGateScan(soon.code, [PROJECT])
+  assert.equal(soonScan.eligible, true)
+  assert.match(soonScan.notice, /runs out in 5 days, on \d{4}-\d{2}-\d{2}/)
+  const lastDay = store.idCards.reissueCard(arun.workerId, { reason: 'Renewed', validUntil: daysFromToday(0) }, { name: 'Test' })
+  const lastDayScan = store.getGateScan(lastDay.code, [PROJECT])
+  assert.equal(lastDayScan.eligible, true, 'a card works through its last day')
+  assert.match(lastDayScan.notice, /runs out today/)
+  const longCard = store.idCards.reissueCard(arun.workerId, { reason: 'Renewed', validUntil: daysFromToday(60) }, { name: 'Test' })
+  assert.equal(store.getGateScan(longCard.code, [PROJECT]).notice, '', 'no heads-up while the card has more than two weeks left')
+
   const suspended = store.createRecord({ module: 'Workforce', type: 'worker', name: 'Ravi S.', owner: 'Metro Contractors', status: 'Suspended', date: '2026-12-01', trade: 'Mason', meta: { validUntil: '2030-06-30' } }, { projectId: PROJECT })
   const suspendedCard = store.idCards.ensureCard(suspended.id)
   assert.equal(suspendedCard.validUntil, '2030-06-30', 'the first card uses the ID validity from screening')
@@ -276,7 +288,8 @@ test('cards: first issue, re-issue, expiry, suspension and older photos moved ou
   const photo = reopened.idCards.getPhoto('worker', legacy.id)
   assert.equal(photo.mime_type, 'image/jpeg')
   assert.equal(photo.width, 420)
-  assert.equal(reopened.idCards.findCard(second.code).status, 'active', 'cards are kept across restarts')
+  assert.equal(reopened.idCards.findCard(longCard.code).status, 'active', 'cards are kept across restarts')
+  assert.equal(reopened.idCards.findCard(second.code).status, 'replaced', 'so is the history of older cards')
   reopened.close()
 })
 

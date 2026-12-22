@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import {
-  Activity, AlertTriangle, ArrowRight, ArrowUpRight, Building2, CalendarClock, Clock3, FolderKanban, Layers, MessageCircle, RefreshCw, ShieldAlert,
+  Activity, AlertTriangle, ArrowRight, ArrowUpRight, Building2, CalendarClock, Clock3, FolderKanban, Layers, RefreshCw, ShieldAlert,
 } from 'lucide-react'
 import { createElement, useMemo, useState } from 'react'
 import { useApp } from '../lib/app-context'
@@ -10,7 +10,8 @@ import { registerCatalog } from '../lib/registers'
 import type { AuditEvent, DepartmentRegisterSummary, DepartmentScopeSummary } from '../lib/types'
 import { cn, formatRelative, humanizeAction, priorityTone, roleLabel, statusTone } from '../lib/utils'
 import { KpiCard } from '../components/ui/kpi-card'
-import { Badge, Button, PageHeader } from '../components/ui/primitives'
+import { Badge, Button, PageHeader, SignMark } from '../components/ui/primitives'
+import { Tabs } from '../components/ui/tabs'
 import { EmptyState, ErrorState, KpiSkeleton, Skeleton } from '../components/ui/states'
 
 /** Real documents keep their reference number in lists; other records lead with their name only. */
@@ -65,14 +66,14 @@ function ActivityList({ events, emptyLabel, currentActorId }: { events: AuditEve
         const actor = you ? 'You' : roleLabel(event.actorRole)
         return (
           <li key={event.id} className="flex items-start gap-3 px-4 py-2.5 sm:px-5">
-            <span className={cn('mt-0.5 grid size-7 shrink-0 place-items-center rounded-lg border', event.source === 'activity' ? 'border-info/25 bg-info-soft text-info' : 'border-gold-bright/25 bg-gold-soft text-gold')}>
-              {event.source === 'activity' ? <Activity size={13} /> : <ShieldAlert size={13} />}
+            <span className="mt-0.5 shrink-0 text-ink-3">
+              {event.source === 'activity' ? <Activity size={16} /> : <ShieldAlert size={16} />}
             </span>
             <div className="min-w-0 flex-1">
-              <p className="break-words text-[12px] leading-snug text-ink">{activitySentence(event, actor)}</p>
-              <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[10.5px] text-ink-3">
-                {isDocumentType(event.recordType) && event.recordCode && <><span className="font-mono font-semibold">{event.recordCode}</span><span aria-hidden="true">·</span></>}
-                {event.module && <><span>{moduleLabel(event.module)}</span><span aria-hidden="true">·</span></>}
+              <p className="break-words text-ui leading-snug text-ink">{activitySentence(event, actor)}</p>
+              <div className="mt-0.5 flex flex-wrap items-center gap-x-3 text-meta text-ink-3">
+                {isDocumentType(event.recordType) && event.recordCode && <><span className="tabular font-semibold">{event.recordCode}</span></>}
+                {event.module && <><span>{moduleLabel(event.module)}</span></>}
                 <span>{formatRelative(event.createdAt)}</span>
               </div>
             </div>
@@ -99,10 +100,10 @@ function RegisterCard({ register, onOpenRegister, onOpenRecord }: {
   return (
     <article className="surface flex flex-col overflow-hidden">
       <div className="flex items-start gap-3 border-b border-line-soft px-4 py-3">
-        <span className="grid size-9 shrink-0 place-items-center rounded-xl border border-gold-bright/25 bg-gold-soft text-gold" aria-hidden="true"><RegisterIcon type={register.type} /></span>
+        <span className="mt-0.5 shrink-0 text-ink-3" aria-hidden="true"><RegisterIcon type={register.type} /></span>
         <div className="min-w-0 flex-1">
-          <h3 className="truncate font-display text-[13.5px] font-semibold tracking-tight text-ink">{register.label}</h3>
-          <div className="mt-0.5 truncate text-[10.5px] text-ink-3">{register.module}</div>
+          <h3 className="truncate font-display text-body font-semibold text-ink">{register.label}</h3>
+          <div className="mt-0.5 truncate text-meta text-ink-3">{register.module}</div>
         </div>
         <Badge tone={register.overdue > 0 ? 'critical' : 'neutral'}>{plural(register.total, 'record')}</Badge>
       </div>
@@ -111,12 +112,12 @@ function RegisterCard({ register, onOpenRegister, onOpenRecord }: {
         {[
           { label: 'Open', value: register.open, tone: register.open > 0 ? 'text-ink' : 'text-ink-3' },
           { label: 'Overdue', value: register.overdue, tone: register.overdue > 0 ? 'text-critical' : 'text-ink-3' },
-          { label: 'Due ≤ 7d', value: register.dueSoon, tone: register.dueSoon > 0 ? 'text-warning' : 'text-ink-3' },
+          { label: 'Due in 7 days', value: register.dueSoon, tone: register.dueSoon > 0 ? 'text-warning' : 'text-ink-3' },
           { label: 'Total', value: register.total, tone: 'text-ink-2' },
         ].map((metric) => (
           <div key={metric.label} className="bg-surface px-2 py-2 text-center">
-            <div className={cn('font-display text-[16px] font-semibold leading-none', metric.tone)}>{metric.value}</div>
-            <div className="mt-1 text-[8.5px] font-extrabold uppercase tracking-[0.09em] text-ink-3">{metric.label}</div>
+            <div className={cn('tabular font-display text-sub font-bold leading-none', metric.tone)}>{metric.value}</div>
+            <div className="mt-1 text-meta font-semibold text-ink-3">{metric.label}</div>
           </div>
         ))}
       </div>
@@ -125,13 +126,13 @@ function RegisterCard({ register, onOpenRegister, onOpenRecord }: {
         {register.statuses.length > 0 && (
           <div className="flex flex-wrap gap-1">
             {register.statuses.slice(0, 4).map((entry) => (
-              <Badge key={entry.status} tone={statusTone(entry.status)} className="!px-1.5 !py-0 !text-[9.5px]">{entry.status} · {entry.count}</Badge>
+              <Badge key={entry.status} tone={statusTone(entry.status)}>{entry.status}, {entry.count}</Badge>
             ))}
-            {register.statuses.length > 4 && <span className="text-[9.5px] font-semibold text-ink-3">+{register.statuses.length - 4} more</span>}
+            {register.statuses.length > 4 && <span className="text-meta font-semibold text-ink-3">+{register.statuses.length - 4} more</span>}
           </div>
         )}
         {register.recent.length === 0 ? (
-          <p className="text-[11px] leading-relaxed text-ink-3">No records yet for this project. {navKey ? 'Open the register to add the first one.' : ''}</p>
+          <p className="text-label leading-relaxed text-ink-3">No records yet for this project. {navKey ? 'Open the register to add the first one.' : ''}</p>
         ) : (
           <ul className="space-y-1">
             {register.recent.slice(0, 3).map((record) => (
@@ -139,12 +140,12 @@ function RegisterCard({ register, onOpenRegister, onOpenRecord }: {
                 <button
                   type="button"
                   onClick={() => onOpenRecord({ id: record.id, type: register.type, module: register.module })}
-                  className="group flex w-full items-center gap-2 rounded-lg border border-transparent px-1.5 py-1 text-left transition-colors hover:border-line hover:bg-surface-2"
+                  className="group flex w-full items-center gap-2 rounded-md border border-transparent px-1.5 py-1.5 text-left transition-colors hover:border-line hover:bg-surface-2"
                 >
-                  <span className="min-w-0 flex-1 truncate text-[11px] font-semibold text-ink-2 group-hover:text-ink">{record.name}</span>
-                  {isDocumentType(register.type) && <span className="hidden shrink-0 font-mono text-[9.5px] font-bold text-ink-3 sm:inline">{record.code}</span>}
-                  {record.priority && <Badge tone={priorityTone(record.priority)} className="!px-1.5 !py-0 !text-[9px]">{record.priority}</Badge>}
-                  <Badge tone={statusTone(record.status)} className="!px-1.5 !py-0 !text-[9px]">{record.status}</Badge>
+                  <span className="min-w-0 flex-1 truncate text-label font-semibold text-ink-2 group-hover:text-ink">{record.name}</span>
+                  {isDocumentType(register.type) && <span className="tabular hidden shrink-0 text-meta font-bold text-ink-3 sm:inline">{record.code}</span>}
+                  {record.priority && <Badge tone={priorityTone(record.priority)}>{record.priority}</Badge>}
+                  <Badge tone={statusTone(record.status)}>{record.status}</Badge>
                 </button>
               </li>
             ))}
@@ -152,12 +153,12 @@ function RegisterCard({ register, onOpenRegister, onOpenRecord }: {
         )}
       </div>
 
-      <div className="flex items-center justify-between gap-2 border-t border-line-soft bg-surface-2/40 px-4 py-2">
-        <span className="truncate text-[10px] text-ink-3">{definition?.dateLabel ?? register.dateLabel}</span>
+      <div className="flex items-center justify-between gap-2 border-t border-line-soft bg-surface-2 px-4 py-2">
+        <span className="truncate text-meta text-ink-3">{definition?.dateLabel ?? register.dateLabel}</span>
         {navKey ? (
-          <Button size="xs" variant="secondary" icon={<ArrowUpRight size={12} />} onClick={() => onOpenRegister(navKey)}>Open register</Button>
+          <Button size="xs" variant="secondary" icon={<ArrowUpRight size={14} />} onClick={() => onOpenRegister(navKey)}>Open register</Button>
         ) : (
-          <span className="text-[10px] font-semibold text-ink-3">Module workspace</span>
+          <span className="text-meta font-semibold text-ink-3">Module workspace</span>
         )}
       </div>
     </article>
@@ -179,7 +180,7 @@ function DepartmentDetail({ scope, onOpenRegister, onOpenRecord, currentActorId 
         <KpiCard label="Open items" value={scope.totals.open} icon={<Clock3 size={16} />} tone="neutral" hint="Not yet closed or completed" />
         <KpiCard label="Overdue" value={scope.totals.overdue} icon={<AlertTriangle size={16} />} tone={scope.totals.overdue > 0 ? 'critical' : 'success'} hint={scope.totals.overdue > 0 ? 'Past their due date' : 'Nothing overdue'} />
         <KpiCard label="Due within 7 days" value={scope.totals.dueSoon} icon={<CalendarClock size={16} />} tone={scope.totals.dueSoon > 0 ? 'warning' : 'neutral'} hint="Upcoming due dates" />
-        <KpiCard label="Pending action" value={scope.totals.pending} icon={<Activity size={16} />} tone={scope.totals.pending > 0 ? 'violet' : 'neutral'} hint="Drafts, submitted & pending" />
+        <KpiCard label="Pending action" value={scope.totals.pending} icon={<Activity size={16} />} tone={scope.totals.pending > 0 ? 'violet' : 'neutral'} hint="Drafts, submitted and pending" />
       </div>
 
       {scope.registers.length === 0 ? (
@@ -196,13 +197,7 @@ function DepartmentDetail({ scope, onOpenRegister, onOpenRecord, currentActorId 
 
       <section className="surface overflow-hidden">
         <div className="flex items-center justify-between gap-2 border-b border-line-soft px-4 py-3 sm:px-5">
-          <div className="flex items-center gap-2">
-            <span className="grid size-8 place-items-center rounded-lg border border-info/25 bg-info-soft text-info"><Activity size={14} /></span>
-            <div>
-              <div className="eyebrow">{scope.label}</div>
-              <h3 className="font-display text-[13.5px] font-semibold tracking-tight text-ink">Recent activity</h3>
-            </div>
-          </div>
+          <h3 className="font-display text-sub font-semibold text-ink">Recent activity in {scope.label}</h3>
           <Badge tone="neutral">{plural(activity.length, 'update')}</Badge>
         </div>
         <ActivityList events={activity} currentActorId={currentActorId} emptyLabel={`Submissions, approvals and closures in ${scope.label} will appear here.`} />
@@ -264,8 +259,7 @@ export function DepartmentsPage() {
   return (
     <div className="space-y-5">
       <PageHeader
-        eyebrow="Overview · Department dashboards"
-        title="Department Dashboards"
+        title="Department dashboards"
         description="How each department you can see is doing: open, overdue and upcoming items in every register, and the latest activity."
         actions={
           <Button variant="secondary" size="sm" icon={<RefreshCw size={13} className={summaryQuery.isFetching ? 'animate-spin' : ''} />} onClick={() => { void summaryQuery.refetch() }}>Refresh</Button>
@@ -273,36 +267,36 @@ export function DepartmentsPage() {
       />
 
       {/* Actor & scope strip */}
-      <section className="relative overflow-hidden rounded-[1.35rem] border border-line bg-surface p-4 sm:p-5">
+      <section className="surface p-4 sm:p-5">
         <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
           <div className="flex min-w-0 items-center gap-3">
-            <span className="grid size-11 shrink-0 place-items-center rounded-2xl border border-gold-bright/25 bg-gold-soft text-gold"><Building2 size={20} /></span>
+            <Building2 size={22} className="shrink-0 text-ink-3" />
             <div className="min-w-0">
-              <div className="truncate text-[13px] font-bold text-ink">{summary?.actor.name ?? context?.name ?? context?.actorId}</div>
-              <div className="truncate text-[11px] text-ink-2">
-                {summary?.actor.roleLabel ?? context?.roleLabel ?? roleLabel(context?.role ?? '')} · {summary?.actor.departmentLabel ?? context?.departmentLabel ?? 'All departments'}
+              <div className="truncate text-body font-bold text-ink">{summary?.actor.name ?? context?.name ?? context?.actorId}</div>
+              <div className="truncate text-label text-ink-2">
+                {summary?.actor.roleLabel ?? context?.roleLabel ?? roleLabel(context?.role ?? '')}, {summary?.actor.departmentLabel ?? context?.departmentLabel ?? 'All departments'}
               </div>
             </div>
           </div>
           <div className="hidden h-9 w-px bg-line sm:block" />
           <div className="min-w-0">
-            <div className="text-[9.5px] font-extrabold uppercase tracking-[0.14em] text-ink-3">Project</div>
-            <div className="mt-0.5 flex items-center gap-1.5 text-[12px] font-semibold text-ink"><FolderKanban size={13} className="text-gold" /><span className="truncate">{scopeLabel}</span></div>
+            <div className="text-meta font-semibold text-ink-3">Project</div>
+            <div className="mt-0.5 flex items-center gap-1.5 text-ui font-semibold text-ink"><FolderKanban size={14} className="text-ink-3" /><span className="truncate">{scopeLabel}</span></div>
           </div>
           <div className="hidden h-9 w-px bg-line sm:block" />
           <div className="min-w-0">
-            <div className="text-[9.5px] font-extrabold uppercase tracking-[0.14em] text-ink-3">Your departments</div>
-            <div className="mt-0.5 text-[12px] font-semibold text-ink">{scopes.length || '—'}</div>
+            <div className="text-meta font-semibold text-ink-3">Your departments</div>
+            <div className="mt-0.5 text-ui font-semibold text-ink">{scopes.length || '—'}</div>
           </div>
           <button
             type="button"
             onClick={() => navigate('whatsapp')}
-            className="ml-auto flex items-center gap-2 rounded-xl border border-line bg-surface-2 px-3 py-2 text-left transition-colors hover:border-gold-bright/40"
+            className="ml-auto flex items-center gap-2 min-h-10 rounded-lg border border-line-strong bg-surface px-3 py-2 text-left transition-colors hover:bg-surface-3"
           >
-            <MessageCircle size={15} className={whatsappState.tone === 'success' ? 'text-success' : 'text-ink-3'} />
+            <SignMark tone={whatsappState.tone === 'muted' ? 'neutral' : whatsappState.tone} />
             <span className="min-w-0">
-              <span className="block text-[9.5px] font-extrabold uppercase tracking-[0.13em] text-ink-3">WhatsApp</span>
-              <span className={cn('block text-[11.5px] font-bold', whatsappState.tone === 'success' ? 'text-success' : whatsappState.tone === 'warning' ? 'text-warning' : 'text-ink-3')}>
+              <span className="block text-meta font-semibold text-ink-3">WhatsApp</span>
+              <span className="block text-label font-bold text-ink">
                 {whatsappState.label}
               </span>
             </span>
@@ -337,32 +331,14 @@ export function DepartmentsPage() {
       {summary && scopes.length > 0 && (
         <>
           {/* Department tabs */}
-          <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Department dashboards">
-            {scopes.length > 1 && (
-              <button
-                type="button"
-                role="tab"
-                aria-selected={selected === 'all'}
-                onClick={() => setSelected('all')}
-                className={cn('inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[11.5px] font-bold transition-colors', selected === 'all' ? 'border-gold-bright/45 bg-gold-soft text-gold' : 'border-line bg-surface-2 text-ink-2 hover:border-ink-3/40 hover:text-ink')}
-              >
-                <Layers size={13} />All my departments <span className="font-mono text-[10px] opacity-75">{scopes.length}</span>
-              </button>
-            )}
-            {scopes.map((scope) => (
-              <button
-                key={scope.id}
-                type="button"
-                role="tab"
-                aria-selected={selected === scope.id}
-                onClick={() => setSelected(scope.id)}
-                className={cn('inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[11.5px] font-bold transition-colors', selected === scope.id ? 'border-gold-bright/45 bg-gold-soft text-gold' : 'border-line bg-surface-2 text-ink-2 hover:border-ink-3/40 hover:text-ink')}
-              >
-                {scope.label}
-                {scope.totals.overdue > 0 && <span className="rounded-full bg-critical px-1.5 py-px font-mono text-[9px] font-extrabold text-white">{scope.totals.overdue}</span>}
-              </button>
-            ))}
-          </div>
+          <Tabs
+            value={selected}
+            onValueChange={setSelected}
+            tabs={[
+              ...(scopes.length > 1 ? [{ id: 'all', label: 'All my departments', icon: <Layers size={14} />, count: scopes.length }] : []),
+              ...scopes.map((scope) => ({ id: scope.id, label: scope.label, count: scope.totals.overdue > 0 ? scope.totals.overdue : undefined })),
+            ]}
+          />
 
           {activeScope ? (
             <DepartmentDetail scope={activeScope} onOpenRegister={openRegister} onOpenRecord={openRecord} currentActorId={context?.actorId} />
@@ -371,13 +347,13 @@ export function DepartmentsPage() {
               {/* Department summary cards */}
               <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
                 {scopes.map((scope) => (
-                  <button key={scope.id} type="button" onClick={() => openDepartment(scope.id)} className="surface group flex flex-col p-4 text-left transition-all hover:-translate-y-0.5 hover:border-gold-bright/40">
+                  <button key={scope.id} type="button" onClick={() => openDepartment(scope.id)} className="surface group flex flex-col p-4 text-left transition-all hover:border-gold/40">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <h3 className="truncate font-display text-[15px] font-semibold tracking-tight text-ink">{scope.label}</h3>
-                        <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-ink-2">{scope.description}</p>
+                        <h3 className="truncate font-display text-sub font-semibold text-ink">{scope.label}</h3>
+                        <p className="mt-1 line-clamp-2 text-label leading-relaxed text-ink-2">{scope.description}</p>
                       </div>
-                      <span className="grid size-8 shrink-0 place-items-center rounded-lg border border-line bg-surface-2 text-ink-2 transition-colors group-hover:border-gold-bright/40 group-hover:text-gold"><ArrowUpRight size={15} /></span>
+                      <span className="grid size-8 shrink-0 place-items-center rounded-lg border border-line bg-surface-2 text-ink-2 transition-colors group-hover:border-gold/40 group-hover:text-gold"><ArrowUpRight size={15} /></span>
                     </div>
                     <div className="mt-3 grid grid-cols-4 gap-1.5">
                       {[
@@ -387,12 +363,12 @@ export function DepartmentsPage() {
                         { label: 'Pending', value: scope.totals.pending, tone: 'text-ink-2' },
                       ].map((metric) => (
                         <div key={metric.label} className="rounded-lg border border-line-soft bg-surface-2/50 px-1.5 py-1.5 text-center">
-                          <div className={cn('font-display text-[16px] font-semibold leading-none', metric.tone)}>{metric.value}</div>
-                          <div className="mt-1 text-[8px] font-extrabold uppercase tracking-[0.08em] text-ink-3">{metric.label}</div>
+                          <div className={cn('font-display text-sub font-semibold leading-none', metric.tone)}>{metric.value}</div>
+                          <div className="mt-1 text-micro font-semibold text-ink-3">{metric.label}</div>
                         </div>
                       ))}
                     </div>
-                    <div className="mt-3 flex items-center justify-between border-t border-line-soft pt-2.5 text-[10.5px] text-ink-3">
+                    <div className="mt-3 flex items-center justify-between border-t border-line-soft pt-2.5 text-meta text-ink-3">
                       <span>{plural(scope.totals.total, 'record')} in total</span>
                       <span className="font-bold text-gold opacity-0 transition-opacity group-hover:opacity-100">Open dashboard →</span>
                     </div>
@@ -404,13 +380,7 @@ export function DepartmentsPage() {
                 {/* Registers needing attention */}
                 <section className="surface overflow-hidden">
                   <div className="flex items-center justify-between gap-2 border-b border-line-soft px-4 py-3 sm:px-5">
-                    <div className="flex items-center gap-2">
-                      <span className="grid size-8 place-items-center rounded-lg border border-warning/25 bg-warning-soft text-warning"><AlertTriangle size={14} /></span>
-                      <div>
-                        <div className="eyebrow">Needs attention</div>
-                        <h3 className="font-display text-[13.5px] font-semibold tracking-tight text-ink">Overdue &amp; due within 7 days</h3>
-                      </div>
-                    </div>
+                    <h3 className="font-display text-sub font-semibold text-ink">Needs attention: overdue or due within 7 days</h3>
                     <Badge tone={attention.length ? 'warning' : 'success'}>{attention.length ? `${attention.length} register${attention.length === 1 ? '' : 's'}` : 'All clear'}</Badge>
                   </div>
                   {attention.length === 0 ? (
@@ -421,10 +391,10 @@ export function DepartmentsPage() {
                         const navKey = navKeyForRegisterType(register.type)
                         return (
                           <li key={`${scope.id}:${register.type}`} className="flex flex-wrap items-center gap-2 px-4 py-2.5 sm:px-5">
-                            <span className="grid size-8 shrink-0 place-items-center rounded-lg border border-line bg-surface-2 text-ink-2" aria-hidden="true"><RegisterIcon type={register.type} size={14} /></span>
+                            <span className="shrink-0 text-ink-3" aria-hidden="true"><RegisterIcon type={register.type} size={18} /></span>
                             <div className="min-w-0 flex-1">
-                              <div className="truncate text-[12px] font-bold text-ink">{register.label}</div>
-                              <div className="text-[10px] text-ink-3">{scope.label} · {plural(register.total, 'record')} · {register.open} open</div>
+                              <div className="truncate text-ui font-bold text-ink">{register.label}</div>
+                              <div className="text-meta text-ink-3">{scope.label}, {plural(register.total, 'record')}, {register.open} open</div>
                             </div>
                             {register.overdue > 0 && <Badge tone="critical">{register.overdue} overdue</Badge>}
                             {register.dueSoon > 0 && <Badge tone="warning">{register.dueSoon} due soon</Badge>}
@@ -439,13 +409,7 @@ export function DepartmentsPage() {
                 {/* Combined activity */}
                 <section className="surface overflow-hidden">
                   <div className="flex items-center justify-between gap-2 border-b border-line-soft px-4 py-3 sm:px-5">
-                    <div className="flex items-center gap-2">
-                      <span className="grid size-8 place-items-center rounded-lg border border-info/25 bg-info-soft text-info"><Activity size={14} /></span>
-                      <div>
-                        <div className="eyebrow">Across your departments</div>
-                        <h3 className="font-display text-[13.5px] font-semibold tracking-tight text-ink">Recent activity</h3>
-                      </div>
-                    </div>
+                    <h3 className="font-display text-sub font-semibold text-ink">Recent activity in your departments</h3>
                     <Badge tone="neutral">Live</Badge>
                   </div>
                   <ActivityList events={combinedActivity} currentActorId={context?.actorId} emptyLabel="Submissions, approvals and closures in your departments will appear here." />

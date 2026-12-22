@@ -20,19 +20,19 @@ const SHEET_CSS = `
   .idp-page { break-after: page; page-break-after: always; }
   .idp-page:last-child { break-after: auto; page-break-after: auto; }
 }
-.idp-root { color: #111827; font-family: "Manrope Variable", "Segoe UI", sans-serif; }
+.idp-root { color: #16191D; font-family: "Sofia Sans Semi Condensed Variable", "Segoe UI", sans-serif; }
 .idp-page { width: 194mm; margin: 0 auto; }
-.idp-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 6mm; border-bottom: 0.4mm solid #8DB9F0; padding-bottom: 2mm; margin-bottom: 7mm; font-size: 7.5pt; color: #4B5563; }
-.idp-head strong { display: block; color: #111827; font-size: 10pt; letter-spacing: 0.18em; }
+.idp-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 6mm; border-bottom: 0.4mm solid #16191D; padding-bottom: 2mm; margin-bottom: 7mm; font-size: 7.5pt; color: #434A52; }
+.idp-head strong { display: block; color: #16191D; font-size: 10pt; letter-spacing: 0.2em; }
 .idp-row { display: flex; justify-content: center; gap: 12mm; margin-bottom: 9mm; break-inside: avoid; page-break-inside: avoid; }
 .idp-cell { position: relative; width: 85.6mm; height: 54mm; }
 .idp-cell .id-card > div, .idp-card .id-card > div { box-shadow: none !important; }
 .idp-cell .id-card > div { border-radius: 3.2mm !important; }
-.idp-mark { position: absolute; background: #8A96A8; }
+.idp-mark { position: absolute; background: #8A9189; }
 .idp-mark.h { width: 3.5mm; height: 0.2mm; }
 .idp-mark.v { width: 0.2mm; height: 3.5mm; }
-.idp-side { position: absolute; top: -4mm; left: 0; right: 0; text-align: center; font-size: 6pt; font-weight: 700; letter-spacing: 0.14em; color: #6B7280; text-transform: uppercase; }
-.idp-foot { margin-top: 2mm; text-align: center; font-size: 7pt; color: #6B7280; line-height: 1.5; }
+.idp-side { position: absolute; top: -4mm; left: 0; right: 0; text-align: center; font-size: 6.5pt; font-weight: 700; color: #5F6770; }
+.idp-foot { margin-top: 2mm; text-align: center; font-size: 7pt; color: #5F6770; line-height: 1.5; }
 `
 
 const CARD_CSS = `
@@ -98,8 +98,8 @@ export function IdCardPrint({ cards, layout, tone, projectName, onDone }: { card
         : pages.map((page, pageIndex) => (
           <div key={pageIndex} className="idp-page">
             <div className="idp-head">
-              <div><strong>SENTRAVA</strong>Worker ID cards · {projectName}</div>
-              <div style={{ textAlign: 'right' }}>Sheet {pageIndex + 1} of {pages.length} · Printed {formatDate(todayISO())}<br />Print at 100% (actual size). Cut on the marks, fold or stick back to back, laminate.</div>
+              <div><strong>SENTRAVA</strong>Worker ID cards, {projectName}</div>
+              <div style={{ textAlign: 'right' }}>Sheet {pageIndex + 1} of {pages.length}, printed {formatDate(todayISO())}<br />Print at 100% (actual size). Cut on the marks, fold or stick back to back, laminate.</div>
             </div>
             {page.map((card) => (
               <div key={card.key} className="idp-row">

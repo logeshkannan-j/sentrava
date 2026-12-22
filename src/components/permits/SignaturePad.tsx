@@ -147,7 +147,7 @@ export const SignaturePad = forwardRef<SignaturePadHandle, { onInkChange?: (hasI
 
     return (
       <div className="space-y-2">
-        <div ref={wrapRef} className={cn('relative overflow-hidden rounded-xl border border-line bg-white', disabled && 'opacity-60')}>
+        <div ref={wrapRef} className={cn('relative overflow-hidden rounded-lg border border-line-strong bg-white', disabled && 'opacity-60')}>
           <canvas
             ref={canvasRef}
             role="img"
@@ -162,14 +162,14 @@ export const SignaturePad = forwardRef<SignaturePadHandle, { onInkChange?: (hasI
           />
           <div className="pointer-events-none absolute inset-x-5 bottom-9 border-b border-dashed border-[#9aa3b2]" aria-hidden="true" />
           {!hasInk && (
-            <div className="pointer-events-none absolute inset-x-0 bottom-3 flex items-center justify-center gap-1.5 text-[11px] font-semibold text-[#6b7280]" aria-hidden="true">
-              <PenLine size={12} /> Sign above the line
+            <div className="pointer-events-none absolute inset-x-0 bottom-3 flex items-center justify-center gap-1.5 text-label font-semibold text-[#6b7280]" aria-hidden="true">
+              <PenLine size={14} /> Sign above the line
             </div>
           )}
         </div>
         <div className="flex items-center justify-between gap-2">
-          <span className="text-[11px] text-ink-3" aria-live="polite">{hasInk ? 'Signature drawn.' : 'Nothing drawn yet.'}</span>
-          <Button size="xs" variant="ghost" icon={<Eraser size={12} />} onClick={clear} disabled={disabled || !hasInk}>Clear</Button>
+          <span className="text-label text-ink-3" aria-live="polite">{hasInk ? 'Signature drawn.' : 'Nothing drawn yet.'}</span>
+          <Button variant="ghost" icon={<Eraser size={14} />} onClick={clear} disabled={disabled || !hasInk}>Clear</Button>
         </div>
       </div>
     )

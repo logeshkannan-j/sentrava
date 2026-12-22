@@ -8,6 +8,7 @@ import { loadWorkspaceFile } from './workspace.mjs'
 import { createStaticApp } from './static.mjs'
 import { attachmentObjectKey, createObjectStorage, ObjectStorageError } from './object-storage.mjs'
 import { DEFAULT_BACKUP_KEEP, createDatabaseBackup, listCloudBackups, listLocalBackups, readBackupFile } from './backup.mjs'
+import { cloudSyncSettings, restoreLatestSnapshot, startCloudSync } from './cloud-sync.mjs'
 import { handleIdCardRoutes, handlePublicIdCardRoutes } from './id-card-routes.mjs'
 import { allowedModules, allowedTypes, validateRecord } from './validation.mjs'
 import {
@@ -21,9 +22,10 @@ import { getWorkflowActions } from './workflows.mjs'
 import { handlePermitRequest, isPermitRoute, startPermitExpiryTimer } from './permit-routes.mjs'
 import { describeRecordWorkflow } from './document-workflows.mjs'
 import { detectRegisterFocus, generateAiReply } from './ai.mjs'
-import { answerWithDeepSeek, deepSeekStatus } from './deepseek.mjs'
+import { answerWithModel, biggieStatus, chatModelConfig, modelMayAnswer } from './biggie-model.mjs'
+import { buildBriefing } from './biggie-briefing.mjs'
 import { registerFor, registers } from './registers.mjs'
-import { DEMO_PASSWORD, DEMO_USERS, DEPARTMENTS, ROLE_DEFINITIONS, departmentDefinition, normalizePhoneNumber, roleDefinition } from './identity.mjs'
+import { DEMO_PASSWORD, DEMO_USERS, PUBLIC_DEMO_PASSWORD, DEPARTMENTS, ROLE_DEFINITIONS, departmentDefinition, normalizePhoneNumber, roleDefinition } from './identity.mjs'
 import { normalizePhone, parseInboundPayload, sendWhatsAppText, sendWhatsAppTyping, verifyWhatsAppSignature, whatsappConfig, whatsappStatus } from './whatsapp.mjs'
 import { agentConfig, agentStatus } from './agent.mjs'
 import {
@@ -32,6 +34,7 @@ import {
 import { createAuthRoutes } from './auth-routes.mjs'
 import { passwordProblem } from './auth-policy.mjs'
 import { createMailer } from './mailer.mjs'
+import { siteDay, siteDayPlus } from './site-time.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const databasePath = resolve(root, process.env.SENTRAVA_DB_PATH ?? 'data/sentrava.sqlite')
@@ -41,7 +44,27 @@ mkdirSync(dirname(databasePath), { recursive: true })
 // SENTRAVA_WORKSPACE_FILE=none keeps the sample dataset even when data/workspace.json exists (the tests use this).
 const workspaceSetting = process.env.SENTRAVA_WORKSPACE_FILE?.trim() ?? ''
 const workspace = /^(none|off|false)$/i.test(workspaceSetting) ? null : loadWorkspaceFile(resolve(root, workspaceSetting || 'data/workspace.json'))
-const store = createStore(databasePath, { seed: true, workspace, backupDir: resolve(root, process.env.SENTRAVA_BACKUP_DIR?.trim() || 'data/backups') })
+const authRequired = process.env.SENTRAVA_AUTH_REQUIRED === 'true'
+// A real site (your own data behind sign-in) never uses the public demo password. SENTRAVA_ADMIN_PASSWORD sets the
+// administrator's password and only that account is created; a private SENTRAVA_DEMO_PASSWORD is accepted too.
+const adminPassword = process.env.SENTRAVA_ADMIN_PASSWORD?.trim()
+  || (workspace && authRequired && DEMO_PASSWORD !== PUBLIC_DEMO_PASSWORD ? DEMO_PASSWORD : '')
+const realSite = Boolean(adminPassword) || Boolean(workspace && authRequired)
+if (realSite) {
+  const problem = !adminPassword
+    ? 'This site holds your own data behind sign-in, so the administrator needs a private password. Set SENTRAVA_ADMIN_PASSWORD (at least 8 characters, with letters and numbers).'
+    : adminPassword === PUBLIC_DEMO_PASSWORD ? 'SENTRAVA_ADMIN_PASSWORD must not be the public demo password.'
+      : passwordProblem(adminPassword) ? `SENTRAVA_ADMIN_PASSWORD: ${passwordProblem(adminPassword)}` : ''
+  if (problem) throw new Error(problem)
+}
+// Optional free cloud storage (S3-compatible) for documents and database snapshots. Defaults to local SQLite BLOBs.
+const storage = createObjectStorage(process.env)
+const backupDir = resolve(root, process.env.SENTRAVA_BACKUP_DIR?.trim() || 'data/backups')
+// Hosts such as Render's free plan wipe the disk on every restart: the newest cloud snapshot is restored first.
+const cloudSync = cloudSyncSettings(process.env, storage)
+const restored = cloudSync.enabled ? await restoreLatestSnapshot({ storage, databasePath, backupDir }) : null
+if (restored?.restored) console.log(`Restored the database from cloud snapshot ${restored.fileName} (${Math.round(restored.sizeBytes / 1024)} KB).`)
+const store = createStore(databasePath, { seed: true, workspace, backupDir, adminPassword: realSite ? adminPassword : '' })
 if (workspace) {
   const applied = store.workspaceResult
   const notes = []
@@ -49,9 +72,6 @@ if (workspace) {
   if (applied?.backupFile) notes.push(`saved the previous database to ${relative(root, applied.backupFile)}`)
   console.log(`SENTRAVA workspace "${workspace.name}" (${relative(root, workspace.file)}) ${applied?.changed ? 'applied' : 'is up to date'}${notes.length ? `: ${notes.join('; ')}` : ''}.`)
 }
-// Optional free-cloud document storage (S3-compatible). Defaults to local SQLite BLOBs when unset.
-const storage = createObjectStorage(process.env)
-const backupDir = resolve(root, process.env.SENTRAVA_BACKUP_DIR?.trim() || 'data/backups')
 // `npm start` (or SENTRAVA_SERVE_APP=true) also serves the built web app, so SENTRAVA can be hosted as one service.
 const serveApp = process.argv.includes('--serve-app') || process.env.SENTRAVA_SERVE_APP === 'true'
 const staticApp = serveApp ? createStaticApp(resolve(root, 'dist')) : null
@@ -74,13 +94,13 @@ const tunnelInfoPath = process.env.WHATSAPP_TUNNEL_INFO?.trim()
   : resolve(root, 'data/whatsapp-tunnel.json')
 const configuredRole = getConfiguredRole()
 const configuredActor = getConfiguredActor()
-const authRequired = process.env.SENTRAVA_AUTH_REQUIRED === 'true'
 // SENTRAVA_DEMO_SIGN_IN=true lists the demo accounts on the sign-in page, for a hosted public demo.
 const demoSignIn = process.env.SENTRAVA_DEMO_SIGN_IN === 'true'
-// A workspace is a real site, so its sign-in page never lists the sample accounts unless this is set to true.
-const demoCredentialsVisible = process.env.SENTRAVA_SHOW_DEMO_CREDENTIALS !== undefined
-  ? process.env.SENTRAVA_SHOW_DEMO_CREDENTIALS === 'true'
-  : !workspace && (!authRequired || demoSignIn)
+// A real site never lists the sample accounts. A workspace without sign-in hides them unless this is set to true.
+const demoCredentialsVisible = realSite ? false
+  : process.env.SENTRAVA_SHOW_DEMO_CREDENTIALS !== undefined
+    ? process.env.SENTRAVA_SHOW_DEMO_CREDENTIALS === 'true'
+    : !workspace && (!authRequired || demoSignIn)
 const sessionTtlHours = Number.isInteger(Number(process.env.SENTRAVA_SESSION_HOURS)) && Number(process.env.SENTRAVA_SESSION_HOURS) > 0 ? Number(process.env.SENTRAVA_SESSION_HOURS) : 12
 // Sign-in emails (reset codes, access codes): SMTP_* settings, otherwise saved as text files in SENTRAVA_OUTBOX_DIR (data/outbox).
 const mailer = createMailer({ outboxDir: resolve(root, process.env.SENTRAVA_OUTBOX_DIR?.trim() || 'data/outbox') })
@@ -516,7 +536,7 @@ function canSeeMonthlyReports(context) {
 /** Build a dashboard whose statistics only reflect the registers this role may see. */
 function scopedDashboard(dashboard, records, context) {
   if (context.isAdmin || context.allowedTypes === '*') return dashboard
-  const today = new Date().toISOString().slice(0, 10)
+  const today = siteDay()
   const isOpen = (record) => !terminalStatusPattern.test(record.status) && !/^active$/i.test(record.status)
   const open = records.filter(isOpen)
   const overdue = open.filter((record) => record.date && record.date < today)
@@ -572,8 +592,8 @@ function departmentSummary(context, requestedDepartment = '') {
   if (requestedDepartment && !canAccessDepartment(context.role, requestedDepartment)) {
     throw Object.assign(new Error('This department is not available to your role.'), { status: 403 })
   }
-  const today = new Date().toISOString().slice(0, 10)
-  const inSevenDays = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10)
+  const today = siteDay()
+  const inSevenDays = siteDayPlus(7)
   const departmentIds = requestedDepartment ? [requestedDepartment] : (context.departments.length ? context.departments : [])
   const allRecords = store.listRecords({ projectIds: context.projectIds, limit: 1000 }).records.filter((record) => recordVisible(context, record))
   const activity = mergedAudit(context, 120)
@@ -829,7 +849,7 @@ async function handleWhatsAppInbound(message) {
       store.logActivity({ projectId, actorId: identity.actorId, actorRole: identity.role, action: 'whatsapp_create_denied', entityType: submission.type, detail: `Denied creating ${register.label} via WhatsApp` })
       return
     }
-    const today = new Date().toISOString().slice(0, 10)
+    const today = siteDay()
     const body = {
       module: register.module, type: submission.type, name: submission.name, owner: submission.extras.owner || identity.name,
       status: register.initialStatus, date: submission.extras.date || today, priority: submission.extras.priority || 'Medium',
@@ -894,10 +914,23 @@ async function handleWhatsAppInbound(message) {
   }
   const records = store.listRecords({ projectIds: [projectId], limit: 500 }).records.filter((record) => contextCanView(allowedTypes, record.type))
   const dashboard = scopedDashboard(store.getDashboard([projectId]), records, base)
-  const result = generateAiReply({ message: text, language: 'auto', dashboard, records, projectName, focusType })
+  // The same role rules as the web chat: what this person may see and raise, and their role in each workflow.
+  const result = generateAiReply({
+    message: text, language: 'auto', dashboard, records, projectName, focusType, role: identity.role,
+    roleLabel: roleDefinition(identity.role).label, personName: identity.name ?? '', ownerName: identity.name || roleDefinition(identity.role).label,
+    canView: (type) => contextCanView(allowedTypes, type), canCreate: (type) => canCreateRecord(identity.role, type),
+  })
   const nextFocus = result.meta?.focusType || focusType || ''
   store.setWhatsAppSession(phone, { role: identity.role, projectId, focusType: nextFocus })
   const prefix = `SENTRAVA · ${projectName} · ${identity.name}\n\n`
+  // Without the agent there is no YES step on WhatsApp, so a draft is not offered here: the sender gets the one-line
+  // command that saves the record instead (handled above, with the same checks as the web form).
+  const draftType = result.meta?.proposal?.payload?.type ?? (result.meta?.context?.intent === 'draft' ? result.meta.context.draft?.type : null)
+  if (draftType && registerFor(draftType)) {
+    const label = registerFor(draftType).label
+    await respond(`${prefix}To log a ${label} from WhatsApp, send the details in one message, like this:\ncreate ${label.toLowerCase()}: <what happened, and where> | priority=High\n\nIt is saved when you send that line.`, { projectId })
+    return
+  }
   store.logActivity({ projectId, actorId: identity.actorId, actorRole: identity.role, action: 'whatsapp_query', entityType: nextFocus || 'whatsapp', entityId: message.id, detail: text.slice(0, 180) })
   await respond(`${prefix}${result.content}`, { projectId })
 }
@@ -1994,10 +2027,36 @@ const server = createServer(async (request, response) => {
     }
 
     // Biggie
-    if (request.method === 'GET' && pathname === '/api/ai/status') { send(response, 200, deepSeekStatus()); return }
+    if (request.method === 'GET' && pathname === '/api/ai/status') { send(response, 200, biggieStatus()); return }
     const conversationVisible = (conversation) => Boolean(conversation)
       && context.projectIds.includes(conversation.projectId)
       && (context.isAdmin || conversation.actorId === context.actorId)
+    // What Biggie may work from in one project: only the registers this role may see.
+    const biggieScope = (projectId) => {
+      const allowed = typesForContext(context)
+      const records = store.listRecords({ projectIds: [projectId], limit: 500, types: allowed ?? undefined }).records
+      // Account ids such as "local-developer" are not names: without a sign-in the record owner is the role.
+      const signedIn = context.authMode === 'session'
+      return {
+        records,
+        dashboard: scopedDashboard(store.getDashboard([projectId]), records, context),
+        projectName: store.getProject(projectId, context.projectIds)?.name ?? 'the selected project',
+        ownerName: signedIn ? (context.name || context.roleLabel) : context.roleLabel,
+        personName: signedIn ? (context.name || '') : '',
+        roleLabel: context.roleLabel,
+        canView: (type) => recordVisible(context, { type }),
+        canCreate: (type) => canCreateRecord(context.role, type),
+      }
+    }
+    // The page the person is on is only a hint (a navigation key such as "permits").
+    const biggiePage = (value) => (typeof value === 'string' && /^[a-z0-9-]{1,60}$/i.test(value.trim()) ? value.trim().toLowerCase() : null)
+    if (request.method === 'GET' && pathname === '/api/ai/briefing') {
+      const scope = biggieScope(context.projectId === 'all' ? context.projectIds[0] : context.projectId)
+      const language = url.searchParams.get('language')
+      const briefing = buildBriefing({ ...scope, page: biggiePage(url.searchParams.get('page')), now: new Date(), lang: ['ta', 'tanglish'].includes(language) ? language : 'en' })
+      send(response, 200, { generatedAt: briefing.generatedAt, projectName: briefing.projectName, headline: briefing.headline, items: briefing.items, questions: briefing.questions })
+      return
+    }
     if (request.method === 'GET' && pathname === '/api/ai/conversations') {
       send(response, 200, { conversations: store.listConversations(context.projectIds, { actorId: context.actorId, isAdmin: context.isAdmin }) })
       return
@@ -2033,41 +2092,33 @@ const server = createServer(async (request, response) => {
         const projectId = context.projectId === 'all' ? context.projectIds[0] : context.projectId
         conversation = store.createConversation({ projectId, language: ['en', 'ta', 'tanglish'].includes(body.language) ? body.language : 'en', actorId: context.actorId })
       }
-      const userMessage = store.addMessage(conversation.id, 'user', body.message.trim())
-      const allowed = typesForContext(context)
-      const records = store.listRecords({ projectIds: [conversation.projectId], limit: 500, types: allowed ?? undefined }).records
-      const dashboard = scopedDashboard(store.getDashboard([conversation.projectId]), records, context)
-      const project = store.getProject(conversation.projectId, context.projectIds)
-      // Account ids such as "local-developer" are not names: without a sign-in the record owner is the role.
-      const ownerName = context.authMode === 'session' ? (context.name || context.roleLabel) : context.roleLabel
-      const result = generateAiReply({ message: body.message.trim(), language: body.language ?? 'auto', dashboard, records, projectName: project?.name ?? 'the selected project', focusType, ownerName })
-      const proposalType = result.meta?.proposal?.kind === 'create_record' ? result.meta.proposal.payload?.type : null
-      if (proposalType && !canCreateRecord(context.role, proposalType)) {
-        result.content = `Your role (${context.roleLabel}) cannot create ${registerFor(proposalType)?.label ?? proposalType} records. Ask a colleague in the responsible department, or an organization administrator, to raise it.`
-        result.meta = { ...result.meta, proposal: null }
-      }
-      // Biggie's server-side DeepSeek Flash proxy. The deterministic local answer is the verified
-      // context; DeepSeek only rephrases it, and any failure keeps the local answer.
-      let provider = 'local'
-      let model = 'local-deterministic'
-      const proposalPending = Boolean(result.meta?.proposal)
-      if (!proposalPending && deepSeekStatus().configured) {
-        const history = (store.getConversation(conversation.id)?.messages ?? []).filter((message) => message.id !== userMessage.id)
-        const enhanced = await answerWithDeepSeek({
-          message: body.message.trim(),
-          language: result.meta?.language ?? (body.language ?? 'auto'),
-          history,
-          verifiedContext: result.content,
-          projectName: project?.name ?? 'the selected project',
-          focusLabel: focusType ? registerFor(focusType)?.label ?? focusType : '',
-        })
-        if (enhanced) {
-          result.content = enhanced.content
-          provider = 'deepseek'
-          model = enhanced.model
+      const message = body.message.trim()
+      const userMessage = store.addMessage(conversation.id, 'user', message)
+      const history = (store.getConversation(conversation.id)?.messages ?? []).filter((item) => item.id !== userMessage.id)
+      const scope = biggieScope(conversation.projectId)
+      const now = new Date()
+      // The built-in engine always answers first, from the records this role may see; nothing leaves the server.
+      let result = generateAiReply({ ...scope, message, language: body.language ?? 'auto', focusType, page: biggiePage(body.page), history, now, role: context.role })
+      // Safety net: a draft is only offered to a role that may raise that record.
+      const checkProposal = () => {
+        const proposalType = result.meta?.proposal?.kind === 'create_record' ? result.meta.proposal.payload?.type : null
+        if (proposalType && !canCreateRecord(context.role, proposalType)) {
+          result.content = `Your role (${context.roleLabel}) cannot create ${registerFor(proposalType)?.label ?? proposalType} records. Ask a colleague in the responsible department, or an organization administrator, to raise it.`
+          result.meta = { ...result.meta, proposal: null, ask: null }
         }
       }
-      result.meta = { ...result.meta, provider, model }
+      checkProposal()
+      // The optional language model (server/biggie-model.mjs) runs only when the administrator set one up. It starts
+      // from the built-in answer, never handles drafts or questions back, and any failure, or a reply naming a record or
+      // figure that no tool gave it, keeps the built-in answer.
+      if (modelMayAnswer(result) && chatModelConfig().enabled) {
+        const enhanced = await answerWithModel({ ...scope, message, history, now, rules: result })
+        if (enhanced) {
+          result = enhanced
+          checkProposal()
+        }
+      }
+      if (result.meta?.engine !== 'model') result.meta = { ...result.meta, engine: 'rules', provider: 'local', model: 'local-deterministic' }
       const reply = store.addMessage(conversation.id, 'assistant', result.content, result.meta)
       send(response, 200, { conversation: store.getConversation(conversation.id), userMessage, reply })
       return
@@ -2162,12 +2213,12 @@ const server = createServer(async (request, response) => {
         database: { engine: 'SQLite (node:sqlite)', mode: 'local embedded', fileSizeBytes: fileSize },
         storage: { ...storage.describe(), attachments: attachmentStats, backupKeep: DEFAULT_BACKUP_KEEP },
         stats: store.getStats(), memory: { rssMb: Math.round(process.memoryUsage().rss / 1048576), heapMb: Math.round(process.memoryUsage().heapUsed / 1048576) },
-        ai: deepSeekStatus(),
+        ai: biggieStatus(),
         checks: [
           { name: 'API gateway', status: 'operational', detail: 'Responding normally' },
           { name: 'SQLite datastore', status: 'operational', detail: 'WAL-ready embedded database' },
           { name: 'Document storage', status: 'operational', detail: storage.cloud ? `Cloud object storage · bucket "${storage.bucket}"` : 'Local SQLite BLOB storage · cloud optional' },
-          { name: 'Biggie engine', status: 'operational', detail: deepSeekStatus().label },
+          { name: 'Biggie engine', status: 'operational', detail: biggieStatus().label },
           { name: 'Gate scanner bridge', status: 'operational', detail: 'Manual & camera QR input available' },
         ],
         recentEvents: mergedAudit(context, 6),
@@ -2178,7 +2229,7 @@ const server = createServer(async (request, response) => {
     // Settings
     if (pathname === '/api/settings') {
       const defaults = {
-        orgName: 'SENTRAVA Infra Projects', orgShort: 'SI', orgTagline: 'YOUR SITE. YOUR TEAM. YOUR INTELLIGENCE.',
+        orgName: 'SENTRAVA Infra Projects', orgShort: 'SI', orgTagline: 'Your site, your team, your intelligence.',
         region: 'India', timezone: 'Asia/Kolkata', language: 'en', dateFormat: 'DD MMM YYYY',
         currency: 'INR', retentionYears: 7, mfaRequired: true, ssoEnabled: false, ssoProvider: '', sessionTimeout: 30,
         aiLanguage: 'auto', weeklyDigest: true, criticalAlerts: true,
@@ -2212,7 +2263,13 @@ server.listen(port, host, () => {
     ? `Document storage: cloud object storage (bucket "${storage.bucket}" at ${storage.describe().endpointHost}, prefix "${storage.prefix}")`
     : 'Document storage: local SQLite BLOBs (set SENTRAVA_STORAGE_DRIVER=s3 to use free cloud object storage)')
   console.log(`WhatsApp agent: ${agentStatus().label}`)
+  if (realSite) console.log('Accounts: real site (administrator account only; demo sign-in is off)')
+  if (cloudSync.enabled) console.log(`Database snapshots: uploaded to cloud storage within ${Math.round(cloudSync.intervalMs / 1000)} s of each change${restored?.reason === 'none' ? ' (no snapshot yet, uploading the first one now)' : ''}`)
 })
+// Upload a database snapshot shortly after each change (and the first one when the cloud has none yet).
+const syncer = cloudSync.enabled
+  ? startCloudSync({ store, storage, backupDir, intervalMs: cloudSync.intervalMs, keep: cloudSync.keep, uploadNow: restored?.reason === 'none' })
+  : null
 server.on('error', (error) => {
   console.error(`SENTRAVA API could not start on port ${port}: ${error.message}`)
   process.exit(1)
@@ -2244,9 +2301,19 @@ if (webhookServer) {
   })
 }
 
-function shutdown() {
+let stopping = false
+async function shutdown() {
+  if (stopping) return
+  stopping = true
   webhookServer?.close()
-  server.close(() => { store.close(); process.exit(0) })
+  if (syncer) {
+    const saved = await syncer.flush()
+    console.log(saved ? 'Latest changes saved to cloud storage.' : 'Could not save the latest changes to cloud storage before stopping.')
+  }
+  const finish = () => { try { store.close() } catch { /* already closed */ } process.exit(0) }
+  server.close(finish)
+  // Open keep-alive connections can hold close() open; never wait more than a few seconds.
+  setTimeout(finish, 5000).unref()
 }
 process.on('SIGINT', shutdown)
 process.on('SIGTERM', shutdown)

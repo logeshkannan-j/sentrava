@@ -329,6 +329,8 @@ export interface GateScan {
   authorization?: GateCheck
   idCard?: { state: IdCardState; rejected: boolean; reason: string; decidedBy: string; decidedAt: string | null }
   message: string
+  /** Set when entry is allowed but the guard should pass something on, such as a card that runs out soon. */
+  notice?: string
   worker?: RecordRow
   record?: RecordRow
 }
@@ -411,13 +413,43 @@ export interface AiProposal {
   payload: CreateRecordInput
 }
 
+/** One thing Biggie looked at while working out an answer, in the order it happened. */
+export interface AiStep {
+  kind: 'records' | 'report' | 'guidance' | 'procedure' | 'checklist' | 'calculation'
+  label: string
+  detail?: string
+}
+
+/** Where a fact that is not a record came from: a procedure, a checklist, safety guidance or a report. */
+export interface AiReference {
+  kind: 'procedure' | 'checklist' | 'guidance' | 'report'
+  title: string
+  note?: string
+}
+
+/** A question Biggie needs answered before it can go on. The options are offered as buttons. */
+export interface AiAsk {
+  question: string
+  options?: string[]
+}
+
+/** Which brain wrote an answer: SENTRAVA's own rules, or a language model the administrator set up. */
+export type AiEngine = 'rules' | 'model'
+
 export interface MessageMeta {
   language?: string
   sources?: SourceRef[]
   suggestedActions?: PromptAction[]
-  proposal?: AiProposal
+  /** A drafted record waiting for the person's confirmation. Nothing is saved until they confirm. */
+  proposal?: AiProposal | null
   /** Register type the reply was focused on (from the message, the active workspace or the follow-up context). */
   focusType?: string
+  provider?: string
+  model?: string
+  steps?: AiStep[]
+  references?: AiReference[]
+  ask?: AiAsk | null
+  engine?: AiEngine
   [key: string]: unknown
 }
 
@@ -442,11 +474,30 @@ export interface Conversation extends ConversationSummary {
   messages: AiMessage[]
 }
 
+export interface AiBriefingItem {
+  tone: 'critical' | 'warning' | 'info' | 'success'
+  title: string
+  detail: string
+  action?: PromptAction
+}
+
+/** What Biggie shows before the first message: the things that need attention on this project, riskiest first. */
+export interface AiBriefing {
+  generatedAt: string
+  projectName: string
+  headline: string
+  items: AiBriefingItem[]
+  questions: string[]
+}
+
 export interface AiStatus {
   configured: boolean
-  provider: 'deepseek' | 'local'
+  provider: 'deepseek' | 'local' | (string & {})
   model: string
   label: string
+  engine?: AiEngine
+  /** How many safety topics the built-in knowledge base holds. */
+  knowledgeTopics?: number
 }
 
 export interface StorageUsage {
@@ -688,7 +739,7 @@ export interface AuthOptions {
 /** Whether this site can send email (no addresses or passwords are ever sent to the browser). */
 export interface MailStatus {
   enabled: boolean
-  mode: 'smtp' | 'outbox'
+  mode: 'smtp' | 'api' | 'outbox'
   provider: string | null
   from: string | null
 }

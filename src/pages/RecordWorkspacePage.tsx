@@ -9,12 +9,13 @@ import { getRecords, transitionRecord } from '../lib/api'
 import { useCopyToClipboard, useLocalStorageState } from '../lib/hooks'
 import type { NavItem } from '../lib/navigation'
 import type { RecordRow } from '../lib/types'
-import { cn, exportExcel, formatDate, humanizeAction, isOverdue, priorityTone, statusTone } from '../lib/utils'
+import { cn, exportExcel, formatDate, humanizeAction, isOverdue, priorityTone, statusTone, todayISO } from '../lib/utils'
 import { registerDefinition } from '../lib/registers'
 import { Badge, Button, IconButton, PageHeader } from '../components/ui/primitives'
 import { DataTable } from '../components/ui/data-table'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '../components/ui/menu'
 import { StatPill } from '../components/ui/tabs'
+import { InlineAlert } from '../components/ui/states'
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog'
 import { useToast } from '../components/ui/toast'
 import { RecordFormDialog } from '../components/records/RecordFormDialog'
@@ -37,11 +38,8 @@ const nameLabels: Record<string, string> = {
 
 const ownerLabels: Record<string, string> = { worker: 'Contractor', permit: 'Permit holder', document: 'Custodian', equipment: 'Custodian', ppe: 'Store', access: 'Issued by', ticket: 'Raised by' }
 
-const groupEyebrows: Record<string, string> = {
-  overview: 'Overview', operations: 'Project Operations', safety: 'Safety Management', engineering: 'Engineering',
-  mep: 'MEP', quality: 'Quality', security: 'Security & Access', workforce: 'Workforce & HR',
-  procurement: 'Procurement', intelligence: 'Intelligence', communication: 'Communication', administration: 'Administration',
-}
+/** One empty list for every render while records load, so the lists worked out from it are not redone each time. */
+const NO_RECORDS: RecordRow[] = []
 
 export function RecordWorkspacePage({ item }: { item: NavItem }) {
   const { projectId, projects, openRecord } = useApp()
@@ -71,7 +69,7 @@ export function RecordWorkspacePage({ item }: { item: NavItem }) {
     queryFn: ({ signal }) => getRecords({ types, module: item.module, limit: 100, sort: 'updated' }, signal),
     placeholderData: (previous) => previous,
   })
-  const allRecords = recordsQuery.data?.records ?? []
+  const allRecords = recordsQuery.data?.records ?? NO_RECORDS
 
   const statusOptions = useMemo(() => {
     const set = new Set(allRecords.map((record) => record.status))
@@ -98,7 +96,7 @@ export function RecordWorkspacePage({ item }: { item: NavItem }) {
   const createConfig = item.create
 
   const exportRows = useCallback((rows: RecordRow[]) => {
-    exportExcel(`sentrava-${item.key}-${new Date().toISOString().slice(0, 10)}.xls`, `SENTRAVA · ${item.label} · ${activeProject?.name ?? 'All projects'}`, rows.map((record) => ({
+    exportExcel(`sentrava-${item.key}-${todayISO()}.xls`, `SENTRAVA - ${item.label} - ${activeProject?.name ?? 'All projects'}`, rows.map((record) => ({
       Reference: record.code, Title: record.name, Status: record.status, Priority: record.priority ?? '', Owner: record.owner,
       ...(type === 'permit' ? { Trade: record.trade ?? '', Location: record.location ?? '' } : {}),
       Date: record.date,
@@ -156,20 +154,20 @@ export function RecordWorkspacePage({ item }: { item: NavItem }) {
       queryClient.invalidateQueries({ queryKey: ['audit'] }),
     ])
     clear()
-    if (ok) toast.success(`${humanizeAction(action.action)} applied to ${ok} record${ok === 1 ? '' : 's'}`, failed ? `${failed} record${failed === 1 ? '' : 's'} could not be moved — check their workflow state.` : 'All selected records moved to the next state.')
+    if (ok) toast.success(`${humanizeAction(action.action)} applied to ${ok} record${ok === 1 ? '' : 's'}`, failed ? `${failed} record${failed === 1 ? '' : 's'} could not be moved. Check their workflow step.` : 'All selected records moved to the next state.')
     else toast.error('Bulk action could not be applied', 'The selected records changed since they were loaded. Refresh and try again.')
   }
 
   const columns = useMemo<LegacyColumnDef<RecordRow, any>[]>(() => [
     {
-      accessorKey: 'code', header: 'Reference', size: 112,
-      cell: ({ row }) => <span className="font-mono text-[11px] font-bold text-gold">{row.original.code}</span>,
+      accessorKey: 'code', header: 'Reference', size: 132,
+      cell: ({ row }) => <span className="whitespace-nowrap font-mono text-label font-bold text-action">{row.original.code}</span>,
     },
     {
       accessorKey: 'name', header: register?.nameLabel ?? nameLabels[type] ?? 'Title',
       cell: ({ row }) => {
         const detail = type === 'permit'
-          ? [row.original.trade, row.original.location].filter(Boolean).join(' · ')
+          ? [row.original.trade, row.original.location].filter(Boolean).join(', ')
           : (() => {
               const field = registerFields.find((candidate) => {
                 const value = row.original.meta?.[candidate.key]
@@ -179,8 +177,8 @@ export function RecordWorkspacePage({ item }: { item: NavItem }) {
             })()
         return (
           <div className="min-w-0 max-w-[340px]">
-            <div className="truncate text-[12.5px] font-semibold text-ink">{row.original.name}</div>
-            {detail && <div className="mt-0.5 truncate text-[10.5px] text-ink-3">{detail}</div>}
+            <div className="truncate text-ui font-semibold text-ink">{row.original.name}</div>
+            {detail && <div className="mt-0.5 truncate text-meta text-ink-3">{detail}</div>}
           </div>
         )
       },
@@ -195,13 +193,13 @@ export function RecordWorkspacePage({ item }: { item: NavItem }) {
     },
     {
       accessorKey: 'owner', header: register?.ownerLabel ?? ownerLabels[type] ?? 'Owner', size: 130,
-      cell: ({ row }) => <span className="block max-w-[130px] truncate text-[12px] text-ink-2">{row.original.owner}</span>,
+      cell: ({ row }) => <span className="block max-w-[130px] truncate text-ui text-ink-2">{row.original.owner}</span>,
     },
     {
       accessorKey: 'date', header: register?.dateLabel ?? dateLabels[type] ?? 'Due date', size: 112,
       cell: ({ row }) => {
         const overdue = isOverdue(row.original.date, row.original.status)
-        return <span className={cn('whitespace-nowrap font-mono text-[11px]', overdue ? 'font-bold text-critical' : 'text-ink-2')} title={overdue ? 'Past due and not closed' : undefined}>{formatDate(row.original.date)}{overdue ? ' · overdue' : ''}</span>
+        return <span className={cn('whitespace-nowrap font-mono text-label', overdue ? 'font-bold text-critical' : 'text-ink-2')} title={overdue ? 'Past due and not closed' : undefined}>{formatDate(row.original.date)}{overdue ? ', overdue' : ''}</span>
       },
     },
     {
@@ -214,14 +212,13 @@ export function RecordWorkspacePage({ item }: { item: NavItem }) {
   return (
     <div className="space-y-5">
       <PageHeader
-        eyebrow={groupEyebrows[item.group] ?? 'Workspace'}
         title={item.label}
         description={item.description}
         actions={
           <>
             <IconButton label="Refresh records" onClick={() => { void recordsQuery.refetch() }} className="border border-line bg-surface"><RefreshCw size={15} className={cn(recordsQuery.isFetching && 'animate-spin')} /></IconButton>
             {createConfig && (
-              <Button variant="primary" size="sm" icon={<Plus size={15} strokeWidth={2.4} />} disabled={readOnlyScope} onClick={() => { if (readOnlyScope) { toast.toast({ title: 'Select a specific project first', description: 'Portfolio scope is read-only.', variant: 'warning' }); return } setEditRecord(null); setFormOpen(true) }}>
+              <Button variant="primary" icon={<Plus size={15} strokeWidth={2.4} />} disabled={readOnlyScope} onClick={() => { if (readOnlyScope) { toast.toast({ title: 'Select a specific project first', description: 'Portfolio scope is read-only.', variant: 'warning' }); return } setEditRecord(null); setFormOpen(true) }}>
                 {createConfig.label}
               </Button>
             )}
@@ -232,7 +229,7 @@ export function RecordWorkspacePage({ item }: { item: NavItem }) {
       <div className="flex flex-wrap items-center gap-2.5">
         <StatPill label="Total records" value={stats.total} tone="gold" />
         {stats.top.map(([label, count]) => <StatPill key={label} label={label} value={count} tone={statusTone(label) === 'critical' ? 'critical' : statusTone(label) === 'success' ? 'success' : statusTone(label) === 'warning' ? 'warning' : 'neutral'} />)}
-        {readOnlyScope && <span className="rounded-full border border-warning/25 bg-warning-soft px-3 py-1 text-[10.5px] font-bold text-warning">Portfolio scope · read-only</span>}
+        {readOnlyScope && <Badge tone="warning">Portfolio view, read-only</Badge>}
       </div>
 
       <DataTable<RecordRow>
@@ -243,40 +240,40 @@ export function RecordWorkspacePage({ item }: { item: NavItem }) {
         search={search}
         onSearchChange={setSearch}
         loading={recordsQuery.isLoading}
-        searchPlaceholder={`Search ${item.label.toLowerCase()} by title, reference, owner…`}
+        searchPlaceholder="Search by title, reference or owner"
         onRowClick={(row) => openRecord({ id: row.id, type: row.type, module: row.module })}
         onExport={exportRows}
         exportLabel="Export"
         filters={
           <>
-            <select value={effectiveStatus} onChange={(event) => setStatus(event.target.value)} className="field h-9 min-h-0 w-auto max-w-[150px] text-[12px] font-semibold" aria-label="Filter by status">
+            <select value={effectiveStatus} onChange={(event) => setStatus(event.target.value)} className="field h-10 min-h-0 w-auto max-w-[150px] text-ui font-semibold" aria-label="Filter by status">
               <option value="all">All statuses</option>
               {statusOptions.map((option) => <option key={option} value={option}>{option}</option>)}
             </select>
-            <select value={priority} onChange={(event) => setPriority(event.target.value)} className="field h-9 min-h-0 w-auto max-w-[130px] text-[12px] font-semibold" aria-label="Filter by priority">
+            <select value={priority} onChange={(event) => setPriority(event.target.value)} className="field h-10 min-h-0 w-auto max-w-[130px] text-ui font-semibold" aria-label="Filter by priority">
               <option value="all">Any priority</option>
               <option value="Critical">Critical</option><option value="High">High</option><option value="Medium">Medium</option><option value="Low">Low</option>
             </select>
-            {hasFilters && <Button variant="ghost" size="sm" icon={<RotateCcw size={13} />} onClick={resetFilters} className="px-2">Reset</Button>}
+            {hasFilters && <Button variant="ghost" icon={<RotateCcw size={13} />} onClick={resetFilters} className="px-2">Reset</Button>}
           </>
         }
         toolbarActions={
           <>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="sm" icon={<Bookmark size={14} />} className="px-2"><span className="hidden lg:inline">Views</span>{savedViews.length > 0 && <span className="rounded-md bg-gold-soft px-1.5 py-0.5 font-mono text-[9.5px] font-bold text-gold">{savedViews.length}</span>}</Button>
+                <Button variant="ghost" icon={<Bookmark size={14} />} className="px-2"><span className="hidden lg:inline">Views</span>{savedViews.length > 0 && <span className="rounded-sm bg-info-soft px-1.5 py-0.5 font-mono text-micro font-bold text-action">{savedViews.length}</span>}</Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-[240px]">
-                <DropdownMenuLabel>Saved views · {item.label}</DropdownMenuLabel>
+                <DropdownMenuLabel>Saved views for {item.label}</DropdownMenuLabel>
                 <DropdownMenuItem onSelect={resetFilters}><RotateCcw size={13} />Default view (all records)</DropdownMenuItem>
                 {savedViews.map((view) => (
                   <div key={view.id} className="group flex items-center">
-                    <DropdownMenuItem onSelect={() => applyView(view)} className="flex-1"><Bookmark size={13} className="text-gold" /><span className="flex-1 truncate">{view.name}</span></DropdownMenuItem>
-                    <button type="button" onClick={() => setSavedViews((current) => current.filter((entry) => entry.id !== view.id))} className="grid size-7 shrink-0 place-items-center rounded-md text-ink-3 hover:bg-critical-soft hover:text-critical" aria-label={`Delete saved view ${view.name}`}><Trash2 size={12} /></button>
+                    <DropdownMenuItem onSelect={() => applyView(view)} className="flex-1"><Bookmark size={13} className="text-ink-3" /><span className="flex-1 truncate">{view.name}</span></DropdownMenuItem>
+                    <button type="button" onClick={() => setSavedViews((current) => current.filter((entry) => entry.id !== view.id))} className="grid size-10 shrink-0 place-items-center rounded-md text-ink-3 hover:bg-critical-soft hover:text-critical" aria-label={`Delete saved view ${view.name}`}><Trash2 size={12} /></button>
                   </div>
                 ))}
                 <DropdownMenuSeparator />
-                <DropdownMenuItem disabled={!hasFilters} onSelect={() => { setViewName(''); setSaveViewOpen(true) }}><BookmarkPlus size={13} />Save current filters as view…</DropdownMenuItem>
+                <DropdownMenuItem disabled={!hasFilters} onSelect={() => { setViewName(''); setSaveViewOpen(true) }}><BookmarkPlus size={13} />Save these filters as a view</DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
           </>
@@ -285,11 +282,11 @@ export function RecordWorkspacePage({ item }: { item: NavItem }) {
           const action = commonAction(rows)
           return (
             <>
-              <Button size="xs" variant="secondary" icon={<ClipboardCopy size={12} />} onClick={() => void bulkCopy(rows)}>{copied === 'references' ? 'Copied' : 'Copy references'}</Button>
-              <Button size="xs" variant="secondary" icon={<Download size={12} />} onClick={() => exportRows(rows)}>Export selected</Button>
+              <Button variant="secondary" icon={<ClipboardCopy size={12} />} onClick={() => void bulkCopy(rows)}>{copied === 'references' ? 'Copied' : 'Copy references'}</Button>
+              <Button variant="secondary" icon={<Download size={12} />} onClick={() => exportRows(rows)}>Export selected</Button>
               {action && (
-                <Button size="xs" variant="primary" icon={<WorkflowIcon size={12} />} loading={bulkBusy} onClick={() => void runBulkAction(rows, clear)}>
-                  {humanizeAction(action.action)} → {action.to}
+                <Button variant="secondary" icon={<WorkflowIcon size={12} />} loading={bulkBusy} onClick={() => void runBulkAction(rows, clear)}>
+                  {humanizeAction(action.action)}: move to {action.to}
                 </Button>
               )}
             </>
@@ -297,13 +294,11 @@ export function RecordWorkspacePage({ item }: { item: NavItem }) {
         }}
         emptyTitle={hasFilters ? `No ${item.label.toLowerCase()} match these filters` : `No ${item.label.toLowerCase()} in this project yet`}
         emptyDescription={hasFilters ? 'Adjust the search, status or priority filters, reset to show everything, or save this combination as a view.' : `Create the first record for ${activeProject?.name ?? 'this project'}${createConfig ? ` using “${createConfig.label}”` : ''}.`}
-        emptyAction={hasFilters ? <Button size="sm" variant="secondary" icon={<RotateCcw size={13} />} onClick={resetFilters}>Reset filters</Button> : createConfig ? <Button size="sm" variant="primary" icon={<Plus size={14} />} disabled={readOnlyScope} onClick={() => { setEditRecord(null); setFormOpen(true) }}>{createConfig.label}</Button> : undefined}
+        emptyAction={hasFilters ? <Button variant="secondary" icon={<RotateCcw size={13} />} onClick={resetFilters}>Reset filters</Button> : createConfig ? <Button size="sm" variant="secondary" icon={<Plus size={14} />} disabled={readOnlyScope} onClick={() => { setEditRecord(null); setFormOpen(true) }}>{createConfig.label}</Button> : undefined}
       />
 
       {recordsQuery.isError && (
-        <div className="rounded-xl border border-critical/25 bg-critical-soft px-4 py-3 text-[12px] text-critical" role="alert">
-          Could not load records: {(recordsQuery.error as Error).message}
-        </div>
+        <InlineAlert tone="critical" title="Could not load records">{(recordsQuery.error as Error).message}. Refresh the page or try again in a moment.</InlineAlert>
       )}
 
       {formOpen && createConfig && (
@@ -321,16 +316,16 @@ export function RecordWorkspacePage({ item }: { item: NavItem }) {
           </DialogHeader>
           <DialogBody>
             <label htmlFor="view-name" className="label">View name</label>
-            <input id="view-name" value={viewName} onChange={(event) => setViewName(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); saveView() } }} className="field" placeholder={`e.g. Critical & overdue ${item.label.toLowerCase()}`} autoFocus maxLength={40} />
-            <div className="mt-3 flex flex-wrap gap-1.5 text-[10.5px] text-ink-2">
-              <span className="rounded-md border border-line bg-surface-2 px-2 py-1">Search: <span className="font-semibold text-ink">{search.trim() || 'none'}</span></span>
-              <span className="rounded-md border border-line bg-surface-2 px-2 py-1">Status: <span className="font-semibold text-ink">{effectiveStatus === 'all' ? 'Any' : effectiveStatus}</span></span>
-              <span className="rounded-md border border-line bg-surface-2 px-2 py-1">Priority: <span className="font-semibold text-ink">{priority === 'all' ? 'Any' : priority}</span></span>
+            <input id="view-name" value={viewName} onChange={(event) => setViewName(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); saveView() } }} className="field" placeholder={`For example: critical and overdue ${item.label.toLowerCase()}`} autoFocus maxLength={40} />
+            <div className="mt-3 flex flex-wrap gap-1.5 text-meta text-ink-2">
+              <span className="rounded-sm border border-line bg-surface-2 px-2 py-1">Search: <span className="font-semibold text-ink">{search.trim() || 'none'}</span></span>
+              <span className="rounded-sm border border-line bg-surface-2 px-2 py-1">Status: <span className="font-semibold text-ink">{effectiveStatus === 'all' ? 'Any' : effectiveStatus}</span></span>
+              <span className="rounded-sm border border-line bg-surface-2 px-2 py-1">Priority: <span className="font-semibold text-ink">{priority === 'all' ? 'Any' : priority}</span></span>
             </div>
           </DialogBody>
           <DialogFooter>
-            <Button variant="ghost" size="sm" onClick={() => setSaveViewOpen(false)}>Cancel</Button>
-            <Button variant="primary" size="sm" disabled={!viewName.trim()} onClick={saveView} icon={<BookmarkPlus size={13} />}>Save view</Button>
+            <Button variant="ghost" onClick={() => setSaveViewOpen(false)}>Cancel</Button>
+            <Button variant="primary" disabled={!viewName.trim()} onClick={saveView} icon={<BookmarkPlus size={13} />}>Save view</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -345,13 +340,13 @@ function RowActions({ record, onView, onEdit }: { record: RecordRow; onView: () 
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button type="button" onClick={(event) => event.stopPropagation()} className="grid size-8 place-items-center rounded-lg text-ink-2 transition-colors hover:bg-surface-3 hover:text-ink" aria-label={`Actions for ${record.code}`}>
+        <button type="button" onClick={(event) => event.stopPropagation()} className="grid size-10 place-items-center rounded-lg text-ink-2 transition-colors hover:bg-surface-3 hover:text-ink" aria-label={`Actions for ${record.code}`}>
           <MoreHorizontal size={16} />
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" onClick={(event) => event.stopPropagation()}>
         <DropdownMenuLabel>{record.code}</DropdownMenuLabel>
-        <DropdownMenuItem onSelect={onView}><Eye size={13} />View details &amp; history</DropdownMenuItem>
+        <DropdownMenuItem onSelect={onView}><Eye size={13} />View details and history</DropdownMenuItem>
         <DropdownMenuItem onSelect={onEdit}><Pencil size={13} />Edit record</DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={() => { void copy(record.code, 'ref').then((ok) => { if (ok) toast.success('Reference copied', record.code) }) }}><ClipboardCopy size={13} />Copy reference</DropdownMenuItem>

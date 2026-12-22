@@ -3,10 +3,10 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { downloadAttachment, isInlinePreviewable, openAttachmentTab, viewAttachment } from '../../lib/api'
 import type { AttachmentMeta } from '../../lib/types'
 import { cn, formatBytes, formatDateTime } from '../../lib/utils'
-import { Badge } from '../ui/primitives'
+import { Badge, Button } from '../ui/primitives'
 import { useToast } from '../ui/toast'
 
-export const formLabelClass = 'mb-1.5 block text-[10px] font-extrabold uppercase tracking-[0.13em] text-ink-3'
+export const formLabelClass = 'label'
 export const formInputClass = 'field'
 
 /** Debounce a rapidly changing value (search inputs) before it is sent to the API. */
@@ -27,13 +27,13 @@ export function FilterChip({ active, onClick, children, count, title }: { active
       title={title}
       aria-pressed={active}
       className={cn(
-        'inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-[11.5px] font-bold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold',
-        active ? 'border-gold-bright/60 bg-gold-soft text-ink' : 'border-line bg-surface-2/70 text-ink-2 hover:border-ink-3/40 hover:text-ink',
+        'inline-flex h-10 items-center gap-1.5 rounded-lg border px-3 text-label font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
+        active ? 'border-action bg-info-soft text-ink' : 'border-line-strong bg-surface text-ink-2 hover:bg-surface-3 hover:text-ink',
       )}
     >
       {children}
       {count !== undefined && (
-        <span className={cn('rounded-full px-1.5 py-0.5 text-[10px] tabular-nums', active ? 'bg-gold-bright/35 text-ink' : 'bg-surface-3 text-ink-3')}>{count}</span>
+        <span className={cn('rounded-sm px-1.5 py-0.5 text-meta tabular-nums', active ? 'bg-surface text-ink' : 'bg-surface-3 text-ink-3')}>{count}</span>
       )}
     </button>
   )
@@ -44,7 +44,7 @@ export function SelectField({ label, value, onChange, children, className, hideL
   return (
     <label className={cn('block min-w-0', className)}>
       <span className={cn(formLabelClass, hideLabel && 'sr-only')}>{label}</span>
-      <select value={value} onChange={(event) => onChange(event.target.value)} className={cn(formInputClass, 'h-9 w-full cursor-pointer py-0 text-[12px] font-semibold')} aria-label={label}>
+      <select value={value} onChange={(event) => onChange(event.target.value)} className={cn(formInputClass, 'h-10 w-full cursor-pointer py-0')} aria-label={label}>
         {children}
       </select>
     </label>
@@ -74,9 +74,9 @@ export function TextField({ label, value, onChange, placeholder, type = 'text', 
         required={required}
         maxLength={maxLength}
         autoComplete={autoComplete}
-        className={cn(formInputClass, 'h-9 w-full py-0 text-[12.5px]')}
+        className={cn(formInputClass, 'h-10 w-full py-0')}
       />
-      {hint && <span className="mt-1 block text-[10.5px] leading-relaxed text-ink-3">{hint}</span>}
+      {hint && <span className="mt-1 block text-meta leading-relaxed text-ink-3">{hint}</span>}
     </label>
   )
 }
@@ -102,9 +102,9 @@ export function TextAreaField({ label, value, onChange, placeholder, rows = 3, m
         rows={rows}
         maxLength={maxLength}
         required={required}
-        className={cn(formInputClass, 'w-full resize-y py-2 text-[12.5px] leading-relaxed')}
+        className={cn(formInputClass, 'w-full resize-y py-2 leading-relaxed')}
       />
-      {hint && <span className="mt-1 block text-[10.5px] leading-relaxed text-ink-3">{hint}</span>}
+      {hint && <span className="mt-1 block text-meta leading-relaxed text-ink-3">{hint}</span>}
     </label>
   )
 }
@@ -112,8 +112,8 @@ export function TextAreaField({ label, value, onChange, placeholder, rows = 3, m
 export function ErrorList({ issues }: { issues: string[] }) {
   if (!issues.length) return null
   return (
-    <ul className="mt-1.5 space-y-1 rounded-xl border border-critical/25 bg-critical-soft px-3 py-2 text-[11.5px] font-medium text-critical" role="alert">
-      {issues.map((issue) => <li key={issue}>• {issue}</li>)}
+    <ul className="mt-1.5 space-y-1 rounded-md bg-critical-soft px-3 py-2 text-label font-medium text-ink" role="alert">
+      {issues.map((issue) => <li key={issue}>{issue}</li>)}
     </ul>
   )
 }
@@ -173,15 +173,13 @@ export function useAttachmentActions() {
   return { busyId, download, view }
 }
 
-const actionBase = 'inline-flex h-8 items-center justify-center gap-1.5 rounded-[0.6rem] border px-2.5 text-[11.5px] font-bold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold disabled:pointer-events-none disabled:opacity-50'
-
 /** Uploader name with role; account ids such as "local-developer" are not names, so only the role is shown for them. */
 function uploaderLabel(attachment: AttachmentMeta): string {
   const role = attachment.uploaderRole ? actorRoleLabel(attachment.uploaderRole) : ''
   const value = (attachment.uploaderName || attachment.uploadedBy || '').trim()
   const isAccountId = !value || (value === attachment.uploadedBy && /^[a-z0-9]+(?:[-_.][a-z0-9]+)+$/.test(value))
   if (isAccountId) return role || 'Unknown'
-  return role ? `${value} · ${role}` : value
+  return role ? `${value}, ${role}` : value
 }
 
 export function AttachmentRow({ attachment, busy, onDownload, onView, onCopy, onDelete, onDownloadLabel }: {
@@ -195,43 +193,34 @@ export function AttachmentRow({ attachment, busy, onDownload, onView, onCopy, on
 }) {
   const previewable = isInlinePreviewable(attachment.mimeType)
   return (
-    <div className="rounded-xl border border-line bg-surface-2/60 p-3">
+    <div className="rounded-lg bg-surface-2 p-3">
       <div className="flex items-start gap-2.5">
-        <span className="grid size-9 shrink-0 place-items-center rounded-lg border border-line bg-surface text-ink-2" aria-hidden="true">
-          {busy ? <Loader2 size={16} className="animate-spin" /> : <FileText size={16} />}
+        <span className="mt-0.5 shrink-0 text-ink-3" aria-hidden="true">
+          {busy ? <Loader2 size={18} className="animate-spin" /> : <FileText size={18} />}
         </span>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="break-all text-[12.5px] font-bold leading-snug text-ink">{attachment.fileName}</span>
+            <span className="break-all text-ui font-semibold leading-snug text-ink">{attachment.fileName}</span>
             <Badge tone="neutral">{fileExtension(attachment.fileName)}</Badge>
-            <span className="font-mono text-[10.5px] font-semibold text-ink-3">{formatBytes(attachment.sizeBytes)}</span>
+            <span className="tabular text-meta font-semibold text-ink-3">{formatBytes(attachment.sizeBytes)}</span>
           </div>
-          {attachment.label && <div className="mt-0.5 text-[11px] font-semibold text-ink-2">{attachment.label}</div>}
-          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] text-ink-3">
-            <span>Uploaded by <span className="font-bold text-ink-2">{uploaderLabel(attachment)}</span></span>
-            <span aria-hidden="true">·</span>
+          {attachment.label && <div className="mt-0.5 text-label font-semibold text-ink-2">{attachment.label}</div>}
+          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-meta text-ink-3">
+            <span>Uploaded by <span className="font-semibold text-ink-2">{uploaderLabel(attachment)}</span></span>
             <time dateTime={attachment.createdAt}>{formatDateTime(attachment.createdAt)}</time>
           </div>
-          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+          <div className="mt-2 flex flex-wrap items-center gap-2">
             {previewable && (
-              <button type="button" disabled={busy} onClick={() => onView(attachment)} className={cn(actionBase, 'border-line bg-surface text-ink hover:border-ink-3/50 hover:bg-surface-3')} aria-label={`View ${attachment.fileName} in a new tab`}>
-                <Eye size={13} /> View
-              </button>
+              <Button size="md" variant="secondary" disabled={busy} onClick={() => onView(attachment)} aria-label={`View ${attachment.fileName} in a new tab`} icon={<Eye size={14} />}>View</Button>
             )}
-            <button type="button" disabled={busy} onClick={() => onDownload(attachment)} className={cn(actionBase, 'border-line bg-surface text-ink hover:border-ink-3/50 hover:bg-surface-3')} aria-label={`Download ${attachment.fileName}`}>
-              <Download size={13} /> {onDownloadLabel ?? 'Download'}
-            </button>
+            <Button size="md" variant="secondary" disabled={busy} onClick={() => onDownload(attachment)} aria-label={`Download ${attachment.fileName}`} icon={<Download size={14} />}>{onDownloadLabel ?? 'Download'}</Button>
             {onCopy && (
-              <button type="button" disabled={busy} onClick={() => onCopy(attachment)} className={cn(actionBase, 'border-line bg-surface text-ink-2 hover:border-ink-3/50 hover:bg-surface-3 hover:text-ink')} aria-label={`Copy ${attachment.fileName} to another document`}>
-                <Copy size={13} /> Copy to…
-              </button>
+              <Button size="md" variant="secondary" disabled={busy} onClick={() => onCopy(attachment)} aria-label={`Copy ${attachment.fileName} to another document`} icon={<Copy size={14} />}>Copy to another document</Button>
             )}
             {onDelete && (
-              <button type="button" disabled={busy} onClick={() => onDelete(attachment)} className={cn(actionBase, 'border-critical/25 bg-critical-soft text-critical hover:brightness-105')} aria-label={`Remove ${attachment.fileName}`}>
-                <Trash2 size={13} /> Remove
-              </button>
+              <Button size="md" variant="danger" disabled={busy} onClick={() => onDelete(attachment)} aria-label={`Remove ${attachment.fileName}`} icon={<Trash2 size={14} />}>Remove</Button>
             )}
-            {!previewable && <span className="text-[10.5px] text-ink-3">In-browser preview is not available for this file type.</span>}
+            {!previewable && <span className="text-meta text-ink-3">In-browser preview is not available for this file type.</span>}
           </div>
         </div>
       </div>

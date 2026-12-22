@@ -13,13 +13,13 @@ import { SegmentedControl } from '../ui/tabs'
 
 function Section({ title, description, children, locked, icon }: { title: string; description?: string; children: ReactNode; locked?: boolean; icon?: ReactNode }) {
   return (
-    <section className="surface rounded-2xl p-4 sm:p-5">
+    <section className="surface p-4 sm:p-5">
       <div className="mb-3.5 flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
-          <h3 className="flex items-center gap-2 font-display text-[14.5px] font-semibold text-ink">{icon}{title}</h3>
-          {description ? <p className="mt-0.5 text-[12px] leading-relaxed text-ink-3">{description}</p> : null}
+          <h3 className="flex items-center gap-2 font-display text-lead font-semibold text-ink">{icon}{title}</h3>
+          {description ? <p className="mt-0.5 max-w-[70ch] text-ui leading-relaxed text-ink-2">{description}</p> : null}
         </div>
-        {locked ? <Badge tone="neutral" icon={<Lock size={11} />}>Locked</Badge> : null}
+        {locked ? <Badge tone="neutral" icon={<Lock size={13} />}>Locked</Badge> : null}
       </div>
       {children}
     </section>
@@ -38,12 +38,12 @@ function TextField({ label, value, onChange, disabled, required, placeholder, mu
       ) : (
         <input id={id} type={type} className="field" value={value} onChange={(event) => onChange(event.target.value)} disabled={disabled} placeholder={placeholder} maxLength={maxLength} aria-required={required} />
       )}
-      {hint ? <p className="mt-1 text-[11px] text-ink-3">{hint}</p> : null}
+      {hint ? <p className="mt-1 text-label text-ink-3">{hint}</p> : null}
     </div>
   )
 }
 
-function SelectField({ label, value, onChange, options, disabled, required, placeholder = 'Choose…' }: {
+function SelectField({ label, value, onChange, options, disabled, required, placeholder = 'Choose one' }: {
   label: string; value: string; onChange: (value: string) => void; options: Array<{ value: string; label: string }>; disabled?: boolean; required?: boolean; placeholder?: string
 }) {
   const id = useId()
@@ -75,15 +75,15 @@ function ToggleChips({ label, options, selected, onChange, disabled, suggested =
             disabled={disabled}
             onClick={() => onChange(on ? selected.filter((item) => item !== option) : [...selected, option])}
             className={cn(
-              'inline-flex min-h-8 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[12px] font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-gold disabled:cursor-not-allowed disabled:opacity-60',
-              on ? 'border-gold-bright/60 bg-gold-soft text-ink' : 'border-line bg-surface text-ink-2 hover:bg-surface-3',
+              'inline-flex min-h-10 items-center gap-1.5 rounded-lg border px-3 py-1 text-ui font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus disabled:cursor-not-allowed disabled:opacity-60',
+              on ? 'border-action bg-info-soft text-ink' : 'border-line-strong bg-surface text-ink-2 hover:bg-surface-3',
             )}
           >
-            <span className={cn('grid size-4 place-items-center rounded border', on ? 'border-gold bg-gold text-white' : 'border-line bg-surface-2')} aria-hidden="true">
+            <span className={cn('grid size-4 place-items-center rounded-sm border', on ? 'border-action bg-action text-on-action' : 'border-line-strong bg-surface')} aria-hidden="true">
               {on ? <Check size={11} strokeWidth={3} /> : null}
             </span>
             {option}
-            {!on && suggested.includes(option) ? <span className="text-[9.5px] font-bold uppercase tracking-wide text-gold">Usual</span> : null}
+            {!on && suggested.includes(option) ? <span className="text-meta font-semibold text-ink-3">Usual</span> : null}
           </button>
         )
       })}
@@ -147,7 +147,7 @@ export function PermitDetailsForm({ permit, draft, onChange, scope }: {
             <label className="label" htmlFor="ptw-valid-to">Valid to<span className="text-critical" aria-hidden="true"> *</span></label>
             <input id="ptw-valid-to" type="datetime-local" className="field" value={isoToSiteInput(data.validToAt, timeZone)} onChange={(event) => setData({ validToAt: siteInputToIso(event.target.value, timeZone) })} disabled={!full} aria-required="true" />
           </div>
-          <p className={cn('text-[11.5px] sm:col-span-2', duration !== null && (duration <= 0 || duration > catalog.limits.maxValidityHours) ? 'font-semibold text-critical' : 'text-ink-3')} aria-live="polite">
+          <p className={cn('text-label sm:col-span-2', duration !== null && (duration <= 0 || duration > catalog.limits.maxValidityHours) ? 'font-semibold text-critical' : 'text-ink-3')} aria-live="polite">
             {duration === null ? `A permit can be valid for up to ${catalog.limits.maxValidityHours} hours.`
               : duration <= 0 ? 'The end time must be after the start time.'
                 : duration > catalog.limits.maxValidityHours ? `This is ${Math.round(duration * 10) / 10} hours. A permit can be valid for up to ${catalog.limits.maxValidityHours} hours.`
@@ -188,7 +188,7 @@ export function PermitDetailsForm({ permit, draft, onChange, scope }: {
 
       <Section title="Workers" description="Everyone who will work under this permit." locked={!full}>
         <div className="space-y-2">
-          {data.workers.length === 0 && <p className="text-[12px] text-ink-3">No workers added. Add them here, or name the contractor above.</p>}
+          {data.workers.length === 0 && <p className="text-ui text-ink-3">No workers added. Add them here, or name the contractor above.</p>}
           {data.workers.map((worker, index) => (
             <div key={index} className="grid grid-cols-[minmax(0,1fr)_minmax(0,0.7fr)_auto] items-end gap-2">
               <div>
@@ -204,7 +204,7 @@ export function PermitDetailsForm({ permit, draft, onChange, scope }: {
               <IconButton label={`Remove worker ${index + 1}`} disabled={!full} onClick={() => setData({ workers: data.workers.filter((_, position) => position !== index) })}><Trash2 size={15} /></IconButton>
             </div>
           ))}
-          {full && <Button size="sm" variant="secondary" icon={<Plus size={14} />} onClick={() => setData({ workers: [...data.workers, { name: '', idNo: '' }] })} disabled={data.workers.length >= 60}>Add worker</Button>}
+          {full && <Button variant="secondary" icon={<Plus size={14} />} onClick={() => setData({ workers: [...data.workers, { name: '', idNo: '' }] })} disabled={data.workers.length >= 60}>Add worker</Button>}
         </div>
       </Section>
 
@@ -212,7 +212,7 @@ export function PermitDetailsForm({ permit, draft, onChange, scope }: {
         <div className="space-y-3">
           <ToggleChips label="Hazards" options={catalog.hazards} selected={data.hazards} onChange={(hazards) => setData({ hazards })} disabled={!safety} suggested={type.suggestedHazards} />
           {safety && missingSuggestedHazards.length > 0 && (
-            <Button size="xs" variant="ghost" icon={<Sparkles size={13} />} onClick={() => setData({ hazards: [...data.hazards, ...missingSuggestedHazards] })}>Tick the usual hazards for {type.title.toLowerCase()}</Button>
+            <Button variant="ghost" icon={<Sparkles size={14} />} onClick={() => setData({ hazards: [...data.hazards, ...missingSuggestedHazards] })}>Tick the usual hazards for {type.title.toLowerCase()}</Button>
           )}
           <div className="grid gap-3.5 sm:grid-cols-2">
             <TextField label="Other hazards" value={data.hazardsOther} onChange={(value) => setData({ hazardsOther: value })} disabled={!safety} placeholder="Anything not in the list" />
@@ -225,7 +225,7 @@ export function PermitDetailsForm({ permit, draft, onChange, scope }: {
         <div className="space-y-3">
           <ToggleChips label="PPE" options={catalog.ppe} selected={data.ppe} onChange={(ppe) => setData({ ppe })} disabled={!safety} suggested={type.suggestedPpe} />
           {safety && missingSuggestedPpe.length > 0 && (
-            <Button size="xs" variant="ghost" icon={<Sparkles size={13} />} onClick={() => setData({ ppe: [...data.ppe, ...missingSuggestedPpe] })}>Tick the usual PPE for {type.title.toLowerCase()}</Button>
+            <Button variant="ghost" icon={<Sparkles size={14} />} onClick={() => setData({ ppe: [...data.ppe, ...missingSuggestedPpe] })}>Tick the usual PPE for {type.title.toLowerCase()}</Button>
           )}
           <TextField label="Other PPE" value={data.ppeOther} onChange={(value) => setData({ ppeOther: value })} disabled={!safety} placeholder="Anything not in the list" />
         </div>
@@ -233,7 +233,7 @@ export function PermitDetailsForm({ permit, draft, onChange, scope }: {
 
       <Section title="Isolation and lock-out / tag-out" description="Power, pipelines or machines that must be switched off and locked before work." locked={!safety}>
         <div className="space-y-3">
-          <label className="flex items-center gap-2.5 text-[12.5px] font-semibold text-ink">
+          <label className="flex items-center gap-2.5 text-ui font-semibold text-ink">
             <Switch checked={data.isolationRequired} onCheckedChange={(checked) => setData({ isolationRequired: checked, isolations: checked && !data.isolations.length ? [{ id: newId(), point: '', kind: catalog.isolationKinds[0], lockNo: '', tagNo: '', isolatedBy: '', verified: false }] : data.isolations })} disabled={!safety} aria-label="Isolation needed" />
             Isolation needed {type.isolation ? <Badge tone="warning">Usual for this permit</Badge> : null}
           </label>
@@ -242,7 +242,7 @@ export function PermitDetailsForm({ permit, draft, onChange, scope }: {
               {data.isolations.map((point, index) => (
                 <div key={point.id} className="rounded-xl border border-line bg-surface-2/40 p-3">
                   <div className="mb-2 flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-bold uppercase tracking-[0.1em] text-ink-3">Point {index + 1}</span>
+                    <span className="text-label font-semibold text-ink-3">Point {index + 1}</span>
                     {safety && <IconButton label={`Remove isolation point ${index + 1}`} onClick={() => setData({ isolations: data.isolations.filter((entry) => entry.id !== point.id) })}><Trash2 size={14} /></IconButton>}
                   </div>
                   <div className="grid gap-2.5 sm:grid-cols-3">
@@ -252,13 +252,13 @@ export function PermitDetailsForm({ permit, draft, onChange, scope }: {
                     <TextField label="Tag no." value={point.tagNo} onChange={(value) => updateIsolation(point.id, { tagNo: value })} disabled={!safety} maxLength={40} />
                     <TextField label="Isolated by" value={point.isolatedBy} onChange={(value) => updateIsolation(point.id, { isolatedBy: value })} disabled={!safety} maxLength={80} />
                   </div>
-                  <label className="mt-2.5 flex items-center gap-2 text-[12px] font-semibold text-ink-2">
+                  <label className="mt-2.5 flex items-center gap-2 text-ui font-semibold text-ink-2">
                     <Checkbox checked={point.verified} onCheckedChange={(checked) => updateIsolation(point.id, { verified: checked === true })} disabled={!safety} aria-label={`Isolation point ${index + 1} tested and checked dead`} />
                     Tested and checked dead / safe
                   </label>
                 </div>
               ))}
-              {safety && <Button size="sm" variant="secondary" icon={<Plus size={14} />} disabled={data.isolations.length >= 20} onClick={() => setData({ isolations: [...data.isolations, { id: newId(), point: '', kind: catalog.isolationKinds[0], lockNo: '', tagNo: '', isolatedBy: '', verified: false }] })}>Add isolation point</Button>}
+              {safety && <Button variant="secondary" icon={<Plus size={14} />} disabled={data.isolations.length >= 20} onClick={() => setData({ isolations: [...data.isolations, { id: newId(), point: '', kind: catalog.isolationKinds[0], lockNo: '', tagNo: '', isolatedBy: '', verified: false }] })}>Add isolation point</Button>}
             </div>
           )}
         </div>
@@ -267,12 +267,12 @@ export function PermitDetailsForm({ permit, draft, onChange, scope }: {
       {type.gasTest && (
         <Section
           title="Gas test readings"
-          icon={<Wind size={15} className="text-info" aria-hidden="true" />}
-          description={`Safe limits: ${gasKeys.map((key) => `${catalog.gasLimits[key].label} ${gasLimitText(catalog.gasLimits[key], key)}`).join(' · ')}. The last reading must be safe before approval.`}
+          icon={<Wind size={16} className="text-ink-3" aria-hidden="true" />}
+          description={`Safe limits: ${gasKeys.map((key) => `${catalog.gasLimits[key].label} ${gasLimitText(catalog.gasLimits[key], key)}`).join(', ')}. The last reading must be safe before approval.`}
           locked={!safety && !gasOnly}
         >
           <div className="space-y-2.5">
-            {data.gasTests.length === 0 && <p className="text-[12px] text-ink-3">No gas test yet.</p>}
+            {data.gasTests.length === 0 && <p className="text-ui text-ink-3">No gas test yet.</p>}
             {data.gasTests.map((reading, index) => {
               const editable = safety || (gasOnly && !savedGasIds.has(reading.id))
               const result = gasReadingResult(reading, record.permitType, catalog.gasLimits)
@@ -280,7 +280,7 @@ export function PermitDetailsForm({ permit, draft, onChange, scope }: {
               return (
                 <div key={reading.id} className="rounded-xl border border-line bg-surface-2/40 p-3">
                   <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-[11px] font-bold uppercase tracking-[0.1em] text-ink-3">Reading {index + 1}{!editable ? ` · ${formatSiteTime(reading.at, timeZone)}` : ''}</span>
+                    <span className="text-label font-semibold text-ink-3">Reading {index + 1}{!editable ? `, ${formatSiteTime(reading.at, timeZone)}` : ''}</span>
                     <span className="flex items-center gap-2">
                       {touched && <Badge tone={result.pass ? 'success' : 'critical'} dot>{result.pass ? 'Safe' : result.issues[0]}</Badge>}
                       {editable && <IconButton label={`Remove gas reading ${index + 1}`} onClick={() => setData({ gasTests: data.gasTests.filter((entry) => entry.id !== reading.id) })}><Trash2 size={14} /></IconButton>}
@@ -305,7 +305,7 @@ export function PermitDetailsForm({ permit, draft, onChange, scope }: {
               )
             })}
             {(safety || gasOnly) && (
-              <Button size="sm" variant="secondary" icon={<Plus size={14} />} disabled={data.gasTests.length >= 40}
+              <Button variant="secondary" icon={<Plus size={14} />} disabled={data.gasTests.length >= 40}
                 onClick={() => setData({ gasTests: [...data.gasTests, { id: newId(), at: new Date().toISOString(), o2: null, lel: null, h2s: null, co: null, testedBy: '' }] })}>
                 Add gas reading
               </Button>
@@ -322,9 +322,9 @@ export function PermitDetailsForm({ permit, draft, onChange, scope }: {
 }
 
 const ANSWERS: Array<{ value: Exclude<PermitAnswer, ''>; label: string; on: string }> = [
-  { value: 'yes', label: 'Yes', on: 'border-success bg-success text-white' },
-  { value: 'no', label: 'No', on: 'border-critical bg-critical text-white' },
-  { value: 'na', label: 'N/A', on: 'border-ink-3 bg-ink-3 text-surface' },
+  { value: 'yes', label: 'Yes', on: 'border-success bg-success text-on-success' },
+  { value: 'no', label: 'No', on: 'border-critical bg-critical text-on-critical' },
+  { value: 'na', label: 'N/A', on: 'border-ink bg-ink text-surface' },
 ]
 
 export function PermitChecklistEditor({ permit, draft, onChange, editable }: {
@@ -359,49 +359,49 @@ export function PermitChecklistEditor({ permit, draft, onChange, editable }: {
       {!editable && <InlineAlert tone="info" title="The checklist is locked">{lockedMessage(permit)}</InlineAlert>}
       {typeChanged && <InlineAlert tone="warning" title="Save first">You changed the permit type. Save, and the checklist for the new type will appear here.</InlineAlert>}
 
-      <section className="surface rounded-2xl p-4 sm:p-5" aria-label="Checklist progress">
+      <section className="surface p-4 sm:p-5" aria-label="Checklist progress">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h3 className="font-display text-[15px] font-semibold text-ink">Compliance checklist</h3>
-            <p className="mt-0.5 text-[12px] text-ink-3">
+            <h3 className="font-display text-sub font-semibold text-ink">Compliance checklist</h3>
+            <p className="mt-0.5 text-ui text-ink-3">
               {source.kind === 'company' ? `Company checklist${source.sourceName ? ` from ${source.sourceName}` : ''}` : `Built-in checklist${permit.type.sourceForm ? ` from form ${permit.type.sourceForm}` : ''}`}.
-              {' '}Items marked <span className="font-bold text-critical">Must</span> need “Yes” before approval. Write a remark for every “No”.
+              {' '}Items marked <span className="font-semibold text-ink">Must</span> need “Yes” before approval. Write a remark for every “No”.
             </p>
           </div>
-          <SegmentedControl size="sm" value={filter} onChange={setFilter} options={[{ value: 'all', label: `All ${items.length}` }, { value: 'open', label: `Needs attention ${items.filter(needsWork).length}` }]} />
+          <SegmentedControl value={filter} onChange={setFilter} options={[{ value: 'all', label: `All ${items.length}` }, { value: 'open', label: `Needs attention ${items.filter(needsWork).length}` }]} />
         </div>
         <div className="mt-3.5 grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
           <ProgressBar value={items.length ? (counts.answered / items.length) * 100 : 0} tone={counts.answered === items.length ? 'success' : 'gold'} label={`${counts.answered} of ${items.length} answered`} />
-          <div className="flex flex-wrap gap-1.5 text-[11.5px]">
+          <div className="flex flex-wrap gap-1.5 text-label">
             <Badge tone="neutral">{counts.answered}/{items.length} answered</Badge>
             <Badge tone={counts.mandatoryYes === counts.mandatory ? 'success' : 'warning'}>Must items Yes {counts.mandatoryYes}/{counts.mandatory}</Badge>
             {counts.no > 0 && <Badge tone="critical">{counts.no} No</Badge>}
-            {counts.needRemark > 0 && <Badge tone="critical" icon={<CircleAlert size={11} />}>{counts.needRemark} need a remark</Badge>}
+            {counts.needRemark > 0 && <Badge tone="critical" icon={<CircleAlert size={13} />}>{counts.needRemark} need a remark</Badge>}
           </div>
         </div>
       </section>
 
       {shown.length === 0 ? (
-        <div className="surface rounded-2xl p-6 text-center text-[13px] text-ink-2">
+        <div className="surface p-6 text-center text-body text-ink-2">
           <Check className="mx-auto mb-2 text-success" size={22} aria-hidden="true" />
           Every item is answered and every Must item is “Yes”.
         </div>
       ) : (
-        <ol className="surface divide-y divide-line-soft overflow-hidden rounded-2xl" aria-label="Checklist items">
+        <ol className="surface divide-y divide-line-soft overflow-hidden" aria-label="Checklist items">
           {shown.map((item, position) => {
             const number = items.indexOf(item) + 1
             const header = headings[position]
             const remarkNeeded = item.answer === 'no' && !item.remark.trim()
             return (
               <li key={item.id}>
-                {header ? <div className="bg-surface-2/70 px-4 py-2 text-[10.5px] font-extrabold uppercase tracking-[0.12em] text-info sm:px-5">{header}</div> : null}
-                <fieldset className={cn('grid gap-2.5 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start sm:px-5', item.answer === 'no' && 'bg-critical-soft/40')} disabled={!editable || typeChanged}>
+                {header ? <div className="bg-surface-2 px-4 py-2 text-meta font-semibold text-ink-2 sm:px-5">{header}</div> : null}
+                <fieldset className={cn('grid gap-2.5 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start sm:px-5', item.answer === 'no' && 'bg-critical-soft')} disabled={!editable || typeChanged}>
                   <legend className="sr-only">Item {number}: {item.text}{item.mandatory ? ' (must be Yes)' : ''}</legend>
                   <div className="flex min-w-0 gap-2.5" aria-hidden="true">
-                    <span className="mt-0.5 w-6 shrink-0 text-right font-mono text-[11px] text-ink-3">{number}</span>
-                    <p className="min-w-0 text-[13px] leading-relaxed text-ink">
+                    <span className="mt-0.5 w-6 shrink-0 text-right font-mono text-label text-ink-3">{number}</span>
+                    <p className="min-w-0 text-body leading-relaxed text-ink">
                       {item.text}
-                      {item.mandatory ? <span className="ml-1.5 inline-block rounded bg-critical-soft px-1.5 py-0.5 align-middle text-[9.5px] font-extrabold uppercase tracking-wide text-critical">Must</span> : null}
+                      {item.mandatory ? <Badge tone="critical" className="ml-1.5 align-middle">Must</Badge> : null}
                     </p>
                   </div>
                   <div className="flex items-center gap-1.5 pl-8 sm:pl-0">
@@ -413,8 +413,8 @@ export function PermitChecklistEditor({ permit, draft, onChange, editable }: {
                           key={answer.value}
                           title={blocked ? 'Must items cannot be N/A' : undefined}
                           className={cn(
-                            'relative inline-flex h-9 min-w-[54px] cursor-pointer select-none items-center justify-center rounded-lg border px-3 text-[12px] font-bold transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-gold-bright has-[:focus-visible]:ring-offset-1',
-                            checked ? answer.on : 'border-line bg-surface text-ink-2 hover:bg-surface-3',
+                            'relative inline-flex h-10 min-w-[56px] cursor-pointer select-none items-center justify-center rounded-lg border px-3 text-ui font-semibold transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-focus has-[:focus-visible]:ring-offset-1',
+                            checked ? answer.on : 'border-line-strong bg-surface text-ink-2 hover:bg-surface-3',
                             (blocked || !editable || typeChanged) && 'cursor-not-allowed opacity-45 hover:bg-surface',
                           )}
                         >
@@ -427,7 +427,7 @@ export function PermitChecklistEditor({ permit, draft, onChange, editable }: {
                   <div className="pl-8 sm:col-span-2">
                     <label className="sr-only" htmlFor={`remark-${item.id}`}>Remark for item {number}</label>
                     <input
-                      id={`remark-${item.id}`} className={cn('field h-9 text-[12.5px]', remarkNeeded && 'border-critical')} value={item.remark} maxLength={300}
+                      id={`remark-${item.id}`} className={cn('field h-10 text-ui', remarkNeeded && 'border-critical')} value={item.remark} maxLength={300}
                       placeholder={item.answer === 'no' ? 'Remark needed: what is wrong and what will be done?' : 'Remark (optional)'}
                       aria-invalid={remarkNeeded || undefined}
                       onChange={(event) => update(item.id, { remark: event.target.value })}

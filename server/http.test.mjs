@@ -31,7 +31,7 @@ async function startServer(name, env = {}) {
   const child = spawn(process.execPath, [resolve(root, 'server/index.mjs')], {
     cwd: root,
     // AI and tunnel settings from the developer's shell must not leak into tests unless a test sets them.
-    env: { ...process.env, OLLAMA_MODEL: '', AGENT_PROVIDER: '', WHATSAPP_AGENT: '', WHATSAPP_WEBHOOK_PORT: '', HOST: '', SENTRAVA_SERVE_APP: '', SENTRAVA_DEMO_SIGN_IN: '', SENTRAVA_WORKSPACE_FILE: 'none', ...env, SENTRAVA_DB_PATH: join(tempDir, `${name}.sqlite`), WHATSAPP_TUNNEL_INFO: join(tempDir, `${name}-tunnel.json`), API_PORT: String(port) },
+    env: { ...process.env, OLLAMA_MODEL: '', AGENT_PROVIDER: '', SENTRAVA_AI_BASE_URL: '', SENTRAVA_AI_MODEL: '', SENTRAVA_AI_API_KEY: '', SENTRAVA_AI_CHAT: '', WHATSAPP_AGENT: '', WHATSAPP_WEBHOOK_PORT: '', HOST: '', SENTRAVA_SERVE_APP: '', SENTRAVA_DEMO_SIGN_IN: '', SENTRAVA_WORKSPACE_FILE: 'none', ...env, SENTRAVA_DB_PATH: join(tempDir, `${name}.sqlite`), WHATSAPP_TUNNEL_INFO: join(tempDir, `${name}-tunnel.json`), API_PORT: String(port) },
     stdio: ['ignore', 'pipe', 'pipe'],
   })
   let output = ''
@@ -528,8 +528,9 @@ test('Biggie reports its provider honestly and never exposes the DeepSeek key to
   const localStatus = await api(main.baseUrl, '/api/ai/status')
   assert.equal(localStatus.status, 200)
   assert.deepEqual(localStatus.data, {
-    configured: false, provider: 'local', model: 'local-deterministic', label: 'Local deterministic fallback',
+    configured: false, provider: 'local', model: 'local-deterministic', label: 'Local deterministic fallback', engine: 'rules', knowledgeTopics: localStatus.data.knowledgeTopics,
   })
+  assert.ok(localStatus.data.knowledgeTopics >= 60)
   const localSystem = await api(main.baseUrl, '/api/system')
   assert.equal(localSystem.status, 200)
   assert.equal(localSystem.data.ai.configured, false)
@@ -544,7 +545,7 @@ test('Biggie reports its provider honestly and never exposes the DeepSeek key to
   const proxyStatus = await api(deepseekServer.baseUrl, '/api/ai/status')
   assert.equal(proxyStatus.status, 200)
   assert.deepEqual(proxyStatus.data, {
-    configured: true, provider: 'deepseek', model: 'deepseek-flash', label: 'DeepSeek (deepseek-flash) via secure server proxy',
+    configured: true, provider: 'deepseek', model: 'deepseek-flash', label: 'DeepSeek (deepseek-flash) via secure server proxy', engine: 'model', knowledgeTopics: proxyStatus.data.knowledgeTopics,
   })
   const proxySystem = await api(deepseekServer.baseUrl, '/api/system')
   assert.equal(proxySystem.data.ai.configured, true)

@@ -152,17 +152,17 @@ export function DataTable<TData extends RowData>({
         <div className="flex flex-wrap items-center gap-2">
           {!hideSearch && (
             <div className="relative min-w-[180px] flex-1 sm:max-w-[320px]">
-              <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-3" />
+              <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-3" />
               <input
                 type="search"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 placeholder={searchPlaceholder}
                 aria-label={searchPlaceholder}
-                className="field h-9 min-h-0 pl-8.5 pr-8 text-[12.5px]"
+                className="field h-10 min-h-0 py-0 pl-9 pr-9 text-ui"
               />
               {query && (
-                <button type="button" onClick={() => setQuery('')} className="absolute right-2.5 top-1/2 grid size-5 -translate-y-1/2 place-items-center rounded-md text-ink-3 hover:bg-surface-3 hover:text-ink" aria-label="Clear search"><X size={12} /></button>
+                <button type="button" onClick={() => setQuery('')} className="absolute right-1.5 top-1/2 grid size-7 -translate-y-1/2 place-items-center rounded-md text-ink-3 hover:bg-surface-3 hover:text-ink" aria-label="Clear search"><X size={14} /></button>
               )}
             </div>
           )}
@@ -171,9 +171,9 @@ export function DataTable<TData extends RowData>({
             {toolbarActions}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="sm" icon={<Columns3 size={14} />} className="px-2"><span className="hidden lg:inline">Columns</span></Button>
+                <Button variant="ghost" size="sm" icon={<Columns3 size={16} />} className="px-2.5"><span className="hidden lg:inline">Columns</span></Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="max-h-[320px] w-[210px] overflow-y-auto">
+              <DropdownMenuContent align="end" className="max-h-[360px] w-[240px] overflow-y-auto">
                 <DropdownMenuLabel>Visible columns</DropdownMenuLabel>
                 {hiderColumns.map((column) => {
                   const label = typeof column.columnDef.header === 'string' ? column.columnDef.header : (column.columnDef.meta as { label?: string } | undefined)?.label ?? column.id
@@ -190,7 +190,7 @@ export function DataTable<TData extends RowData>({
               </DropdownMenuContent>
             </DropdownMenu>
             {onExport && (
-              <Button variant="secondary" size="sm" icon={<Download size={13} />} onClick={() => onExport(selectedCount ? selectedRows : filteredRows, selectedCount > 0)} disabled={total === 0}>
+              <Button variant="secondary" size="sm" icon={<Download size={15} />} onClick={() => onExport(selectedCount ? selectedRows : filteredRows, selectedCount > 0)} disabled={total === 0}>
                 <span className="hidden sm:inline">{exportLabel}</span>
               </Button>
             )}
@@ -198,10 +198,10 @@ export function DataTable<TData extends RowData>({
         </div>
 
         {selectedCount > 0 && (
-          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-gold-bright/25 bg-gold-soft px-3 py-2 animate-fade-in">
-            <span className="text-[11.5px] font-bold text-gold">{selectedCount} selected</span>
+          <div className="flex flex-wrap items-center gap-2 rounded-md bg-info-soft px-3 py-2">
+            <span className="text-label font-semibold text-ink">{selectedCount} selected</span>
             <div className="flex flex-wrap items-center gap-1.5">{bulkActions?.(selectedRows, clearSelection)}</div>
-            <button type="button" onClick={clearSelection} className="ml-auto text-[11px] font-semibold text-ink-2 underline-offset-2 hover:text-ink hover:underline">Clear</button>
+            <button type="button" onClick={clearSelection} className="ml-auto text-label font-semibold text-ink-2 underline-offset-2 hover:text-ink hover:underline">Clear</button>
           </div>
         )}
       </div>
@@ -216,18 +216,18 @@ export function DataTable<TData extends RowData>({
             <table className="w-full min-w-[680px] border-collapse text-left">
               <thead>
                 {table.getHeaderGroups().map((headerGroup) => (
-                  <tr key={headerGroup.id} className="border-b border-line bg-surface-2/60">
+                  <tr key={headerGroup.id} className="border-b border-line-strong bg-surface-2">
                     {headerGroup.headers.map((header) => {
                       const canSort = header.column.getCanSort()
                       const sorted = header.column.getIsSorted()
                       const align = (header.column.columnDef.meta as { align?: 'right' | 'center' } | undefined)?.align
                       const isSelect = header.column.id === 'select'
                       return (
-                        <th key={header.id} scope="col" style={{ width: header.getSize() !== 150 ? header.getSize() : undefined }} className={cn('whitespace-nowrap px-3 py-2.5 text-[10px] font-extrabold uppercase tracking-[0.12em] text-ink-3 first:pl-4 last:pr-4', align === 'right' && 'text-right', align === 'center' && 'text-center', isSelect && 'w-9 pr-0')}>
+                        <th key={header.id} scope="col" style={{ width: header.getSize() !== 150 ? header.getSize() : undefined }} className={cn('whitespace-nowrap px-3 py-2.5 text-meta font-semibold text-ink-2 first:pl-4 last:pr-4', align === 'right' && 'text-right', align === 'center' && 'text-center', isSelect && 'w-9 pr-0')}>
                           {header.isPlaceholder ? null : canSort ? (
-                            <button type="button" onClick={header.column.getToggleSortingHandler()} className={cn('group inline-flex items-center gap-1 rounded-md text-[10px] font-extrabold uppercase tracking-[0.12em] transition-colors hover:text-ink', sorted ? 'text-gold' : 'text-ink-3', align === 'right' && 'flex-row-reverse')}>
+                            <button type="button" onClick={header.column.getToggleSortingHandler()} className={cn('group inline-flex items-center gap-1 rounded-sm text-meta font-semibold transition-colors hover:text-ink', sorted ? 'text-ink' : 'text-ink-2', align === 'right' && 'flex-row-reverse')}>
                               {flexRender(header.column.columnDef.header, header.getContext())}
-                              {sorted === 'asc' ? <ArrowUp size={11} /> : sorted === 'desc' ? <ArrowDown size={11} /> : <ArrowUpDown size={11} className="opacity-0 transition-opacity group-hover:opacity-70" />}
+                              {sorted === 'asc' ? <ArrowUp size={13} /> : sorted === 'desc' ? <ArrowDown size={13} /> : <ArrowUpDown size={13} className="opacity-0 transition-opacity group-hover:opacity-70 group-focus-visible:opacity-70" />}
                             </button>
                           ) : (
                             flexRender(header.column.columnDef.header, header.getContext())
@@ -245,7 +245,7 @@ export function DataTable<TData extends RowData>({
                     onClick={() => onRowClick?.(row.original)}
                     data-selected={row.getIsSelected() || undefined}
                     className={cn(
-                      'group border-b border-line-soft transition-colors last:border-b-0 data-[selected]:bg-gold-soft/60',
+                      'group border-b border-line-soft transition-colors last:border-b-0 data-[selected]:bg-info-soft',
                       onRowClick && 'cursor-pointer hover:bg-surface-2',
                       rowClassName?.(row.original),
                     )}
@@ -253,7 +253,7 @@ export function DataTable<TData extends RowData>({
                     {row.getVisibleCells().map((cell) => {
                       const align = (cell.column.columnDef.meta as { align?: 'right' | 'center'; className?: string } | undefined)
                       return (
-                        <td key={cell.id} className={cn('px-3 py-2.5 align-middle text-[12.5px] text-ink first:pl-4 last:pr-4', align?.align === 'right' && 'text-right', align?.align === 'center' && 'text-center', align?.className, dense ? 'py-1.5' : 'py-2.5')}>
+                        <td key={cell.id} className={cn('px-3 align-middle text-ui text-ink first:pl-4 last:pr-4', align?.align === 'right' && 'text-right', align?.align === 'center' && 'text-center', align?.className, dense ? 'py-1.5' : 'py-3')}>
                           {flexRender(cell.column.columnDef.cell, cell.getContext())}
                         </td>
                       )
@@ -281,8 +281,8 @@ export function DataTable<TData extends RowData>({
                       const label = typeof cell.column.columnDef.header === 'string' ? cell.column.columnDef.header : meta?.label ?? cell.column.id
                       return (
                         <div key={cell.id} className="min-w-0">
-                          <div className="mb-0.5 text-[9px] font-extrabold uppercase tracking-[0.12em] text-ink-3">{label}</div>
-                          <div className="break-words text-[12px] text-ink">{flexRender(cell.column.columnDef.cell, cell.getContext())}</div>
+                          <div className="mb-0.5 text-meta font-semibold text-ink-3">{label}</div>
+                          <div className="break-words text-ui text-ink">{flexRender(cell.column.columnDef.cell, cell.getContext())}</div>
                         </div>
                       )
                     })}
@@ -295,9 +295,9 @@ export function DataTable<TData extends RowData>({
           {pageRows.length === 0 && (
             <div className="border-t border-line-soft">
               {query ? (
-                <EmptyState icon={<SlidersHorizontal size={21} />} title={`No matches for “${query}”`} description="Try a different keyword, clear the search or adjust the filters above." action={<Button size="sm" variant="secondary" onClick={() => setQuery('')}>Clear search</Button>} />
+                <EmptyState icon={<SlidersHorizontal size={28} strokeWidth={1.6} />} title={`Nothing matches “${query}”`} description="Try another word, or clear the search and filters." action={<Button size="sm" variant="secondary" onClick={() => setQuery('')}>Clear search</Button>} />
               ) : (
-                <EmptyState title={emptyTitle} description={emptyDescription ?? 'Create the first record or adjust the active filters.'} action={emptyAction} />
+                <EmptyState title={emptyTitle} description={emptyDescription ?? 'Add the first one, or change the filters above.'} action={emptyAction} />
               )}
             </div>
           )}
@@ -306,21 +306,21 @@ export function DataTable<TData extends RowData>({
 
       {/* Footer */}
       {!loading && total > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line-soft bg-surface-2/40 px-4 py-2.5">
-          <div className="text-[11px] font-medium text-ink-2">
-            Showing <span className="font-bold text-ink">{from}–{to}</span> of <span className="font-bold text-ink">{total}</span>
-            {table.getFilteredSelectedRowModel().rows.length > 0 && <span className="ml-1.5 text-gold">· {selectedCount} selected</span>}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line-soft px-4 py-2.5">
+          <div className="text-label font-medium text-ink-2">
+            <span className="tabular font-semibold text-ink">{from}–{to}</span> of <span className="tabular font-semibold text-ink">{total}</span>
+            {table.getFilteredSelectedRowModel().rows.length > 0 && <span className="ml-2 text-ink-2">({selectedCount} selected)</span>}
           </div>
           <div className="flex items-center gap-1.5">
-            <label className="mr-1 hidden items-center gap-1.5 text-[11px] text-ink-2 sm:inline-flex">
-              Rows
-              <select value={pagination.pageSize} onChange={(event) => { table.setPageSize(Number(event.target.value)); table.setPageIndex(0) }} className="field h-7 min-h-0 w-auto px-2 pr-7 text-[11px]" aria-label="Rows per page">
+            <label className="mr-1 hidden items-center gap-2 text-label text-ink-2 sm:inline-flex">
+              Rows per page
+              <select value={pagination.pageSize} onChange={(event) => { table.setPageSize(Number(event.target.value)); table.setPageIndex(0) }} className="field h-9 min-h-0 w-[4.75rem] py-0 pl-2.5 pr-7 text-label" aria-label="Rows per page">
                 {PAGE_SIZES.map((size) => <option key={size} value={size}>{size}</option>)}
               </select>
             </label>
-            <IconButton label="Previous page" onClick={() => table.previousPage()} disabled={!table.getCanPreviousPage()} className="size-7 rounded-lg border border-line bg-surface"><ChevronLeft size={14} /></IconButton>
-            <span className="min-w-[68px] text-center font-mono text-[10.5px] font-semibold text-ink-2">{pageIndex + 1} / {pageCount}</span>
-            <IconButton label="Next page" onClick={() => table.nextPage()} disabled={!table.getCanNextPage()} className="size-7 rounded-lg border border-line bg-surface"><ChevronRight size={14} /></IconButton>
+            <IconButton label="Previous page" onClick={() => table.previousPage()} disabled={!table.getCanPreviousPage()} className="size-9 border border-line-strong bg-surface"><ChevronLeft size={16} /></IconButton>
+            <span className="tabular min-w-[84px] text-center text-label font-medium text-ink-2">Page {pageIndex + 1} of {pageCount}</span>
+            <IconButton label="Next page" onClick={() => table.nextPage()} disabled={!table.getCanNextPage()} className="size-9 border border-line-strong bg-surface"><ChevronRight size={16} /></IconButton>
           </div>
         </div>
       )}

@@ -1,20 +1,51 @@
-import * as THREE from 'three'
-import type { BiggieExpression } from './biggie-mood'
+/**
+ * Biggie's colours, and everything on him that is painted rather than modelled: the face behind his visor
+ * glass, the prints on his hard hat, vest, tablet and platform, the visor's outline and sheen, and his
+ * contact shadow.
+ *
+ * This is plain canvas drawing with no 3D library. The 3D scene (`biggie-scene.ts`) wraps these canvases as
+ * textures; only the scene imports this file, so none of it is loaded until the 3D companion is.
+ *
+ * The face follows the SENTRAVA reference art: glowing blue neon ring eyes with a hot white core and a
+ * glint, and a soft pink "D" smile. It is one calm face (Biggie has no moods): the eyes blink and look
+ * where the body looks, and the mouth moves while he speaks. Authored on a 320 × 230 grid and scaled to
+ * the canvas.
+ */
+import type { BiggiePalette } from './biggie-style'
 
 /**
- * Biggie's face, drawn on a canvas texture behind the visor glass.
- *
- * It is a small character rig rather than a set of fixed pictures. Each expression is a target for
- * continuous parameters (eye openness, lid tilt, smiling squint, pupil size, gaze, brow height and angle,
- * mouth curve, opening and width, blush and the LED colour), and the rig eases toward the target, so one
- * face melts into the next. The look follows the SENTRAVA reference art: glowing blue neon ring eyes with
- * a hot white core and a glint, a soft pink "D" smile, and no brows or blush unless an expression needs
- * them. Special eyes (happy arcs, hearts, stars, spirals, shades) cross-fade with a little pop. Smooth
- * blinks, quick glances (saccades) and a syllable-driven talking mouth keep Biggie alive. Authored on a
- * 320 × 230 grid and scaled to the canvas.
+ * Biggie's official colours, matched to the SENTRAVA reference artwork: a glossy yellow hard hat with the
+ * black SENTRAVA mark, a pearl-white body with black joints and sleeves, a black visor with blue LED eyes,
+ * a hi-vis yellow vest with reflective bands, white safety boots trimmed with yellow light, a yellow cape
+ * and a black display platform ringed in yellow, under a soft studio light.
  */
+export const BIGGIE_PALETTE: BiggiePalette = {
+  suit: 0xf3f5f8,
+  shell: 0xffffff,
+  gold: 0xffc20e,
+  vest: 0xffd21c,
+  joint: 0x15171c,
+  sleeve: 0x1c1f26,
+  black: 0x0b0c10,
+  boot: 0xf3f5f8,
+  screen: 0x040507,
+  led: 0xffae12,
+  ledLight: 0xffe7a6,
+  cape: 0xffc20e,
+  capeLining: 0xe39a00,
+  tabletRim: 0x2a2e36,
+  platformBase: 0x0d0f13,
+  lightSky: 0xffffff,
+  lightGround: 0xb9c6e2,
+  lightKey: 0xfffaf2,
+  lightFill: 0xdbe6ff,
+  lightRim: 0x9cc8ff,
+  lightRimWarm: 0xffd2a8,
+  lightAmbient: 0xffffff,
+}
+
 export interface FaceState {
-  expression: BiggieExpression
+  /** The mouth moves while Biggie speaks a suggestion. */
   talking: boolean
   time: number
   /** 1 = eyes open, 0 = closed (blink). */
@@ -24,15 +55,15 @@ export interface FaceState {
 }
 
 export interface FaceRig {
-  texture: THREE.CanvasTexture
-  draw: (state: FaceState, force?: boolean) => void
+  canvas: HTMLCanvasElement
+  /** Paint the face if it has visibly changed. Returns true when the canvas was repainted. */
+  draw: (state: FaceState, force?: boolean) => boolean
+  /** True once the face has stopped changing, so the drawing loop may stop. */
+  settled: () => boolean
 }
 
 type Ctx = CanvasRenderingContext2D
 type Rgb = readonly [number, number, number]
-type EyeStyle = 'normal' | 'happy' | 'sleep' | 'heart' | 'star' | 'spiral' | 'shades'
-type MouthStyle = 'line' | 'o' | 'grit' | 'wavy' | 'cat'
-type Extra = 'sparkle' | 'tear' | 'sweat' | 'question'
 
 const GRID_W = 320
 const GRID_H = 230
@@ -46,195 +77,41 @@ const TAU = Math.PI * 2
 const EYE_W = 164
 const EYE_H = 168
 
-const TONES = {
-  blue: [46, 166, 255],
-  pink: [255, 98, 166],
-  gold: [255, 190, 40],
-  red: [255, 66, 58],
-  amber: [255, 150, 28],
-  violet: [156, 116, 255],
-} as const satisfies Record<string, Rgb>
+/** The LED blue of the eyes. */
+const TONE: Rgb = [46, 166, 255]
 
 interface FaceParams {
   /** Eye openness 0..1 (the upper lid comes down as it falls). */
   open: number
-  /** Extra openness factor for the right eye (asymmetric faces). */
-  openR: number
-  /** + angry (inner corners low), − worried (outer corners low). */
+  /** + inner corners low, − outer corners low. */
   lidTilt: number
   /** Lower lids pushed up by a smile, 0..1. */
   squint: number
   size: number
-  pupil: number
-  browY: number
-  /** + angry (inner ends down), − worried (inner ends up). */
-  browTilt: number
-  /** + left brow up and right brow down. */
-  browAsym: number
-  browAlpha: number
   /** −1 frown .. 1 smile. */
   mouthCurve: number
   mouthOpen: number
   mouthWidth: number
   /** −1..1 lopsided smirk. */
   mouthSkew: number
-  blush: number
-  /** Gaze bias that belongs to the expression (added to the live gaze). */
-  lookX: number
-  lookY: number
-  toneR: number
-  toneG: number
-  toneB: number
 }
 
-type ParamKey = keyof FaceParams
-
-const BASE: FaceParams = {
-  open: 1, openR: 1, lidTilt: 0, squint: 0, size: 1, pupil: 1,
-  browY: 0, browTilt: 0, browAsym: 0, browAlpha: 0,
+/** The resting face of the reference art. */
+const REST: FaceParams = {
+  open: 1, lidTilt: 0, squint: 0, size: 1,
   mouthCurve: 1, mouthOpen: 0.4, mouthWidth: 0.84, mouthSkew: 0,
-  blush: 0, lookX: 0, lookY: 0,
-  toneR: TONES.blue[0], toneG: TONES.blue[1], toneB: TONES.blue[2],
-}
-
-const KEYS = Object.keys(BASE) as ParamKey[]
-
-const tone = (rgb: Rgb) => ({ toneR: rgb[0], toneG: rgb[1], toneB: rgb[2] })
-
-interface ExpressionSpec {
-  eyes: readonly [EyeStyle, EyeStyle]
-  mouth: MouthStyle
-  params: Partial<FaceParams>
-  extras?: readonly Extra[]
-  /** Flashing amber/red LEDs (alert). */
-  flash?: boolean
-  /** Has moving parts (sparkles, tears, hearts, wobbling mouth) that need repainting while it is shown. */
-  animated?: boolean
-}
-
-const OPEN: readonly [EyeStyle, EyeStyle] = ['normal', 'normal']
-
-const EXPRESSIONS: Record<BiggieExpression, ExpressionSpec> = {
-  signature: { eyes: OPEN, mouth: 'line', params: {} },
-  happy: {
-    eyes: OPEN, mouth: 'line',
-    params: { squint: 0.3, mouthOpen: 0.46, mouthWidth: 0.9 },
-  },
-  joy: {
-    eyes: ['happy', 'happy'], mouth: 'line',
-    params: { mouthOpen: 0.56, mouthWidth: 0.96 },
-  },
-  excited: {
-    eyes: OPEN, mouth: 'line',
-    params: { size: 1.08, squint: 0.12, mouthOpen: 0.5, mouthWidth: 0.8 },
-  },
-  wink: {
-    eyes: ['normal', 'happy'], mouth: 'line',
-    params: { squint: 0.12, mouthOpen: 0.46, mouthWidth: 0.88, mouthSkew: 0.14 },
-  },
-  love: {
-    eyes: ['heart', 'heart'], mouth: 'line', animated: true,
-    params: { mouthOpen: 0.3, mouthWidth: 0.78, blush: 0.8, ...tone(TONES.pink) },
-  },
-  star: {
-    eyes: ['star', 'star'], mouth: 'line', animated: true,
-    params: { mouthOpen: 0.56, mouthWidth: 0.9, ...tone(TONES.gold) },
-  },
-  surprised: {
-    eyes: OPEN, mouth: 'o',
-    params: { size: 1.14, mouthOpen: 0.62, mouthWidth: 0.42, mouthCurve: 0 },
-  },
-  sad: {
-    eyes: OPEN, mouth: 'line', extras: ['tear'], animated: true,
-    params: {
-      open: 0.84, lidTilt: -0.8, browAlpha: 0.9, browY: 0.15, browTilt: -0.95,
-      mouthCurve: -0.75, mouthOpen: 0, mouthWidth: 0.5, lookY: 0.35,
-    },
-  },
-  angry: {
-    eyes: OPEN, mouth: 'grit', animated: true,
-    params: {
-      open: 0.74, lidTilt: 0.9, browAlpha: 0.9, browY: -0.6, browTilt: 1,
-      mouthCurve: -0.2, mouthOpen: 0, mouthWidth: 0.75, ...tone(TONES.red),
-    },
-  },
-  confused: {
-    eyes: OPEN, mouth: 'wavy', extras: ['question', 'sweat'], animated: true,
-    params: { openR: 0.6, browAlpha: 0.9, browAsym: 0.95, mouthWidth: 0.7, mouthCurve: 0, mouthOpen: 0, lookX: -0.3, lookY: -0.4 },
-  },
-  thinking: {
-    eyes: OPEN, mouth: 'line',
-    params: { open: 0.9, mouthCurve: 0.2, mouthSkew: -0.6, mouthWidth: 0.46, mouthOpen: 0, lookX: 0.55, lookY: -0.62 },
-  },
-  sleepy: {
-    eyes: ['sleep', 'sleep'], mouth: 'o', animated: true,
-    params: { mouthOpen: 0.2, mouthWidth: 0.34, mouthCurve: 0 },
-  },
-  dizzy: {
-    eyes: ['spiral', 'spiral'], mouth: 'wavy', animated: true,
-    params: { mouthWidth: 0.8, mouthCurve: 0, mouthOpen: 0, ...tone(TONES.violet) },
-  },
-  alert: {
-    eyes: OPEN, mouth: 'o', flash: true, animated: true,
-    params: { size: 1.08, mouthOpen: 0.42, mouthWidth: 0.46, mouthCurve: 0, ...tone(TONES.amber) },
-  },
-  listening: {
-    eyes: OPEN, mouth: 'line',
-    params: { size: 1.06, mouthOpen: 0.16, mouthWidth: 0.6, lookX: 0.12, lookY: -0.12 },
-  },
-  cool: {
-    eyes: ['shades', 'shades'], mouth: 'line', animated: true,
-    params: { mouthCurve: 0.65, mouthSkew: 0.85, mouthWidth: 0.75, mouthOpen: 0 },
-  },
-  focused: {
-    eyes: OPEN, mouth: 'line',
-    params: { open: 0.66, mouthCurve: 0.3, mouthWidth: 0.5, mouthOpen: 0 },
-  },
-  shy: {
-    eyes: OPEN, mouth: 'cat', extras: ['sweat'], animated: true,
-    params: { open: 0.86, squint: 0.3, blush: 0.9, mouthWidth: 0.6, mouthCurve: 0.5, mouthOpen: 0, lookX: -0.45, lookY: 0.5 },
-  },
 }
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value))
 const mix = (a: Rgb, b: Rgb, t: number): Rgb => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
 const css = (c: Rgb, alpha = 1) => `rgba(${Math.round(c[0])}, ${Math.round(c[1])}, ${Math.round(c[2])}, ${alpha})`
 const WHITE: Rgb = [255, 255, 255]
-const easeOutBack = (x: number) => {
-  const c1 = 1.70158
-  const c3 = c1 + 1
-  return 1 + c3 * (x - 1) ** 3 + c1 * (x - 1) ** 2
-}
 
 interface EyeLayer {
   canvas: HTMLCanvasElement
   ctx: Ctx
   /** Pixels per grid unit. */
   scale: number
-}
-
-interface FrameInput {
-  p: FaceParams
-  eyes: readonly [EyeStyle, EyeStyle]
-  prevEyes: readonly [EyeStyle, EyeStyle]
-  eyeMix: number
-  mouth: MouthStyle
-  extras: readonly Extra[]
-  time: number
-  blink: number
-  lookX: number
-  lookY: number
-}
-
-function roundRectPath(ctx: Ctx, x: number, y: number, w: number, h: number, r: number) {
-  const radius = Math.max(0, Math.min(r, Math.abs(w) / 2, Math.abs(h) / 2))
-  ctx.beginPath()
-  ctx.moveTo(x + radius, y)
-  ctx.arcTo(x + w, y, x + w, y + h, radius)
-  ctx.arcTo(x + w, y + h, x, y + h, radius)
-  ctx.arcTo(x, y + h, x, y, radius)
-  ctx.arcTo(x, y, x + w, y, radius)
-  ctx.closePath()
 }
 
 function glowStroke(ctx: Ctx, color: string, glow: string, width: number, blur: number) {
@@ -245,7 +122,7 @@ function glowStroke(ctx: Ctx, color: string, glow: string, width: number, blur: 
   ctx.shadowBlur = blur
 }
 
-// ---------- Screen backlight and cheeks ----------
+// ---------- Screen backlight ----------
 
 function paintBacklight(ctx: Ctx, toneRgb: Rgb) {
   // A soft glow behind the features that fades out before the edges, so the visor never shows a hard card.
@@ -257,29 +134,12 @@ function paintBacklight(ctx: Ctx, toneRgb: Rgb) {
   ctx.fillRect(0, 0, GRID_W, GRID_H)
 }
 
-function paintBlush(ctx: Ctx, amount: number) {
-  if (amount < 0.02) return
-  for (const x of [LX - 30, RX + 30]) {
-    const gradient = ctx.createRadialGradient(x, EY + 52, 1, x, EY + 52, 30)
-    gradient.addColorStop(0, `rgba(255, 112, 162, ${0.8 * amount})`)
-    gradient.addColorStop(0.55, `rgba(255, 96, 150, ${0.38 * amount})`)
-    gradient.addColorStop(1, 'rgba(255, 96, 150, 0)')
-    ctx.fillStyle = gradient
-    ctx.save()
-    ctx.translate(x, EY + 52)
-    ctx.scale(1, 0.52)
-    ctx.translate(-x, -(EY + 52))
-    ctx.fillRect(x - 32, EY + 52 - 32, 64, 64)
-    ctx.restore()
-  }
-}
-
 // ---------- Eyes ----------
 
 /**
  * Neon ring eye (the reference art's look): a glowing blue tube with a hot white core, a faint inner haze
- * and a glint. Blinks and narrowed looks squash the ring; angry or sad tilts and smiling squints cut it
- * with lids. Painted on its own layer so the cut ring can still glow.
+ * and a glint. A blink squashes the ring, and lids can cut it. Painted on its own layer so the cut ring can
+ * still glow.
  */
 function paintNormalEye(target: Ctx, layer: EyeLayer, cx: number, side: -1 | 1, p: FaceParams, open: number, lookX: number, lookY: number, toneRgb: Rgb) {
   const e = layer.ctx
@@ -372,209 +232,8 @@ function paintNormalEye(target: Ctx, layer: EyeLayer, cx: number, side: -1 | 1, 
   target.restore()
 }
 
-function paintArcEye(ctx: Ctx, cx: number, happy: boolean, p: FaceParams, toneRgb: Rgb) {
-  const w = 40 * p.size
-  const path = () => {
-    ctx.beginPath()
-    if (happy) {
-      ctx.moveTo(cx - w, EY + 14)
-      ctx.quadraticCurveTo(cx, EY - 44, cx + w, EY + 14)
-    } else {
-      ctx.moveTo(cx - w, EY + 4)
-      ctx.quadraticCurveTo(cx, EY + 32, cx + w, EY + 4)
-    }
-  }
-  ctx.save()
-  glowStroke(ctx, css(mix(toneRgb, WHITE, 0.12)), css(toneRgb, 0.95), 14, 22)
-  path()
-  ctx.stroke()
-  ctx.shadowBlur = 0
-  ctx.lineWidth = 6
-  ctx.strokeStyle = css(mix(toneRgb, WHITE, 0.82))
-  path()
-  ctx.stroke()
-  ctx.restore()
-}
+// ---------- Mouth ----------
 
-function heartPath(ctx: Ctx, x: number, y: number, size: number) {
-  const s = size / 30
-  ctx.beginPath()
-  ctx.moveTo(x, y + 26 * s)
-  ctx.bezierCurveTo(x - 36 * s, y + 4 * s, x - 26 * s, y - 26 * s, x, y - 10 * s)
-  ctx.bezierCurveTo(x + 26 * s, y - 26 * s, x + 36 * s, y + 4 * s, x, y + 26 * s)
-  ctx.closePath()
-}
-
-function paintHeartEye(ctx: Ctx, cx: number, time: number, phase: number, p: FaceParams) {
-  const pulse = (1 + Math.sin(time * 7 + phase) * 0.09) * p.size
-  ctx.save()
-  ctx.translate(cx, EY)
-  ctx.scale(pulse, pulse)
-  const fill = ctx.createLinearGradient(0, -30, 0, 30)
-  fill.addColorStop(0, '#ffb3d6')
-  fill.addColorStop(1, '#ff2f86')
-  ctx.fillStyle = fill
-  ctx.shadowColor = 'rgba(255, 61, 139, 0.95)'
-  ctx.shadowBlur = 20
-  heartPath(ctx, 0, -2, 40)
-  ctx.fill()
-  ctx.shadowBlur = 0
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.85)'
-  ctx.beginPath()
-  ctx.ellipse(-14, -14, 8, 5, -0.6, 0, TAU)
-  ctx.fill()
-  ctx.restore()
-}
-
-function starPath(ctx: Ctx, x: number, y: number, outer: number, inner: number, rotation: number) {
-  ctx.beginPath()
-  for (let i = 0; i < 10; i += 1) {
-    const radius = i % 2 === 0 ? outer : inner
-    const angle = rotation - Math.PI / 2 + (i * Math.PI) / 5
-    const px = x + Math.cos(angle) * radius
-    const py = y + Math.sin(angle) * radius
-    if (i === 0) ctx.moveTo(px, py)
-    else ctx.lineTo(px, py)
-  }
-  ctx.closePath()
-}
-
-function paintStarEye(ctx: Ctx, cx: number, time: number, phase: number, p: FaceParams) {
-  const scale = (1 + Math.sin(time * 6 + phase) * 0.08) * p.size
-  ctx.save()
-  const fill = ctx.createRadialGradient(cx - 8, EY - 10, 2, cx, EY, 44)
-  fill.addColorStop(0, '#fffbe0')
-  fill.addColorStop(0.45, '#ffd84a')
-  fill.addColorStop(1, '#ff9d00')
-  ctx.fillStyle = fill
-  ctx.shadowColor = 'rgba(255, 170, 20, 0.95)'
-  ctx.shadowBlur = 22
-  starPath(ctx, cx, EY, 42 * scale, 18 * scale, Math.sin(time * 1.4 + phase) * 0.25)
-  ctx.fill()
-  ctx.restore()
-}
-
-function paintSpiralEye(ctx: Ctx, cx: number, time: number, dir: 1 | -1, toneRgb: Rgb) {
-  ctx.save()
-  ctx.translate(cx, EY)
-  ctx.rotate(time * 5 * dir)
-  glowStroke(ctx, css(mix(toneRgb, WHITE, 0.45)), css(toneRgb, 0.95), 7, 16)
-  ctx.beginPath()
-  for (let i = 0; i <= 80; i += 1) {
-    const t = i / 80
-    const angle = t * Math.PI * 5.2
-    const radius = 3 + t * 32
-    const px = Math.cos(angle) * radius
-    const py = Math.sin(angle) * radius
-    if (i === 0) ctx.moveTo(px, py)
-    else ctx.lineTo(px, py)
-  }
-  ctx.stroke()
-  ctx.restore()
-}
-
-function paintShades(ctx: Ctx, time: number) {
-  ctx.save()
-  const lens = ctx.createLinearGradient(0, EY - 24, 0, EY + 28)
-  lens.addColorStop(0, '#2a3f6e')
-  lens.addColorStop(0.45, '#0b1328')
-  lens.addColorStop(1, '#03060d')
-  ctx.fillStyle = lens
-  ctx.strokeStyle = '#eaf6ff'
-  ctx.lineWidth = 5
-  ctx.shadowColor = 'rgba(92, 200, 255, 0.9)'
-  ctx.shadowBlur = 14
-  for (const cx of [LX, RX]) {
-    ctx.beginPath()
-    ctx.moveTo(cx - 44, EY - 24)
-    ctx.lineTo(cx + 44, EY - 24)
-    ctx.lineTo(cx + 36, EY + 16)
-    ctx.quadraticCurveTo(cx, EY + 32, cx - 36, EY + 16)
-    ctx.closePath()
-    ctx.fill()
-    ctx.stroke()
-  }
-  ctx.beginPath()
-  ctx.moveTo(LX + 44, EY - 18)
-  ctx.lineTo(RX - 44, EY - 18)
-  ctx.stroke()
-  // Glint sweeping across the lenses.
-  const sweep = ((time * 0.6) % 1.6) - 0.3
-  ctx.shadowBlur = 0
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)'
-  ctx.lineWidth = 7
-  for (const cx of [LX, RX]) {
-    const x = cx - 36 + sweep * 74
-    if (x < cx - 38 || x > cx + 30) continue
-    ctx.beginPath()
-    ctx.moveTo(x, EY + 12)
-    ctx.lineTo(x + 15, EY - 18)
-    ctx.stroke()
-  }
-  ctx.restore()
-}
-
-function paintEye(ctx: Ctx, layer: EyeLayer, style: EyeStyle, index: 0 | 1, frame: FrameInput, toneRgb: Rgb, alpha: number, pop: number) {
-  if (alpha <= 0.01 || style === 'shades') return
-  const { p, time } = frame
-  const cx = index === 0 ? LX : RX
-  const side: -1 | 1 = index === 0 ? -1 : 1
-  ctx.save()
-  ctx.globalAlpha = alpha
-  if (pop !== 1) {
-    ctx.translate(cx, EY)
-    ctx.scale(pop, pop)
-    ctx.translate(-cx, -EY)
-  }
-  switch (style) {
-    case 'normal': {
-      const open = clamp(p.open * (index === 1 ? p.openR : 1), 0, 1) * frame.blink
-      paintNormalEye(ctx, layer, cx, side, p, open, frame.lookX, frame.lookY, toneRgb)
-      break
-    }
-    case 'happy':
-      paintArcEye(ctx, cx, true, p, toneRgb)
-      break
-    case 'sleep':
-      paintArcEye(ctx, cx, false, p, toneRgb)
-      break
-    case 'heart':
-      paintHeartEye(ctx, cx, time, index * 0.8, p)
-      break
-    case 'star':
-      paintStarEye(ctx, cx, time, index * 1.2, p)
-      break
-    case 'spiral':
-      paintSpiralEye(ctx, cx, time, index === 0 ? 1 : -1, toneRgb)
-      break
-  }
-  ctx.restore()
-}
-
-function paintBrows(ctx: Ctx, p: FaceParams, toneRgb: Rgb) {
-  if (p.browAlpha < 0.02) return
-  ctx.save()
-  ctx.globalAlpha = p.browAlpha
-  glowStroke(ctx, css(mix(toneRgb, WHITE, 0.62)), css(toneRgb, 0.9), 9, 12)
-  for (const side of [-1, 1] as const) {
-    const cx = side < 0 ? LX : RX
-    const lift = p.browY * 11 + (side < 0 ? 1 : -1) * p.browAsym * 9
-    const baseY = EY - 52 * p.size - 18 - lift
-    const outerX = cx + side * 25
-    const innerX = cx - side * 25
-    const innerY = baseY + p.browTilt * 9
-    const outerY = baseY - p.browTilt * 5
-    ctx.beginPath()
-    ctx.moveTo(outerX, outerY)
-    ctx.quadraticCurveTo(cx, Math.min(innerY, outerY) - 6 + Math.abs(p.browTilt) * 3, innerX, innerY)
-    ctx.stroke()
-  }
-  ctx.restore()
-}
-
-// ---------- Mouths ----------
-
-const MOUTH_LINE = '#f2fbff'
 const MOUTH_PINK: Rgb = [255, 106, 158]
 const MOUTH_EDGE = 'rgba(255, 230, 240, 0.95)'
 
@@ -645,160 +304,17 @@ function paintLineMouth(ctx: Ctx, p: FaceParams) {
   ctx.restore()
 }
 
-function paintOMouth(ctx: Ctx, p: FaceParams) {
-  const ry = 8 + p.mouthOpen * 19
-  const rx = ry * (0.6 + p.mouthWidth * 0.55)
-  ctx.save()
-  ctx.beginPath()
-  ctx.ellipse(MX, MY + 4, rx, ry, 0, 0, TAU)
-  ctx.fillStyle = mouthInterior(ctx, MY + 4 - ry, MY + 4 + ry)
-  ctx.shadowColor = css(MOUTH_PINK, 0.9)
-  ctx.shadowBlur = 14
-  ctx.fill()
-  ctx.shadowBlur = 0
-  ctx.lineWidth = 2.6
-  ctx.strokeStyle = MOUTH_EDGE
-  ctx.stroke()
-  ctx.restore()
-}
-
-function paintGritMouth(ctx: Ctx, time: number, toneRgb: Rgb) {
-  const shake = Math.sin(time * 40) * 1.2
-  ctx.save()
-  roundRectPath(ctx, MX - 32 + shake, MY - 10, 64, 22, 8)
-  ctx.fillStyle = '#ffffff'
-  ctx.shadowColor = css(toneRgb, 0.9)
-  ctx.shadowBlur = 14
-  ctx.fill()
-  ctx.shadowBlur = 0
-  ctx.strokeStyle = 'rgba(60, 18, 24, 0.7)'
-  ctx.lineWidth = 3
-  ctx.beginPath()
-  ctx.moveTo(MX - 32 + shake, MY + 1)
-  ctx.lineTo(MX + 32 + shake, MY + 1)
-  for (const x of [-16, 0, 16]) {
-    ctx.moveTo(MX + x + shake, MY - 9)
-    ctx.lineTo(MX + x + shake, MY + 11)
-  }
-  ctx.stroke()
-  ctx.restore()
-}
-
-function paintWavyMouth(ctx: Ctx, p: FaceParams, time: number, toneRgb: Rgb) {
-  const width = 66 * p.mouthWidth
-  ctx.save()
-  glowStroke(ctx, MOUTH_LINE, css(toneRgb, 0.85), 7, 12)
-  ctx.beginPath()
-  for (let i = 0; i <= 28; i += 1) {
-    const t = i / 28
-    const x = MX - width / 2 + t * width
-    const y = MY + Math.sin(t * Math.PI * 3 + time * 6) * 5
-    if (i === 0) ctx.moveTo(x, y)
-    else ctx.lineTo(x, y)
-  }
-  ctx.stroke()
-  ctx.restore()
-}
-
-/** Cute "ω" mouth. */
-function paintCatMouth(ctx: Ctx, p: FaceParams, toneRgb: Rgb) {
-  const half = 24 * p.mouthWidth + 6
-  ctx.save()
-  glowStroke(ctx, MOUTH_LINE, css(toneRgb, 0.85), 7, 12)
-  ctx.beginPath()
-  ctx.moveTo(MX - half, MY - 6)
-  ctx.quadraticCurveTo(MX - half / 2, MY + 12, MX, MY - 2)
-  ctx.quadraticCurveTo(MX + half / 2, MY + 12, MX + half, MY - 6)
-  ctx.stroke()
-  ctx.restore()
-}
-
-// ---------- Extras ----------
-
-function sparklePath(ctx: Ctx, x: number, y: number, size: number) {
-  ctx.beginPath()
-  ctx.moveTo(x, y - size)
-  ctx.quadraticCurveTo(x + size * 0.18, y - size * 0.18, x + size, y)
-  ctx.quadraticCurveTo(x + size * 0.18, y + size * 0.18, x, y + size)
-  ctx.quadraticCurveTo(x - size * 0.18, y + size * 0.18, x - size, y)
-  ctx.quadraticCurveTo(x - size * 0.18, y - size * 0.18, x, y - size)
-  ctx.closePath()
-}
-
-function paintSparkles(ctx: Ctx, time: number, toneRgb: Rgb) {
-  ctx.save()
-  ctx.fillStyle = '#ffffff'
-  ctx.shadowColor = css(toneRgb, 0.95)
-  ctx.shadowBlur = 12
-  const spots: [number, number, number, number][] = [[RX + 54, EY - 50, 12, 0], [LX - 56, EY - 38, 8, 1.7], [RX + 38, EY - 72, 6, 3.1]]
-  for (const [x, y, size, phase] of spots) {
-    const s = size * (0.55 + Math.abs(Math.sin(time * 4 + phase)) * 0.55)
-    sparklePath(ctx, x, y, s)
-    ctx.fill()
-  }
-  ctx.restore()
-}
-
-function dropPath(ctx: Ctx, x: number, y: number, size: number) {
-  ctx.beginPath()
-  ctx.moveTo(x, y - size * 1.4)
-  ctx.bezierCurveTo(x + size * 0.9, y - size * 0.2, x + size, y + size * 0.9, x, y + size)
-  ctx.bezierCurveTo(x - size, y + size * 0.9, x - size * 0.9, y - size * 0.2, x, y - size * 1.4)
-  ctx.closePath()
-}
-
-function paintTear(ctx: Ctx, time: number) {
-  const fall = (time * 0.7) % 1
-  ctx.save()
-  ctx.globalAlpha = 1 - fall * 0.75
-  ctx.fillStyle = '#9fe6ff'
-  ctx.shadowColor = 'rgba(64, 190, 255, 0.95)'
-  ctx.shadowBlur = 12
-  dropPath(ctx, LX - 18, EY + 44 + fall * 62, 8)
-  ctx.fill()
-  ctx.restore()
-}
-
-function paintSweat(ctx: Ctx, time: number) {
-  const bob = Math.sin(time * 3) * 2
-  const x = 38
-  const y = 46 + bob
-  ctx.save()
-  const fill = ctx.createLinearGradient(0, y - 16, 0, y + 12)
-  fill.addColorStop(0, '#e6f8ff')
-  fill.addColorStop(1, '#6ccfff')
-  ctx.fillStyle = fill
-  ctx.shadowColor = 'rgba(80, 190, 255, 0.85)'
-  ctx.shadowBlur = 10
-  dropPath(ctx, x, y, 11)
-  ctx.fill()
-  ctx.shadowBlur = 0
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.9)'
-  ctx.beginPath()
-  ctx.ellipse(x - 3.5, y - 2, 2.5, 4.5, 0.3, 0, TAU)
-  ctx.fill()
-  ctx.restore()
-}
-
-function paintQuestion(ctx: Ctx, time: number) {
-  ctx.save()
-  ctx.translate(284, 46 + Math.sin(time * 3) * 4)
-  ctx.rotate(Math.sin(time * 2) * 0.2)
-  ctx.font = '900 46px "Segoe UI", Arial, sans-serif'
-  ctx.textAlign = 'center'
-  ctx.textBaseline = 'middle'
-  ctx.fillStyle = '#ffd45c'
-  ctx.shadowColor = 'rgba(255, 170, 31, 0.95)'
-  ctx.shadowBlur = 16
-  ctx.fillText('?', 0, 0)
-  ctx.restore()
-}
-
 // ---------- Whole face ----------
 
+interface FrameInput {
+  p: FaceParams
+  blink: number
+  lookX: number
+  lookY: number
+}
+
 function paintFace(ctx: Ctx, layer: EyeLayer, width: number, height: number, frame: FrameInput) {
-  const { p, time } = frame
-  const toneRgb: Rgb = [p.toneR, p.toneG, p.toneB]
+  const { p } = frame
   ctx.setTransform(1, 0, 0, 1, 0, 0)
   ctx.clearRect(0, 0, width, height)
   ctx.setTransform(width / GRID_W, 0, 0, height / GRID_H, 0, 0)
@@ -806,56 +322,19 @@ function paintFace(ctx: Ctx, layer: EyeLayer, width: number, height: number, fra
   ctx.lineJoin = 'round'
   ctx.globalAlpha = 1
 
-  paintBacklight(ctx, toneRgb)
-  paintBlush(ctx, p.blush)
+  paintBacklight(ctx, TONE)
 
-  const mixing = frame.eyeMix < 1
-  const popIn = 0.72 + 0.28 * easeOutBack(frame.eyeMix)
-  for (const index of [0, 1] as const) {
-    const now = frame.eyes[index]
-    const before = frame.prevEyes[index]
-    if (mixing && before !== now) {
-      paintEye(ctx, layer, before, index, frame, toneRgb, 1 - frame.eyeMix, 1 - 0.22 * frame.eyeMix)
-      paintEye(ctx, layer, now, index, frame, toneRgb, frame.eyeMix, popIn)
-    } else {
-      paintEye(ctx, layer, now, index, frame, toneRgb, 1, 1)
-    }
-  }
-  const shadesNow = frame.eyes[0] === 'shades'
-  const shadesBefore = frame.prevEyes[0] === 'shades'
-  if (shadesNow || (mixing && shadesBefore)) {
-    ctx.save()
-    ctx.globalAlpha = shadesNow ? (mixing ? frame.eyeMix : 1) : 1 - frame.eyeMix
-    paintShades(ctx, time)
-    ctx.restore()
-  }
-  if (!shadesNow) paintBrows(ctx, p, toneRgb)
-
+  const open = clamp(p.open, 0, 1) * frame.blink
   ctx.save()
-  switch (frame.mouth) {
-    case 'o':
-      paintOMouth(ctx, p)
-      break
-    case 'grit':
-      paintGritMouth(ctx, time, toneRgb)
-      break
-    case 'wavy':
-      paintWavyMouth(ctx, p, time, toneRgb)
-      break
-    case 'cat':
-      paintCatMouth(ctx, p, toneRgb)
-      break
-    default:
-      paintLineMouth(ctx, p)
-  }
+  paintNormalEye(ctx, layer, LX, -1, p, open, frame.lookX, frame.lookY, TONE)
+  ctx.restore()
+  ctx.save()
+  paintNormalEye(ctx, layer, RX, 1, p, open, frame.lookX, frame.lookY, TONE)
   ctx.restore()
 
-  for (const extra of frame.extras) {
-    if (extra === 'sparkle') paintSparkles(ctx, time, toneRgb)
-    else if (extra === 'tear') paintTear(ctx, time)
-    else if (extra === 'sweat') paintSweat(ctx, time)
-    else if (extra === 'question') paintQuestion(ctx, time)
-  }
+  ctx.save()
+  paintLineMouth(ctx, p)
+  ctx.restore()
 }
 
 function makeEyeLayer(scale: number): EyeLayer | null {
@@ -866,106 +345,319 @@ function makeEyeLayer(scale: number): EyeLayer | null {
   return ctx ? { canvas, ctx, scale } : null
 }
 
-function targetParams(spec: ExpressionSpec, time: number): FaceParams {
-  const target: FaceParams = { ...BASE, ...spec.params }
-  if (spec.flash) Object.assign(target, tone(Math.sin(time * 10) > 0 ? TONES.red : TONES.amber))
-  return target
-}
-
-/** Paint an expression straight away, without easing (previews and tests). */
-export function drawFace(ctx: Ctx, width: number, height: number, state: FaceState) {
-  const spec = EXPRESSIONS[state.expression] ?? EXPRESSIONS.signature
-  const layer = makeEyeLayer(width / GRID_W)
-  if (!layer) return
-  const p = targetParams(spec, state.time)
-  paintFace(ctx, layer, width, height, {
-    p, eyes: spec.eyes, prevEyes: spec.eyes, eyeMix: 1, mouth: spec.mouth, extras: spec.extras ?? [], time: state.time,
-    blink: state.blink, lookX: clamp(state.lookX + p.lookX, -1, 1), lookY: clamp(state.lookY + p.lookY, -1, 1),
-  })
-}
-
+/** The live face: call `draw` each frame; it repaints only when something visibly changed. */
 export function makeFaceRig(minIntervalSeconds = 0.042): FaceRig {
   const canvas = document.createElement('canvas')
   canvas.width = 448
   canvas.height = 322
   const ctx = canvas.getContext('2d')
   const layer = makeEyeLayer(canvas.width / GRID_W)
-  const texture = new THREE.CanvasTexture(canvas)
-  texture.colorSpace = THREE.SRGBColorSpace
-  texture.anisotropy = 4
-  texture.minFilter = THREE.LinearFilter
-  texture.generateMipmaps = false
 
-  const current: FaceParams = { ...BASE }
-  let eyes: readonly [EyeStyle, EyeStyle] = OPEN
-  let prevEyes: readonly [EyeStyle, EyeStyle] = OPEN
-  let eyeMix = 1
   let blink = 1
+  let blinkTarget = 1
+  let talking = false
   let lastTime = -1
   let lastDraw = -Infinity
   let lastKey = ''
   let painted = false
-  const saccade = { x: 0, y: 0, tx: 0, ty: 0, nextAt: 0 }
 
   return {
-    texture,
+    canvas,
     draw(state, force = false) {
-      if (!ctx || !layer) return
+      if (!ctx || !layer) return false
       const time = state.time
-      if (!force && painted && time - lastDraw < minIntervalSeconds) return
+      blinkTarget = state.blink
+      talking = state.talking
+      if (!force && painted && time - lastDraw < minIntervalSeconds) return false
       const dt = lastTime < 0 ? 1 : clamp(time - lastTime, 0, 0.25)
       lastTime = time
-      const spec = EXPRESSIONS[state.expression] ?? EXPRESSIONS.signature
       const jump = force || !painted
-
-      if (spec.eyes[0] !== eyes[0] || spec.eyes[1] !== eyes[1]) {
-        prevEyes = eyes
-        eyes = spec.eyes
-        eyeMix = jump ? 1 : 0
-      }
-      eyeMix = Math.min(1, eyeMix + dt / 0.18)
-
-      // Saccades: small quick glances every second or two.
-      if (time >= saccade.nextAt) {
-        saccade.tx = (Math.random() - 0.5) * 0.5
-        saccade.ty = (Math.random() - 0.5) * 0.3
-        saccade.nextAt = time + 0.7 + Math.random() * 2.2
-      }
-      const snap = jump ? 1 : 1 - Math.exp(-dt * 30)
-      saccade.x += (saccade.tx - saccade.x) * snap
-      saccade.y += (saccade.ty - saccade.y) * snap
-
-      const target = targetParams(spec, time)
-      const ease = jump ? 1 : 1 - Math.exp(-dt * 11)
-      const toneEase = jump || spec.flash ? 1 : 1 - Math.exp(-dt * 8)
-      for (const key of KEYS) {
-        const rate = key === 'toneR' || key === 'toneG' || key === 'toneB' ? toneEase : ease
-        current[key] += (target[key] - current[key]) * rate
-      }
       blink += (state.blink - blink) * (jump ? 1 : 1 - Math.exp(-dt * 34))
 
-      const p: FaceParams = { ...current }
-      const talking = state.talking && spec.eyes[0] !== 'sleep' && spec.eyes[0] !== 'spiral'
-      if (talking) {
+      const p: FaceParams = { ...REST }
+      if (state.talking) {
         // Syllables: the mouth opens and closes with a natural, uneven rhythm.
         const syllable = Math.abs(Math.sin(time * 10.5)) * (0.55 + 0.45 * Math.sin(time * 3.3 + Math.sin(time * 1.7) * 2))
         p.mouthOpen = 0.1 + Math.max(0, syllable) * 0.62
-        p.mouthWidth = current.mouthWidth * (0.84 + 0.2 * Math.sin(time * 6.1))
-        p.mouthCurve = Math.max(0.25, current.mouthCurve)
+        p.mouthWidth = REST.mouthWidth * (0.84 + 0.2 * Math.sin(time * 6.1))
+        p.mouthCurve = Math.max(0.25, REST.mouthCurve)
       }
-      const lookX = clamp(state.lookX + p.lookX + saccade.x, -1, 1)
-      const lookY = clamp(state.lookY + p.lookY + saccade.y, -1, 1)
+      const lookX = clamp(state.lookX, -1, 1)
+      const lookY = clamp(state.lookY, -1, 1)
 
       // Skip repainting a face that has not visibly changed.
-      const key = `${state.expression}|${Math.round(blink * 20)}|${Math.round(lookX * 40)}|${Math.round(lookY * 40)}|${KEYS.map((name) => Math.round(current[name] * 100)).join(',')}`
-      if (!force && painted && !talking && !spec.animated && eyeMix >= 1 && key === lastKey) return
+      const key = `${Math.round(blink * 20)}|${Math.round(lookX * 40)}|${Math.round(lookY * 40)}`
+      if (!force && painted && !state.talking && key === lastKey) return false
       lastKey = key
       lastDraw = time
       painted = true
-      paintFace(ctx, layer, canvas.width, canvas.height, {
-        p, eyes, prevEyes, eyeMix, mouth: talking && spec.mouth !== 'line' ? 'line' : spec.mouth, extras: spec.extras ?? [], time, blink, lookX, lookY,
-      })
-      texture.needsUpdate = true
+      paintFace(ctx, layer, canvas.width, canvas.height, { p, blink, lookX, lookY })
+      return true
+    },
+    settled() {
+      return !talking && Math.abs(blinkTarget - blink) < 0.03
     },
   }
+}
+
+// ---------- Prints: the SENTRAVA mark on the hard hat, the vest, the tablet screen and the platform ----------
+
+const MARK_URL = `${import.meta.env.BASE_URL}brand/sentrava-mark.png`
+let markPromise: Promise<HTMLImageElement | null> | null = null
+
+/** The SENTRAVA mark (hard hat over an S ribbon), loaded once and shared. */
+function loadMark(): Promise<HTMLImageElement | null> {
+  if (!markPromise) {
+    markPromise = new Promise((resolve) => {
+      const image = new Image()
+      image.decoding = 'async'
+      image.onload = () => resolve(image)
+      image.onerror = () => resolve(null)
+      image.src = MARK_URL
+    })
+  }
+  return markPromise
+}
+
+/** Stand-in while the mark loads (or if it cannot): a slanted S. */
+function drawSLetter(ctx: Ctx, x: number, y: number, size: number, color: string) {
+  ctx.save()
+  ctx.translate(x, y)
+  ctx.transform(1, 0, -0.16, 1, size * 0.06, 0)
+  ctx.font = `900 ${size}px "Arial Black", "Segoe UI Black", Impact, sans-serif`
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.fillStyle = color
+  ctx.fillText('S', 0, size * 0.04)
+  ctx.restore()
+}
+
+/** Draw the mark centred at (x, y), `size` px square: tinted to one colour, or in its own colours when `color` is null. */
+function drawMark(ctx: Ctx, image: HTMLImageElement | null, x: number, y: number, size: number, color: string | null) {
+  if (!image) {
+    drawSLetter(ctx, x, y, size * 0.86, color ?? '#FFC21F')
+    return
+  }
+  if (!color) {
+    ctx.drawImage(image, x - size / 2, y - size / 2, size, size)
+    return
+  }
+  const tint = document.createElement('canvas')
+  tint.width = Math.ceil(size)
+  tint.height = Math.ceil(size)
+  const tintCtx = tint.getContext('2d')
+  if (!tintCtx) return
+  tintCtx.drawImage(image, 0, 0, tint.width, tint.height)
+  tintCtx.globalCompositeOperation = 'source-in'
+  tintCtx.fillStyle = color
+  tintCtx.fillRect(0, 0, tint.width, tint.height)
+  ctx.drawImage(tint, x - size / 2, y - size / 2, size, size)
+}
+
+/**
+ * Layout of the vest's print, in texture pixels: u runs round the body with the front at the centre, v from
+ * the collar (top) down to the hem. The V-neck is cut out of the same texture space.
+ */
+const VEST_TEX = { width: 1024, height: 320, neckHalf: 74, neckDepth: 150 }
+
+export interface BiggiePrints {
+  /** The mark printed on the hard hat. */
+  hat: HTMLCanvasElement
+  vest: HTMLCanvasElement
+  /** The V-neck opening, as a mask (data, not colour). */
+  vestCut: HTMLCanvasElement
+  tablet: HTMLCanvasElement
+  /** The wordmark round the display platform, when the platform is shown. */
+  platform: HTMLCanvasElement | null
+  /** Settles when the prints carry the SENTRAVA mark, or when it is clear they will have to do without. */
+  ready: Promise<void>
+}
+
+/**
+ * Paint Biggie's prints. They are painted at once with a stand-in letter and painted again when the
+ * SENTRAVA mark has loaded; `onRepaint` then tells the scene to send the canvases to the GPU again.
+ * `ready` does not wait for a slow mark for ever, so Biggie is never held back by one picture.
+ */
+export function paintPrints(withPlatform: boolean, onRepaint: () => void): BiggiePrints {
+  const ink = '#0B0C10'
+  const yellow = '#FFC21F'
+  const repaint: Array<(image: HTMLImageElement | null) => void> = []
+  const painted = (width: number, height: number, draw: (ctx: Ctx, image: HTMLImageElement | null) => void, withMark = true) => {
+    const canvas = document.createElement('canvas')
+    canvas.width = width
+    canvas.height = height
+    const ctx = canvas.getContext('2d')
+    const paint = (image: HTMLImageElement | null) => {
+      if (!ctx) return
+      ctx.clearRect(0, 0, width, height)
+      draw(ctx, image)
+    }
+    paint(null)
+    if (withMark) repaint.push(paint)
+    return canvas
+  }
+  const wordmark = (ctx: Ctx, text: string, x: number, y: number, px: number, color: string, maxWidth: number) => {
+    ctx.font = `800 ${px}px "Segoe UI", Arial, sans-serif`
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillStyle = color
+    ctx.fillText(text, x, y, maxWidth)
+  }
+
+  // Printed straight onto the yellow hard hat, in black, as in the reference art.
+  const hat = painted(512, 512, (ctx, image) => drawMark(ctx, image, 256, 256, 470, ink))
+
+  // Hi-vis vest: yellow, two reflective bands, black binding round the V-neck and hem, a zip down the
+  // front, and the mark over the SENTRAVA wordmark on the left chest (the viewer's right).
+  const vest = painted(VEST_TEX.width, VEST_TEX.height, (ctx, image) => {
+    const { width, height, neckHalf, neckDepth } = VEST_TEX
+    const cx = width / 2
+    ctx.fillStyle = '#FFD21C'
+    ctx.fillRect(0, 0, width, height)
+    const band = (y: number, size: number) => {
+      const shine = ctx.createLinearGradient(0, y, 0, y + size)
+      shine.addColorStop(0, '#AEB8C3')
+      shine.addColorStop(0.2, '#E9EEF3')
+      shine.addColorStop(0.5, '#FFFFFF')
+      shine.addColorStop(0.8, '#E3E8EE')
+      shine.addColorStop(1, '#A3ADB9')
+      ctx.fillStyle = shine
+      ctx.fillRect(0, y, width, size)
+    }
+    band(200, 32)
+    band(248, 14)
+    ctx.fillStyle = '#121419'
+    ctx.fillRect(0, 0, width, 10)
+    ctx.fillRect(0, height - 18, width, 18)
+    // Binding along the V: half of this stroke is cut away with the neck opening.
+    ctx.strokeStyle = '#121419'
+    ctx.lineWidth = 22
+    ctx.lineJoin = 'round'
+    ctx.beginPath()
+    ctx.moveTo(cx - neckHalf, -6)
+    ctx.lineTo(cx, neckDepth)
+    ctx.lineTo(cx + neckHalf, -6)
+    ctx.stroke()
+    // Zip with its teeth and pull.
+    ctx.fillStyle = '#1B1E24'
+    ctx.fillRect(cx - 4, neckDepth - 6, 8, height - neckDepth)
+    ctx.fillStyle = '#8D97A3'
+    for (let y = neckDepth + 8; y < height - 22; y += 9) ctx.fillRect(cx - 2, y, 4, 4)
+    ctx.fillStyle = '#2A2E36'
+    ctx.beginPath()
+    ctx.roundRect(cx - 7, neckDepth + 2, 14, 24, 5)
+    ctx.fill()
+    drawMark(ctx, image, cx + 104, 88, 86, ink)
+    wordmark(ctx, 'SENTRAVA', cx + 104, 148, 26, ink, 150)
+  })
+
+  // The V-neck opening, as an alpha cut-out in the vest's texture space.
+  const vestCut = painted(VEST_TEX.width, VEST_TEX.height, (ctx) => {
+    const { width, height, neckHalf, neckDepth } = VEST_TEX
+    ctx.fillStyle = '#FFFFFF'
+    ctx.fillRect(0, 0, width, height)
+    ctx.fillStyle = '#000000'
+    ctx.beginPath()
+    ctx.moveTo(width / 2 - neckHalf, -6)
+    ctx.lineTo(width / 2, neckDepth)
+    ctx.lineTo(width / 2 + neckHalf, -6)
+    ctx.closePath()
+    ctx.fill()
+  }, false)
+
+  // Tablet screen: the full-colour mark with a white wordmark.
+  const tablet = painted(384, 480, (ctx, image) => {
+    const glow = ctx.createRadialGradient(192, 190, 10, 192, 190, 220)
+    glow.addColorStop(0, 'rgba(255, 194, 31, 0.16)')
+    glow.addColorStop(1, 'rgba(255, 194, 31, 0)')
+    ctx.fillStyle = glow
+    ctx.fillRect(0, 0, 384, 480)
+    drawMark(ctx, image, 192, 178, 240, image ? null : yellow)
+    wordmark(ctx, 'SENTRAVA', 192, 362, 54, '#FFFFFF', 330)
+    wordmark(ctx, 'SAFETY  ·  LIVE', 192, 420, 24, 'rgba(255, 216, 130, 0.78)', 300)
+  })
+
+  // The wordmark round the front of the display platform, glowing yellow.
+  const platform = withPlatform
+    ? painted(1024, 104, (ctx) => {
+      ctx.shadowColor = 'rgba(255, 174, 18, 0.95)'
+      ctx.shadowBlur = 12
+      wordmark(ctx, 'S E N T R A V A', 512, 54, 70, yellow, 900)
+    }, false)
+    : null
+
+  const marked = loadMark().then((image) => {
+    if (!image) return
+    for (const paint of repaint) paint(image)
+    onRepaint()
+  })
+  const ready = Promise.race([marked, new Promise<void>((resolve) => { setTimeout(resolve, 4000) })])
+
+  return { hat, vest, vestCut, tablet, platform, ready }
+}
+
+/** Rounded-rectangle mask, in UV space, that shapes the visor on its curved patch. */
+export function paintVisorMask(): HTMLCanvasElement {
+  const canvas = document.createElement('canvas')
+  canvas.width = 256
+  canvas.height = 256
+  const ctx = canvas.getContext('2d')
+  if (ctx) {
+    ctx.fillStyle = '#000'
+    ctx.fillRect(0, 0, 256, 256)
+    ctx.fillStyle = '#fff'
+    ctx.beginPath()
+    ctx.roundRect(6, 6, 244, 244, 84)
+    ctx.fill()
+  }
+  return canvas
+}
+
+/** Soft glass highlights for the visor, clipped to the visor outline. */
+export function paintVisorSheen(): HTMLCanvasElement {
+  const canvas = document.createElement('canvas')
+  canvas.width = 256
+  canvas.height = 256
+  const ctx = canvas.getContext('2d')
+  if (ctx) {
+    ctx.clearRect(0, 0, 256, 256)
+    ctx.save()
+    ctx.beginPath()
+    ctx.roundRect(10, 10, 236, 236, 80)
+    ctx.clip()
+    // A broad soft gleam across the upper left, like the studio light in the reference art.
+    const gleam = ctx.createRadialGradient(78, 58, 4, 78, 58, 120)
+    gleam.addColorStop(0, 'rgba(255, 255, 255, 0.34)')
+    gleam.addColorStop(0.45, 'rgba(255, 255, 255, 0.08)')
+    gleam.addColorStop(1, 'rgba(255, 255, 255, 0)')
+    ctx.fillStyle = gleam
+    ctx.fillRect(0, 0, 256, 256)
+    ctx.translate(128, 128)
+    ctx.rotate(-0.62)
+    const band = ctx.createLinearGradient(-70, 0, -20, 0)
+    band.addColorStop(0, 'rgba(255,255,255,0)')
+    band.addColorStop(0.5, 'rgba(255,255,255,0.16)')
+    band.addColorStop(1, 'rgba(255,255,255,0)')
+    ctx.fillStyle = band
+    ctx.fillRect(-70, -230, 50, 460)
+    ctx.restore()
+  }
+  return canvas
+}
+
+/** The soft shadow under Biggie's boots. */
+export function paintContactShadow(): HTMLCanvasElement {
+  const canvas = document.createElement('canvas')
+  canvas.width = 128
+  canvas.height = 128
+  const ctx = canvas.getContext('2d')
+  if (ctx) {
+    const gradient = ctx.createRadialGradient(64, 64, 4, 64, 64, 62)
+    gradient.addColorStop(0, 'rgba(0, 0, 0, 0.62)')
+    gradient.addColorStop(0.55, 'rgba(0, 0, 0, 0.26)')
+    gradient.addColorStop(1, 'rgba(0, 0, 0, 0)')
+    ctx.fillStyle = gradient
+    ctx.fillRect(0, 0, 128, 128)
+  }
+  return canvas
 }

@@ -1,50 +1,83 @@
 import { useQuery } from '@tanstack/react-query'
-import { BellOff, ChevronRight, Sparkles, X } from 'lucide-react'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { BellOff, ChevronRight, X } from 'lucide-react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { getDashboard } from '../../lib/api'
 import { useApp } from '../../lib/app-context'
 import { useMediaQuery } from '../../lib/hooks'
 import { getNav } from '../../lib/navigation'
 import { cn } from '../../lib/utils'
+import { Button, IconButton } from '../ui/primitives'
 import { Biggie3D } from './Biggie3D'
-import { BIGGIE_ACTION_MS, useBiggieMood, type BiggieMood } from './biggie-mood'
+import { BiggieBadge } from './BiggieBadge'
+import type { BiggieMood } from './biggie-mood'
 import { areaTip, buildTips, greetingTip, pageTip, pickTip, type BiggieTip, type PageInfo, type TipAction } from './biggie-tips'
 
-const POSITION_KEY = 'sentrava.biggie.fromRight'
 const MUTE_KEY = 'sentrava.biggie.tipsMutedUntil'
 const SEEN_KEY = 'sentrava.biggie.seenTips'
 /** Set once Biggie has spoken up by himself this session: he does that at most once. */
 const AUTO_KEY = 'sentrava.biggie.autoTipShown'
-const EDGE = 8
-const BUBBLE_WIDTH = 288
-/** Large screens get the standing figure; smaller ones a round avatar button. Matches Tailwind `lg`. */
+/** Large screens get the standing figure; smaller ones a small button. Matches Tailwind `lg`. */
 const DESKTOP_MIN = 1024
-const STAGE_WIDTH = 124
-const STAGE_HEIGHT = 154
+const STAGE_WIDTH = 96
+const STAGE_HEIGHT = 120
+const BUTTON_SIZE = 48
+const BUBBLE_WIDTH = 296
+/**
+ * A suggestion is first laid out wide and low, to fit the strip the page leaves free at its foot; if that
+ * strip is not clear it is tried narrow, beside him or above his hard hat.
+ */
+const WIDE_BUBBLE_WIDTH = 560
+const EDGE = 8
 /** Pages where Biggie stays out of the way: the gate scanner and the worker sign-up form. */
 const HIDDEN_ON = new Set(['worker-entry', 'worker-registration'])
 /** How long Biggie keeps looking at a spot that was tapped. */
 const LOOK_MS = 2600
 /** At most one question about a tapped section every this often. */
 const AREA_COOLDOWN_MS = 30_000
-/** Live-data insights: the first after this long, then every few minutes. */
+/** A live-figures suggestion: the first after this long, then every few minutes (still at most one a session). */
 const INSIGHT_FIRST_MS = 75_000
 const INSIGHT_MIN_MS = 150_000
 const INSIGHT_SPREAD_MS = 90_000
 /** A suggestion stays up this long unless the pointer or focus is on it. */
-const TIP_SHOW_MS = 7_000
+const TIP_SHOW_MS = 8_000
+/** He speaks a suggestion for this long, then points at what it is about or stands at rest. */
+const TALK_MS = 1_600
+/** After stepping aside, the corner must stay clear (and the page still) this long before he comes back. */
+const RETURN_MS = 400
+const MUTATION_THROTTLE_MS = 250
+/** While the page scrolls, what is under him is checked at most this often. */
+const REVIEW_GAP_MS = 80
+/** Text this close to a point counts as under it. */
+const TEXT_PAD = 6
+/** Where his body is inside the standing box (fractions of its width and height): the points that are checked. */
+const BODY_COLUMNS = [0.14, 0.34, 0.54, 0.74, 0.9]
+const BODY_ROWS = [0.05, 0.22, 0.4, 0.58, 0.76, 0.94]
+const BUTTON_POINTS = [0.04, 0.35, 0.65, 0.96]
+const SIDES = ['top', 'right', 'bottom', 'left'] as const
+/** The outline of his body inside the standing box, for buttons and links small enough to sit between those points. */
+const BODY_OUTLINE = { left: 0.12, right: 0.92, top: 0.03, bottom: 0.98 }
+/** Points checked for cards and panels under a suggestion (fractions of its width and height). */
+const BUBBLE_COLUMNS = [0.02, 0.2, 0.4, 0.6, 0.8, 0.98]
+const BUBBLE_ROWS = [0.03, 0.25, 0.5, 0.75, 0.97]
 
 type Point = { x: number; y: number }
+type Box = { left: number; top: number; right: number; bottom: number }
 
 const INTERACTIVE = [
   'input', 'textarea', 'select', 'button', 'a', 'label', 'summary', 'option', 'video', 'audio', '[contenteditable=""]', '[contenteditable="true"]',
   '[role="button"]', '[role="link"]', '[role="tab"]', '[role="menuitem"]', '[role="option"]', '[role="switch"]', '[role="checkbox"]', '[role="radio"]', '[role="slider"]',
 ].join(', ')
+/** Pictures, charts and fields: things to look at or fill in, even where there is no text. */
+const MEDIA = 'img, svg, canvas, video, iframe, picture, [role="img"], [role="progressbar"], [role="meter"]'
+/** Anything open over the page: a dialog, side sheet, the guided tour, a menu or a list of choices. */
+const LAYERS = '[role="dialog"], [role="alertdialog"], [aria-modal="true"], [role="menu"], [role="listbox"]'
 
 const tidy = (text?: string | null) => {
   const value = (text ?? '').replace(/\s+/g, ' ').trim()
   return value.length >= 3 && value.length <= 60 ? value : null
 }
+
+const ownPart = (node: Element | null) => Boolean(node?.closest('[data-biggie]'))
 
 /**
  * Name the section of the page that was tapped (a card's heading, a labelled region or a table caption),
@@ -64,7 +97,7 @@ function describeArea(target: EventTarget | null): string | null {
     const named = node.getAttribute('aria-label')
     if (named && /^(SECTION|ARTICLE|ASIDE|FIGURE|TABLE|FORM)$/.test(node.tagName)) return tidy(named)
     if (node.matches('section, article, figure, table, .surface')) {
-      const text = tidy(node.querySelector('h2, h3, h4, caption, legend, .eyebrow')?.textContent)
+      const text = tidy(node.querySelector('h2, h3, h4, caption, legend')?.textContent)
       if (text) return text
     }
   }
@@ -79,20 +112,104 @@ function mainContentPoint(): Point {
   return { x: rect.left + rect.width * 0.42, y: Math.max(rect.top + 80, window.innerHeight * 0.32) }
 }
 
-/** Width of the fixed sidebar on large screens (on smaller ones it slides over the page instead). */
-function sidebarWidth(): number {
-  if (window.innerWidth < DESKTOP_MIN) return 0
-  const root = document.querySelector('.app-shell-root')
-  const value = root ? Number.parseFloat(window.getComputedStyle(root).getPropertyValue('--sidebar-w')) : Number.NaN
-  return Number.isFinite(value) ? value : 0
+/** Is something open on top of the page: a dialog, side sheet, the guided tour, a menu or the phone menu? */
+function pageCovered(): boolean {
+  if (Array.from(document.querySelectorAll(LAYERS)).some((node) => !ownPart(node))) return true
+  return Boolean(document.querySelector('button[aria-label="Close navigation"]'))
 }
 
-/** Is something open on top of the page: a dialog, side sheet, the guided tour or the phone menu? */
-function pageCovered(): boolean {
-  const layers = Array.from(document.querySelectorAll('[role="dialog"], [role="alertdialog"], [aria-modal="true"]'))
-  if (layers.some((node) => !node.closest('[data-biggie]'))) return true
-  return Boolean(document.querySelector('.app-shell-root > button[aria-label="Close navigation"]'))
+/** Is a line of the element's own text at this point? */
+function textAt(element: Element, x: number, y: number): boolean {
+  const range = document.createRange()
+  for (const node of Array.from(element.childNodes)) {
+    if (node.nodeType !== Node.TEXT_NODE || !node.textContent?.trim()) continue
+    range.selectNodeContents(node)
+    for (const box of Array.from(range.getClientRects())) {
+      if (x >= box.left - TEXT_PAD && x <= box.right + TEXT_PAD && y >= box.top - TEXT_PAD && y <= box.bottom + TEXT_PAD) return true
+    }
+  }
+  return false
 }
+
+/** A colour with nothing to show: `transparent`, or a colour whose alpha is zero. */
+function seeThrough(color: string): boolean {
+  if (!color || color === 'transparent') return true
+  const legacy = /^rgba\([^,]+,[^,]+,[^,]+,\s*([\d.]+)\s*\)$/.exec(color)
+  if (legacy) return Number(legacy[1]) === 0
+  const modern = /\/\s*([\d.]+)%?\s*\)$/.exec(color)
+  return modern ? Number(modern[1]) === 0 : false
+}
+
+/** Is the element, or anything it sits in on the page, a card, panel, row or line (it paints a background or a border)? */
+function onSurface(element: Element, main: Element): boolean {
+  for (let node: Element | null = element; node && node !== main; node = node.parentElement) {
+    const style = window.getComputedStyle(node)
+    if (!seeThrough(style.backgroundColor) || style.backgroundImage !== 'none') return true
+    if (SIDES.some((side) => Number.parseFloat(style.getPropertyValue(`border-${side}-width`)) > 0 && !seeThrough(style.getPropertyValue(`border-${side}-color`)))) return true
+  }
+  return false
+}
+
+/**
+ * Is there anything of the page at this point: a control, text, a chart or picture, or a card or panel
+ * (even its empty corner)? Only the page's own empty background is free. Biggie's own parts do not count.
+ */
+function somethingAt(x: number, y: number): boolean {
+  if (x < 0 || y < 0 || x >= window.innerWidth || y >= window.innerHeight) return false
+  const element = document.elementsFromPoint(x, y).find((node) => !ownPart(node))
+  if (!element) return false
+  const main = document.getElementById('main-content')
+  // The main area's empty margins, and the app shell around it.
+  if (element === document.documentElement || (main && element.contains(main))) return false
+  // Outside the page: a toast, the bottom menu or another floating panel.
+  if (!main || !main.contains(element)) return true
+  if (element.closest(INTERACTIVE) || element.closest(MEDIA)) return true
+  if (window.getComputedStyle(element).cursor === 'pointer') return true
+  return textAt(element, x, y) || onSurface(element, main)
+}
+
+function anythingUnder(box: Box, columns: number[], rows: number[]): boolean {
+  const width = box.right - box.left
+  const height = box.bottom - box.top
+  return rows.some((row) => columns.some((column) => somethingAt(box.left + width * column, box.top + height * row)))
+}
+
+/** Would this part of the screen hide a button, link or field? */
+function controlsUnder(box: Box): boolean {
+  for (const node of Array.from(document.querySelectorAll(INTERACTIVE))) {
+    if (ownPart(node)) continue
+    const rect = node.getBoundingClientRect()
+    if (rect.width < 1 || rect.height < 1) continue
+    if (rect.right <= box.left - 4 || rect.left >= box.right + 4 || rect.bottom <= box.top - 4 || rect.top >= box.bottom + 4) continue
+    // Hidden controls (in a closed panel, or see-through) do not count, where the browser can tell.
+    if (typeof node.checkVisibility !== 'function' || node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return true
+  }
+  return false
+}
+
+/** Would this part of the screen hide a line of the page's text? Checked line by line, not at a few points. */
+function textUnder(box: Box): boolean {
+  const root = document.getElementById('main-content') ?? document.body
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+  const range = document.createRange()
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const parent = node.parentElement
+    if (!parent || !node.textContent?.trim() || ownPart(parent)) continue
+    range.selectNodeContents(node)
+    for (const rect of Array.from(range.getClientRects())) {
+      if (rect.right <= box.left - TEXT_PAD || rect.left >= box.right + TEXT_PAD || rect.bottom <= box.top - TEXT_PAD || rect.top >= box.bottom + TEXT_PAD) continue
+      if (typeof parent.checkVisibility !== 'function' || parent.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return true
+    }
+  }
+  return false
+}
+
+/** Would a suggestion here cover anything of the page: a card or panel, a control, or a line of text? */
+function pageUnder(box: Box): boolean {
+  return anythingUnder(box, BUBBLE_COLUMNS, BUBBLE_ROWS) || controlsUnder(box) || textUnder(box)
+}
+
+const boxOf = (rect: DOMRect): Box => ({ left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom })
 
 function readStorage(storage: 'local' | 'session', key: string): string | null {
   try {
@@ -119,33 +236,27 @@ function readSeen(): string[] {
   }
 }
 
-interface DragState {
-  pointerId: number
-  startX: number
-  startY: number
-  grabX: number
-  grabY: number
-  restTop: number
-  moved: boolean
-}
-
 /**
- * Biggie, SENTRAVA's on-screen safety assistant. On large screens the 3D model stands in the bottom corner:
- * he powers up when the app opens, follows your cursor with his eyes and turns to look wherever you tap or
- * click. He speaks up by himself at most once a session (a greeting, or a question about the page), and
- * that suggestion closes on its own after a few seconds or when you change page. He can be dragged along
- * the bottom of the screen, clicked to open the chat, and silenced for a day with “Quiet today”. On phones
- * and tablets he is a small round button that opens the chat. He steps aside while a dialog, side sheet or
- * the phone menu is open, and on the gate scanner and worker sign-up pages.
+ * Biggie, SENTRAVA's site safety assistant, in the bottom corner of the screen. On large screens the robot
+ * stands there and turns to look wherever the person taps or clicks; on phones and tablets he is a small
+ * button. Either one opens the chat.
+ *
+ * He never stands on anything the person needs: whenever a button, text, a chart or a card is under him
+ * (as the page scrolls, or as it changes), he fades out of sight, and he comes back once the corner is
+ * clear and the page is still. He also steps away while a dialog, side sheet, menu or the phone menu is
+ * open, and on the gate scanner and worker sign-up pages. While he is out of sight the 3D model does not
+ * draw at all, and it is not even fetched until he has first been in view.
+ *
+ * At most once a session he offers a suggestion of his own (a greeting, a question about the page or the
+ * section tapped, or one from the site's figures). It is shown only where it covers nothing of the page (no
+ * button, text, chart or card), closes after a few seconds, when the page changes or when the person clicks
+ * elsewhere, and "Quiet today" stops them for a day.
  */
 export function BiggieCompanion({ hidden = false }: { hidden?: boolean }) {
   const { openAI, navigate, projectId, aiFocus, context, activeNav } = useApp()
-  const chatMood = useBiggieMood()
   const desktop = useMediaQuery(`(min-width: ${DESKTOP_MIN}px)`)
   const reducedMotion = useMediaQuery('(prefers-reduced-motion: reduce)')
   const off = hidden || HIDDEN_ON.has(activeNav)
-  const width = STAGE_WIDTH
-  const height = STAGE_HEIGHT
 
   const dashboardQuery = useQuery({
     queryKey: ['dashboard', projectId],
@@ -154,263 +265,324 @@ export function BiggieCompanion({ hidden = false }: { hidden?: boolean }) {
     enabled: !off && desktop,
   })
   const stats = dashboardQuery.data?.stats
-  const name = context?.user?.name ?? context?.name ?? null
+  // Greet by name only someone who signed in: without sign-in the local account is called "Local admin".
+  const name = context?.authMode === 'session' ? (context.user?.name ?? context.name ?? null) : null
   const focusLabel = aiFocus?.label ?? null
 
-  const [localMood, setLocalMood] = useState<BiggieMood>('idle')
-  const [pointDir, setPointDir] = useState<-1 | 0 | 1>(0)
+  const [mood, setMood] = useState<BiggieMood>('idle')
+  const [pointSide, setPointSide] = useState<-1 | 1>(-1)
   const [focusPoint, setFocusPoint] = useState<Point | null>(null)
-  const [dragging, setDragging] = useState(false)
-  const [hovered, setHovered] = useState(false)
   const [tip, setTip] = useState<BiggieTip | null>(null)
-  const [typed, setTyped] = useState(0)
-  const [bubbleLeft, setBubbleLeft] = useState(0)
+  const [bubbleAt, setBubbleAt] = useState<{ left: number; top: number } | null>(null)
+  const [bubbleWide, setBubbleWide] = useState(true)
   const [muted, setMuted] = useState(() => Number(readStorage('local', MUTE_KEY) ?? 0) > Date.now())
-  const [ready, setReady] = useState(false)
-  // Something (a dialog, side sheet, tour or the phone menu) is open over the page.
+  // Out of the way because something is under him. He starts that way, so he never shows over the page
+  // before it has been checked.
+  const [tucked, setTucked] = useState(true)
+  // Something (a dialog, side sheet, menu, the tour or the phone menu) is open over the page.
   const [covered, setCovered] = useState(false)
-  // Switching between the standing figure, the avatar button and nothing unmounts the 3D view; the
-  // standing figure then waits for its new first frame again.
-  const view = off ? 'off' : desktop ? 'stage' : 'avatar'
-  const [shownView, setShownView] = useState(view)
-  if (view !== shownView) {
-    setShownView(view)
-    setReady(false)
+  // Switching between the standing figure, the phone button and nothing: the new one starts out of sight too.
+  const variant = off ? 'off' : desktop ? 'stage' : 'button'
+  const [placedVariant, setPlacedVariant] = useState(variant)
+  if (placedVariant !== variant) {
+    setPlacedVariant(variant)
+    setTucked(true)
   }
+  const shown = !off && !tucked && !covered
+  // The 3D model (and three.js) is fetched only once he has actually been in view; until then, and on pages
+  // where the corner is never clear, he costs nothing.
+  const [awake, setAwake] = useState(false)
+  if (shown && !awake) setAwake(true)
 
-  const containerRef = useRef<HTMLElement>(null)
-  const bubbleHoverRef = useRef(false)
+  const asideRef = useRef<HTMLElement>(null)
+  const bubbleRef = useRef<HTMLElement>(null)
   const tipRef = useRef<BiggieTip | null>(null)
-  const hoverRef = useRef(false)
-  const chatActiveRef = useRef(false)
+  const tuckedRef = useRef(true)
   const coveredRef = useRef(false)
+  const bubbleHoverRef = useRef(false)
   const motion = useRef({
-    x: 0, dy: 0, fromRight: 12, busy: false, actionTimer: 0, lookTimer: 0, shown: 0, placed: false, lastAreaAt: 0,
-    seen: new Set<string>(), drag: null as DragState | null, suppressClick: false, autoShown: false,
-    reposition: null as (() => void) | null,
+    talkTimer: 0, lookTimer: 0, lastAreaAt: 0, lastScrollAt: 0, freeSince: 0, autoShown: false, greeted: false,
+    seen: new Set<string>(readSeen()),
+    /** The suggestion being placed: where it points, and whether nobody asked for it. */
+    offer: null as { focus: Point | null; auto: boolean } | null,
   })
 
-  const chatActive = chatMood !== 'idle' && chatMood !== 'blink'
-  // Suggestions are built when Biggie is about to speak, from the latest numbers.
-  const tipInputs = useRef({ stats, focusLabel, name, activeNav })
-  useEffect(() => { tipInputs.current = { stats, focusLabel, name, activeNav } }, [stats, focusLabel, name, activeNav])
+  // Suggestions are built when Biggie is about to speak, from the latest figures.
+  const tipInputs = useRef({ stats, focusLabel, name, activeNav, desktop })
+  useEffect(() => { tipInputs.current = { stats, focusLabel, name, activeNav, desktop } }, [stats, focusLabel, name, activeNav, desktop])
   useEffect(() => { tipRef.current = tip }, [tip])
-  useEffect(() => { chatActiveRef.current = chatActive }, [chatActive])
-
-  /** Keep Biggie on screen and clear of the sidebar. */
-  const clampX = useCallback((x: number) => {
-    const max = Math.max(EDGE, window.innerWidth - width - EDGE)
-    const min = Math.min(max, EDGE + sidebarWidth())
-    return Math.min(max, Math.max(min, x))
-  }, [width])
-
-  const place = useCallback(() => {
-    const node = containerRef.current
-    if (node) node.style.transform = `translate3d(${Math.round(motion.current.x)}px, ${Math.round(motion.current.dy)}px, 0)`
-  }, [])
-
-  // His place is kept as a distance from the right edge, so he returns to it when the window grows again.
-  const savePosition = useCallback(() => {
-    const state = motion.current
-    state.fromRight = Math.max(0, Math.round(window.innerWidth - state.x - width))
-    writeStorage('local', POSITION_KEY, String(state.fromRight))
-  }, [width])
-
-  /** Play a mood for a while, then settle back to idle. */
-  const act = useCallback((mood: BiggieMood, ms = BIGGIE_ACTION_MS[mood] ?? 2400) => {
-    const state = motion.current
-    window.clearTimeout(state.actionTimer)
-    state.busy = true
-    setLocalMood(mood)
-    state.actionTimer = window.setTimeout(() => {
-      state.busy = false
-      setLocalMood('idle')
-    }, ms)
-  }, [])
 
   /** Turn to look at a point on the page; `holdMs` 0 keeps looking until told otherwise. */
   const lookAt = useCallback((point: Point | null, holdMs = LOOK_MS) => {
     const state = motion.current
     window.clearTimeout(state.lookTimer)
     setFocusPoint(point)
-    if (point) {
-      const center = state.x + width / 2
-      setPointDir(point.x < center ? -1 : 1)
-      if (holdMs > 0) state.lookTimer = window.setTimeout(() => setFocusPoint(null), holdMs)
-    }
-  }, [width])
+    if (!point) return
+    const box = asideRef.current?.getBoundingClientRect()
+    if (box) setPointSide(point.x < box.left + box.width / 2 ? -1 : 1)
+    if (holdMs > 0) state.lookTimer = window.setTimeout(() => setFocusPoint(null), holdMs)
+  }, [])
 
   const pageInfo = useCallback((): PageInfo => {
     const nav = getNav(tipInputs.current.activeNav)
     return { key: nav.key, label: nav.label, kind: nav.kind, group: nav.group }
   }, [])
 
-  // Start where the person last left Biggie (bottom-right the first time). Whenever the window or the
-  // sidebar changes size, work his spot out again from that distance to the right edge.
-  useLayoutEffect(() => {
-    if (off || !desktop) return
-    const state = motion.current
-    if (!state.placed) {
-      const stored = readStorage('local', POSITION_KEY)
-      if (stored !== null && Number.isFinite(Number(stored))) state.fromRight = Math.max(0, Number(stored))
-      state.seen = new Set(readSeen())
-      state.placed = true
-    }
-    const reposition = () => {
-      if (state.drag) return
-      state.x = clampX(window.innerWidth - width - state.fromRight)
-      place()
-    }
-    reposition()
-    state.reposition = reposition
-    window.addEventListener('resize', reposition)
-    return () => {
-      window.removeEventListener('resize', reposition)
-      if (state.reposition === reposition) state.reposition = null
-    }
-  }, [off, desktop, clampX, place, width])
-
   const closeTip = useCallback(() => {
-    setTip(null)
-    bubbleHoverRef.current = false
     const state = motion.current
-    window.clearTimeout(state.actionTimer)
-    state.busy = false
-    setLocalMood('idle')
+    state.offer = null
+    bubbleHoverRef.current = false
+    setTip(null)
+    setBubbleAt(null)
+    window.clearTimeout(state.talkTimer)
+    setMood('idle')
     window.clearTimeout(state.lookTimer)
     state.lookTimer = window.setTimeout(() => setFocusPoint(null), 250)
   }, [])
 
-  /** Speak up with a suggestion; `focus` is the spot it is about, which Biggie turns to and points at. */
-  const showTip = useCallback((next: BiggieTip, focus: Point | null = null) => {
+  /** May Biggie start a suggestion now? */
+  const canSpeak = useCallback(() => (
+    tipInputs.current.desktop && !tipRef.current && !document.hidden && !tuckedRef.current && !coveredRef.current
+    && Number(readStorage('local', MUTE_KEY) ?? 0) <= Date.now() && !pageCovered()
+  ), [])
+
+  /** Offer a suggestion; `focus` is the spot it is about, which he turns to and points at. */
+  const offerTip = useCallback((next: BiggieTip, focus: Point | null, auto: boolean) => {
+    if (!canSpeak()) return
     const state = motion.current
-    state.shown += 1
-    state.seen.add(next.id)
-    writeStorage('session', SEEN_KEY, JSON.stringify([...state.seen]))
-    const bubbleWidth = Math.min(BUBBLE_WIDTH, window.innerWidth - EDGE * 2)
-    const onRightHalf = state.x + width / 2 > window.innerWidth / 2
-    const preferred = onRightHalf ? width * 0.66 - bubbleWidth : width * 0.34
-    const minLeft = EDGE - state.x
-    const maxLeft = window.innerWidth - EDGE - bubbleWidth - state.x
-    setBubbleLeft(Math.round(Math.min(maxLeft, Math.max(minLeft, preferred))))
-    setTyped(reducedMotion ? next.text.length : 0)
+    if (auto && (state.autoShown || readStorage('session', AUTO_KEY))) return
+    state.offer = { focus, auto }
+    setBubbleAt(null)
+    setBubbleWide(true)
     setTip(next)
-    window.clearTimeout(state.actionTimer)
-    state.busy = true
-    setLocalMood(reducedMotion ? next.mood : 'talk')
-    if (focus) lookAt(focus, 0)
-  }, [lookAt, reducedMotion, width])
+  }, [canSpeak])
 
-  // Long-lived listeners and one-shot timers read the latest callbacks and settings from here.
-  const latest = useRef({ act, showTip, closeTip, lookAt, pageInfo, muted, reducedMotion })
-  useEffect(() => { latest.current = { act, showTip, closeTip, lookAt, pageInfo, muted, reducedMotion } })
+  const askAboutPage = useCallback(() => {
+    const next = pageTip(pageInfo(), tipInputs.current.stats)
+    if (next && !motion.current.seen.has(next.id)) offerTip(next, next.mood === 'point' ? mainContentPoint() : null, true)
+  }, [offerTip, pageInfo])
 
-  /** May Biggie start a new suggestion now? (He can still be finishing a wave.) */
-  const canSpeak = () => {
+  // Long-lived listeners and one-shot timers read the latest callbacks from here.
+  const latest = useRef({ closeTip, lookAt, offerTip, askAboutPage, canSpeak, pageInfo })
+  useEffect(() => { latest.current = { closeTip, lookAt, offerTip, askAboutPage, canSpeak, pageInfo } })
+
+  // Place a new suggestion where it covers nothing of the page (no button, text, chart or card): wide and low
+  // beside him first, then narrow beside him or above his hard hat. If no spot is clear it is not shown.
+  useLayoutEffect(() => {
+    if (!tip || bubbleAt) return
     const state = motion.current
-    return !latest.current.muted && !tipRef.current && !chatActiveRef.current && !state.drag && !document.hidden
-      && !coveredRef.current && !pageCovered()
-  }
-
-  /** A suggestion nobody asked for: at most one a session, on large screens only, never over a dialog. */
-  const autoShow = (next: BiggieTip, focus: Point | null = null) => {
-    const state = motion.current
-    if (!canSpeak() || window.innerWidth < DESKTOP_MIN) return
-    if (state.autoShown || readStorage('session', AUTO_KEY)) return
-    state.autoShown = true
-    writeStorage('session', AUTO_KEY, '1')
-    latest.current.showTip(next, focus)
-  }
-
-  const askAboutPage = () => {
-    const next = pageTip(latest.current.pageInfo(), tipInputs.current.stats)
-    if (next && !motion.current.seen.has(next.id)) autoShow(next, next.mood === 'point' ? mainContentPoint() : null)
-  }
-
-  // Watch for anything opening over the page (dialogs and sheets are added to <body>; the phone menu's
-  // backdrop and the sidebar width live on the app shell), and step aside while it is open.
-  useEffect(() => {
-    if (off) return
-    const root = document.querySelector('.app-shell-root')
-    let frame = 0
-    const check = () => {
-      frame = 0
-      const next = pageCovered()
-      if (next !== coveredRef.current) {
-        coveredRef.current = next
-        setCovered(next)
-        if (next && tipRef.current) latest.current.closeTip()
+    const bubble = bubbleRef.current?.getBoundingClientRect()
+    const stage = asideRef.current?.getBoundingClientRect()
+    if (!bubble || !stage || !state.offer) {
+      setTip(null)
+      return
+    }
+    const viewWidth = document.documentElement.clientWidth
+    const viewHeight = window.innerHeight
+    const size = { width: bubble.width, height: bubble.height }
+    // Which layout was measured: the wide one is the wider of the two.
+    const wide = size.width > BUBBLE_WIDTH + 1
+    const beside = { left: stage.left + stage.width * 0.2 - EDGE - size.width, top: stage.bottom - size.height }
+    const above = { left: stage.right - size.width, top: stage.top + stage.height * 0.06 - EDGE - size.height }
+    const candidates = (wide ? [beside] : [beside, above])
+      .filter((spot) => spot.left >= EDGE && spot.top >= EDGE && spot.left + size.width <= viewWidth - EDGE && spot.top + size.height <= viewHeight - EDGE)
+    const asBox = (spot: { left: number; top: number }): Box => ({ left: spot.left, top: spot.top, right: spot.left + size.width, bottom: spot.top + size.height })
+    const clear = candidates.find((spot) => !pageUnder(asBox(spot)))
+    if (!clear) {
+      // Not clear wide and low: measure it narrow next. Not clear either way: say nothing.
+      if (wide) {
+        setBubbleWide(false)
+        return
       }
-      motion.current.reposition?.()
+      state.offer = null
+      setTip(null)
+      return
     }
-    const schedule = () => {
-      if (!frame) frame = window.requestAnimationFrame(check)
+    const { focus, auto } = state.offer
+    state.offer = null
+    state.seen.add(tip.id)
+    writeStorage('session', SEEN_KEY, JSON.stringify([...state.seen]))
+    if (auto) {
+      state.autoShown = true
+      writeStorage('session', AUTO_KEY, '1')
     }
-    const observer = new MutationObserver(schedule)
-    observer.observe(document.body, { childList: true })
-    if (root) observer.observe(root, { childList: true, attributes: true, attributeFilter: ['style'] })
-    schedule()
+    setBubbleAt({ left: Math.round(clear.left), top: Math.round(clear.top) })
+    window.clearTimeout(state.talkTimer)
+    const settled: BiggieMood = tip.mood === 'point' && focus ? 'point' : 'idle'
+    if (reducedMotion) {
+      setMood(settled)
+    } else {
+      setMood('talk')
+      state.talkTimer = window.setTimeout(() => setMood(settled), TALK_MS)
+    }
+    if (focus) lookAt(focus, 0)
+  }, [bubbleAt, bubbleWide, lookAt, reducedMotion, tip])
+
+  // Check what is under him whenever the page scrolls, changes or resizes, and whether anything is open over
+  // it. Something under him: he steps out of sight at once. Clear again: he waits until the page is still.
+  useEffect(() => {
+    const state = motion.current
+    tuckedRef.current = true
+    state.freeSince = 0
+    if (off) return
+    let frame = 0
+    let gapTimer = 0
+    let returnTimer = 0
+    let mutationTimer = 0
+    let lastMutationCheck = 0
+    let lastReview = 0
+
+    const review = () => {
+      frame = 0
+      lastReview = performance.now()
+      window.clearTimeout(returnTimer)
+      returnTimer = 0
+      const coveredNow = pageCovered()
+      if (coveredNow !== coveredRef.current) {
+        coveredRef.current = coveredNow
+        setCovered(coveredNow)
+      }
+      if (coveredNow) {
+        if (tipRef.current) latest.current.closeTip()
+        return
+      }
+      const stage = asideRef.current?.getBoundingClientRect()
+      if (!stage || stage.width < 1) return
+      const box = boxOf(stage)
+      const body = tipInputs.current.desktop
+        ? {
+            left: box.left + stage.width * BODY_OUTLINE.left, right: box.left + stage.width * BODY_OUTLINE.right,
+            top: box.top + stage.height * BODY_OUTLINE.top, bottom: box.top + stage.height * BODY_OUTLINE.bottom,
+          }
+        : box
+      // The points first (cheap); the full list of buttons and links only when those are all clear.
+      const busy = (tipInputs.current.desktop ? anythingUnder(box, BODY_COLUMNS, BODY_ROWS) : anythingUnder(box, BUTTON_POINTS, BUTTON_POINTS))
+        || controlsUnder(body)
+      const now = performance.now()
+      if (busy) {
+        state.freeSince = 0
+        if (!tuckedRef.current) {
+          tuckedRef.current = true
+          setTucked(true)
+        }
+        if (tipRef.current) latest.current.closeTip()
+        return
+      }
+      if (tuckedRef.current) {
+        if (!state.freeSince) state.freeSince = now
+        const wait = Math.max(RETURN_MS - (now - state.freeSince), RETURN_MS - (now - state.lastScrollAt))
+        if (wait > 0) {
+          returnTimer = window.setTimeout(review, wait + 20)
+          return
+        }
+        tuckedRef.current = false
+        setTucked(false)
+        return
+      }
+      // A suggestion that now covers part of the page (it scrolled or changed under it) closes.
+      const bubble = bubbleRef.current
+      if (tipRef.current && bubble && bubble.style.visibility !== 'hidden' && pageUnder(boxOf(bubble.getBoundingClientRect()))) {
+        latest.current.closeTip()
+      }
+    }
+    const soon = () => {
+      if (frame || gapTimer) return
+      const since = performance.now() - lastReview
+      if (since >= REVIEW_GAP_MS) {
+        frame = window.requestAnimationFrame(review)
+        return
+      }
+      gapTimer = window.setTimeout(() => {
+        gapTimer = 0
+        frame = window.requestAnimationFrame(review)
+      }, REVIEW_GAP_MS - since)
+    }
+    const onScroll = () => {
+      state.lastScrollAt = performance.now()
+      soon()
+    }
+    const onMutations = (records: MutationRecord[]) => {
+      const elsewhere = records.some((record) => {
+        const target = record.target instanceof Element ? record.target : record.target.parentElement
+        return !ownPart(target)
+      })
+      if (!elsewhere || mutationTimer) return
+      const wait = Math.max(0, MUTATION_THROTTLE_MS - (performance.now() - lastMutationCheck))
+      mutationTimer = window.setTimeout(() => {
+        mutationTimer = 0
+        lastMutationCheck = performance.now()
+        soon()
+      }, wait)
+    }
+    const observer = new MutationObserver(onMutations)
+    observer.observe(document.body, { childList: true, subtree: true, characterData: true })
+    window.addEventListener('scroll', onScroll, { capture: true, passive: true })
+    window.addEventListener('resize', soon)
+    soon()
     return () => {
       observer.disconnect()
+      window.removeEventListener('scroll', onScroll, { capture: true })
+      window.removeEventListener('resize', soon)
       window.cancelAnimationFrame(frame)
+      window.clearTimeout(gapTimer)
+      window.clearTimeout(returnTimer)
+      window.clearTimeout(mutationTimer)
     }
-  }, [off])
+  }, [off, desktop])
 
   // Suggestions are for large screens only: close one if the window shrinks.
   useEffect(() => {
     if (!desktop && tipRef.current) latest.current.closeTip()
   }, [desktop])
 
-  // Entrance: once the first frame is drawn Biggie powers up and waves, then greets you or asks about
-  // the page you are on (once a session, see autoShow).
+  // The first time he is in view this session: a greeting, or a question about the page if he has
+  // already greeted the person (see offerTip: at most one suggestion of his own a session).
   useEffect(() => {
-    if (off || !ready) return
-    const calm = latest.current.reducedMotion
-    const timers = [
-      window.setTimeout(() => latest.current.act(calm ? 'idle' : 'wave', 2200), calm ? 0 : 520),
-      window.setTimeout(() => {
-        if (!canSpeak()) return
-        const greeting = greetingTip(tipInputs.current.name)
-        if (!motion.current.seen.has(greeting.id)) autoShow(greeting)
-        else askAboutPage()
-      }, calm ? 600 : 1900),
-    ]
-    return () => timers.forEach((timer) => window.clearTimeout(timer))
-    // canSpeak, autoShow and askAboutPage only read refs, so they are not dependencies.
-  }, [off, ready])
+    if (!shown || !desktop || motion.current.greeted) return
+    const timer = window.setTimeout(() => {
+      const state = motion.current
+      if (state.greeted || !latest.current.canSpeak()) return
+      state.greeted = true
+      const greeting = greetingTip(tipInputs.current.name)
+      if (!state.seen.has(greeting.id)) latest.current.offerTip(greeting, null, true)
+      else latest.current.askAboutPage()
+    }, 1200)
+    return () => window.clearTimeout(timer)
+  }, [shown, desktop])
 
-  // A new page: any open suggestion was about the old page, so it closes. Biggie looks over at the new
-  // page (and may ask about it, if he has not spoken up yet this session).
+  // A new page: a suggestion about the old page closes. Biggie looks over at the new page, and may ask
+  // about it if he has not spoken up yet this session.
   const navRef = useRef(activeNav)
   useEffect(() => {
     if (navRef.current === activeNav) return
     navRef.current = activeNav
     if (tipRef.current) latest.current.closeTip()
-    if (off || !ready) return
+    if (off || !desktop) return
     const timers = [
       window.setTimeout(() => {
-        if (!motion.current.drag && !tipRef.current) latest.current.lookAt(mainContentPoint(), 1800)
+        if (!tuckedRef.current && !coveredRef.current && !tipRef.current) latest.current.lookAt(mainContentPoint(), 1800)
       }, 250),
       window.setTimeout(() => {
-        if (canSpeak()) askAboutPage()
+        if (latest.current.canSpeak()) latest.current.askAboutPage()
       }, 1100),
     ]
     return () => timers.forEach((timer) => window.clearTimeout(timer))
-    // canSpeak and askAboutPage only read refs, so they are not dependencies.
-  }, [activeNav, off, ready])
+  }, [activeNav, off, desktop])
 
-  // Touch or click anywhere: Biggie turns to look at the spot. A tap (not a scroll) on a named section of
-  // the page can also get a question about that section, if he has not spoken up yet this session.
+  // A tap or click anywhere: Biggie turns to look at the spot, and an open suggestion closes. A click on a
+  // named section of the page can bring a question about that section, if he has not spoken up yet.
   useEffect(() => {
     if (off || !desktop) return
-    const outside = (target: EventTarget | null) => !(target instanceof Element && target.closest('[data-biggie]'))
+    const outside = (target: EventTarget | null) => !(target instanceof Element && ownPart(target))
     const onPointerDown = (event: PointerEvent) => {
-      if (event.button > 0 || !outside(event.target) || motion.current.drag) return
-      latest.current.lookAt({ x: event.clientX, y: event.clientY }, tipRef.current ? 0 : LOOK_MS)
+      if (event.button > 0 || !outside(event.target)) return
+      if (tipRef.current) latest.current.closeTip()
+      if (tuckedRef.current || coveredRef.current) return
+      latest.current.lookAt({ x: event.clientX, y: event.clientY }, LOOK_MS)
     }
     const onClick = (event: MouseEvent) => {
       const state = motion.current
-      if (event.button > 0 || !outside(event.target) || latest.current.reducedMotion || !canSpeak()) return
+      if (event.button > 0 || !outside(event.target) || state.autoShown || !latest.current.canSpeak()) return
       const now = Date.now()
       if (now - state.lastAreaAt < AREA_COOLDOWN_MS) return
       const area = describeArea(event.target)
@@ -419,7 +591,7 @@ export function BiggieCompanion({ hidden = false }: { hidden?: boolean }) {
       if (state.seen.has(next.id)) return
       state.lastAreaAt = now
       const point = { x: event.clientX, y: event.clientY }
-      window.setTimeout(() => autoShow(next, point), 420)
+      window.setTimeout(() => latest.current.offerTip(next, point, true), 420)
     }
     window.addEventListener('pointerdown', onPointerDown, { capture: true, passive: true })
     window.addEventListener('click', onClick, { capture: true, passive: true })
@@ -427,7 +599,6 @@ export function BiggieCompanion({ hidden = false }: { hidden?: boolean }) {
       window.removeEventListener('pointerdown', onPointerDown, { capture: true })
       window.removeEventListener('click', onClick, { capture: true })
     }
-    // canSpeak and autoShow only read refs, so they are not dependencies.
   }, [off, desktop])
 
   // Keyboard users: Biggie glances at the field or control that receives focus.
@@ -435,7 +606,7 @@ export function BiggieCompanion({ hidden = false }: { hidden?: boolean }) {
     if (off || !desktop || reducedMotion) return
     const onFocusIn = (event: FocusEvent) => {
       const target = event.target
-      if (!(target instanceof HTMLElement) || target.closest('[data-biggie]') || tipRef.current) return
+      if (!(target instanceof HTMLElement) || ownPart(target) || tipRef.current || tuckedRef.current || coveredRef.current) return
       if (!target.matches(':focus-visible')) return
       const rect = target.getBoundingClientRect()
       if (rect.width < 2 || rect.height < 2) return
@@ -445,7 +616,7 @@ export function BiggieCompanion({ hidden = false }: { hidden?: boolean }) {
     return () => window.removeEventListener('focusin', onFocusIn)
   }, [off, desktop, reducedMotion])
 
-  // An insight from live numbers, preferring one about the page that is open, if Biggie has not spoken
+  // A suggestion from the site's figures, preferring one about the page that is open, if he has not spoken
   // up yet this session.
   useEffect(() => {
     if (off || !desktop || muted) return
@@ -453,36 +624,18 @@ export function BiggieCompanion({ hidden = false }: { hidden?: boolean }) {
     const tick = () => {
       if (motion.current.autoShown || readStorage('session', AUTO_KEY)) return
       timer = window.setTimeout(tick, INSIGHT_MIN_MS + Math.random() * INSIGHT_SPREAD_MS)
-      if (!canSpeak() || motion.current.busy) return
+      if (!latest.current.canSpeak()) return
       const inputs = tipInputs.current
       const next = pickTip(buildTips({ stats: inputs.stats, focusLabel: inputs.focusLabel }), motion.current.seen, inputs.activeNav)
-      if (next) autoShow(next, next.mood === 'point' ? mainContentPoint() : null)
+      if (next) latest.current.offerTip(next, next.mood === 'point' ? mainContentPoint() : null, true)
     }
     timer = window.setTimeout(tick, INSIGHT_FIRST_MS)
     return () => window.clearTimeout(timer)
-    // canSpeak and autoShow only read refs, so they are not dependencies.
   }, [off, desktop, muted])
-
-  // Typewriter: Biggie talks while the words appear, then holds the tip's pose (pointing at what it is about).
-  useEffect(() => {
-    if (!tip) return
-    if (typed < tip.text.length) {
-      const timer = window.setTimeout(() => setTyped((count) => Math.min(tip.text.length, count + 2)), 24)
-      return () => window.clearTimeout(timer)
-    }
-    const react = window.setTimeout(() => {
-      const state = motion.current
-      window.clearTimeout(state.actionTimer)
-      state.busy = true
-      setLocalMood(tip.mood === 'point' || tip.mood === 'think' ? tip.mood : 'idle')
-      if (tip.mood === 'wave') act('wave', 1800)
-    }, 120)
-    return () => window.clearTimeout(react)
-  }, [act, tip, typed])
 
   // A suggestion stays up for a while (longer while the pointer or focus is on it).
   useEffect(() => {
-    if (!tip || typed < tip.text.length) return
+    if (!tip || !bubbleAt) return
     let timer = 0
     const check = () => {
       if (bubbleHoverRef.current) timer = window.setTimeout(check, 4000)
@@ -490,7 +643,7 @@ export function BiggieCompanion({ hidden = false }: { hidden?: boolean }) {
     }
     timer = window.setTimeout(check, TIP_SHOW_MS)
     return () => window.clearTimeout(timer)
-  }, [closeTip, tip, typed])
+  }, [bubbleAt, closeTip, tip])
 
   useEffect(() => {
     if (!tip) return
@@ -503,26 +656,15 @@ export function BiggieCompanion({ hidden = false }: { hidden?: boolean }) {
 
   useEffect(() => () => {
     const state = motion.current
-    window.clearTimeout(state.actionTimer)
+    window.clearTimeout(state.talkTimer)
     window.clearTimeout(state.lookTimer)
-    state.busy = false
   }, [])
 
   const runAction = (action: TipAction) => {
     closeTip()
-    switch (action.kind) {
-      case 'ask':
-        openAI(action.value)
-        break
-      case 'chat':
-        openAI()
-        break
-      case 'navigate':
-        if (action.value) navigate(action.value)
-        break
-      default:
-        break
-    }
+    if (action.kind === 'ask') openAI(action.value)
+    else if (action.kind === 'chat') openAI()
+    else if (action.kind === 'navigate' && action.value) navigate(action.value)
   }
 
   const muteTips = () => {
@@ -531,245 +673,154 @@ export function BiggieCompanion({ hidden = false }: { hidden?: boolean }) {
     closeTip()
   }
 
-  // ----- Drag along the bottom of the screen -----
-  const onPointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
-    if (event.button !== 0) return
-    const node = containerRef.current
-    if (!node) return
-    const rect = node.getBoundingClientRect()
-    motion.current.drag = {
-      pointerId: event.pointerId, startX: event.clientX, startY: event.clientY,
-      grabX: event.clientX - rect.left, grabY: event.clientY - rect.top, restTop: rect.top - motion.current.dy, moved: false,
-    }
-    event.currentTarget.setPointerCapture(event.pointerId)
-  }
-
-  const onPointerMove = (event: ReactPointerEvent<HTMLButtonElement>) => {
-    const state = motion.current
-    const drag = state.drag
-    if (!drag || drag.pointerId !== event.pointerId) return
-    if (!drag.moved) {
-      if (Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 6) return
-      drag.moved = true
-      window.clearTimeout(state.actionTimer)
-      state.busy = true
-      setDragging(true)
-      setLocalMood('idle')
-      setFocusPoint(null)
-      closeTip()
-      state.busy = true
-    }
-    state.x = clampX(event.clientX - drag.grabX)
-    state.dy = Math.min(0, Math.max(-drag.restTop, event.clientY - drag.grabY - drag.restTop))
-    place()
-  }
-
-  const drop = () => {
-    const state = motion.current
-    const node = containerRef.current
-    setDragging(false)
-    const settle = () => {
-      if (node) node.style.transition = ''
-      savePosition()
-      state.busy = false
-      setLocalMood('idle')
-    }
-    if (!node || reducedMotion || state.dy > -4) {
-      state.dy = 0
-      place()
-      settle()
-      return
-    }
-    // Set back down on the floor smoothly.
-    const duration = Math.round(Math.min(520, 200 + Math.sqrt(-state.dy) * 14))
-    node.style.transition = `transform ${duration}ms cubic-bezier(0.3, 0.7, 0.4, 1)`
-    state.dy = 0
-    place()
-    window.setTimeout(settle, duration)
-  }
-
-  const onPointerUp = (event: ReactPointerEvent<HTMLButtonElement>) => {
-    const state = motion.current
-    const drag = state.drag
-    if (!drag || drag.pointerId !== event.pointerId) return
-    state.drag = null
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId)
-    if (!drag.moved) return
-    state.suppressClick = true
-    drop()
-  }
-
-  const onClick = () => {
-    const state = motion.current
-    if (state.suppressClick) {
-      state.suppressClick = false
-      return
-    }
+  const openChat = () => {
     closeTip()
-    act('listen', 1400)
     openAI()
-  }
-
-  const setHover = (value: boolean) => {
-    hoverRef.current = value
-    setHovered(value)
-    const state = motion.current
-    if (value && !state.busy && !state.drag && !tipRef.current && !reducedMotion) act('wave', 1600)
   }
 
   if (off) return null
 
-  const shownMood: BiggieMood = chatActive ? chatMood : localMood
-
-  // Phones and tablets: a small round button in the corner, above the bottom navigation.
+  // Phones and tablets: a small button in the corner, above the bottom menu.
   if (!desktop) {
     return (
       <aside
-        key="avatar"
+        ref={asideRef}
         data-biggie=""
-        aria-label="Biggie, your AI safety companion"
-        aria-hidden={covered || undefined}
-        className={cn(
-          'fixed bottom-[calc(env(safe-area-inset-bottom)+66px)] right-3 z-40 transition-opacity duration-200',
-          covered && 'pointer-events-none invisible opacity-0',
-        )}
+        aria-label="Biggie"
+        aria-hidden={!shown || undefined}
+        inert={!shown}
+        className="pointer-events-none fixed bottom-[calc(env(safe-area-inset-bottom)+68px)] right-3 z-40"
+        style={{ width: BUTTON_SIZE, height: BUTTON_SIZE }}
       >
-        <button
-          type="button"
-          onClick={() => openAI()}
-          aria-label="Ask Biggie"
-          title="Ask Biggie"
-          className="grid size-12 place-items-center overflow-hidden rounded-full border border-gold-bright/50 bg-[radial-gradient(circle_at_50%_28%,#FFFFFF_0%,#E9E8F8_58%,#CFE0F7_100%)] shadow-pop outline-none transition-transform active:scale-95 focus-visible:ring-2 focus-visible:ring-gold-bright focus-visible:ring-offset-2 focus-visible:ring-offset-canvas"
+        <div
+          className={cn(
+            'size-full transition-[opacity,visibility] duration-150 ease-out motion-reduce:transition-none',
+            shown ? 'visible opacity-100' : 'invisible opacity-0',
+          )}
         >
-          <Biggie3D size={44} view="bust" mood={shownMood} lookAtPointer="none" paused={covered} className="pointer-events-none" label="Biggie" />
-        </button>
+          <button
+            type="button"
+            onClick={openChat}
+            aria-label="Ask Biggie"
+            title="Ask Biggie"
+            className="pointer-events-auto relative grid size-12 cursor-pointer place-items-center overflow-hidden rounded-xl border border-line bg-surface shadow-pop hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+          >
+            <BiggieBadge size={BUTTON_SIZE - 6} view="bust" />
+          </button>
+        </div>
       </aside>
     )
   }
 
-  const bubbleWidth = typeof window === 'undefined' ? BUBBLE_WIDTH : Math.min(BUBBLE_WIDTH, window.innerWidth - EDGE * 2)
-  const tailLeft = Math.min(bubbleWidth - 22, Math.max(14, width / 2 - bubbleLeft - 8))
-  const typing = tip ? typed < tip.text.length : false
-  const choices = tip ? tip.actions.filter((action) => action.kind !== 'dismiss') : []
+  const choices = tip ? tip.actions.filter((action) => action.kind !== 'dismiss').slice(0, 3) : []
   const dismiss = tip?.actions.find((action) => action.kind === 'dismiss')
+  const wantedWidth = bubbleWide ? WIDE_BUBBLE_WIDTH : BUBBLE_WIDTH
+  const bubbleWidth = typeof window === 'undefined' ? wantedWidth : Math.min(wantedWidth, document.documentElement.clientWidth - EDGE * 2)
+  const notNowButton = (
+    <Button variant="ghost" size="md" onClick={closeTip} className={cn('px-2', !bubbleWide && '-ml-2')}>
+      {dismiss?.label ?? 'Not now'}
+    </Button>
+  )
+  const quietButton = (
+    <Button variant="ghost" size="md" onClick={muteTips} icon={<BellOff size={16} aria-hidden="true" />} className={cn('px-2', !bubbleWide && '-mr-2')}>
+      Quiet today
+    </Button>
+  )
 
   return (
-    <aside
-      key="stage"
-      ref={containerRef}
-      data-biggie=""
-      aria-label="Biggie, your AI safety companion"
-      aria-hidden={covered || undefined}
-      className={cn('pointer-events-none fixed bottom-2 left-0 z-40 transition-opacity duration-200', covered && 'invisible opacity-0')}
-      style={{ width, height }}
-    >
-      <div className={cn('h-full w-full', ready ? (reducedMotion ? '' : 'biggie-enter') : 'opacity-0')}>
-        <Biggie3D
-          view="stage"
-          width={width}
-          height={height}
-          mood={shownMood}
-          heading={0}
-          travel={pointDir}
-          focusPoint={dragging || chatActive ? null : focusPoint}
-          lookAtPointer="window"
-          paused={covered}
-          onReady={() => setReady(true)}
-          className="biggie-outline pointer-events-none"
-          label="Biggie, SENTRAVA’s 3D safety assistant"
-        />
-      </div>
-
-      <button
-        type="button"
-        aria-label="Open Biggie chat (you can also drag Biggie along the bottom of the screen)"
-        title="Ask Biggie — or drag to move"
-        onClick={onClick}
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={onPointerUp}
-        onPointerCancel={onPointerUp}
-        onMouseEnter={() => setHover(true)}
-        onMouseLeave={() => setHover(false)}
-        onFocus={() => setHover(true)}
-        onBlur={() => setHover(false)}
-        className={cn(
-          'pointer-events-auto absolute left-[22%] top-[6%] h-[90%] w-[56%] touch-none rounded-[42%] outline-none',
-          'focus-visible:ring-2 focus-visible:ring-gold-bright focus-visible:ring-offset-2 focus-visible:ring-offset-canvas',
-          dragging ? 'cursor-grabbing' : 'cursor-grab',
-        )}
-      />
-
-      {hovered && !tip && !dragging && (
-        <div className="pointer-events-none absolute -top-7 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full border border-gold-bright/45 bg-surface/95 px-2.5 py-1 text-[10.5px] font-bold text-ink shadow-pop backdrop-blur" style={{ animation: 'fade-in .18s ease-out' }}>
-          Ask Biggie · drag to move
+    <>
+      <aside
+        ref={asideRef}
+        data-biggie=""
+        aria-label="Biggie, site safety assistant"
+        aria-hidden={!shown || undefined}
+        inert={!shown}
+        className="pointer-events-none fixed bottom-2 right-3 z-40"
+        style={{ width: STAGE_WIDTH, height: STAGE_HEIGHT }}
+      >
+        <div
+          className={cn(
+            'relative size-full transition-[opacity,visibility] duration-150 ease-out motion-reduce:transition-none',
+            shown ? 'visible opacity-100' : 'invisible opacity-0',
+          )}
+        >
+          <Biggie3D
+            view="stage"
+            width={STAGE_WIDTH}
+            height={STAGE_HEIGHT}
+            mood={mood}
+            focusPoint={focusPoint}
+            pointSide={pointSide}
+            paused={!shown}
+            live={awake}
+            className="pointer-events-none"
+            label="Biggie"
+          />
+          <button
+            type="button"
+            onClick={openChat}
+            aria-label="Ask Biggie"
+            title="Ask Biggie"
+            className="pointer-events-auto absolute left-[20%] top-[8%] h-[88%] w-[60%] cursor-pointer rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+          />
         </div>
-      )}
+      </aside>
 
       {tip && (
-        <div
-          role="dialog"
-          aria-label={`Biggie: ${tip.title ?? 'suggestion'}`}
-          className="pointer-events-auto absolute bottom-[93%] rounded-2xl border border-gold-bright/50 bg-surface/97 p-3 text-left shadow-[0_22px_48px_-18px_rgba(19,33,58,.55)] backdrop-blur-md"
-          style={{ left: bubbleLeft, width: bubbleWidth, animation: 'rise .22s cubic-bezier(.2,.7,.2,1)' }}
+        <section
+          ref={bubbleRef}
+          data-biggie=""
+          aria-label="Suggestion from Biggie"
+          className="fixed z-40 rounded-lg border border-line bg-surface p-3 text-left shadow-pop"
+          style={bubbleAt ? { left: bubbleAt.left, top: bubbleAt.top, width: bubbleWidth } : { left: 0, top: 0, width: bubbleWidth, visibility: 'hidden' }}
           onMouseEnter={() => { bubbleHoverRef.current = true }}
           onMouseLeave={() => { bubbleHoverRef.current = false }}
           onFocus={() => { bubbleHoverRef.current = true }}
           onBlur={() => { bubbleHoverRef.current = false }}
         >
-          <div className="flex items-center gap-1.5">
-            <Sparkles size={12} className="shrink-0 text-gold" aria-hidden="true" />
-            <span className="shrink-0 text-[9px] font-extrabold uppercase tracking-[0.16em] text-gold">Biggie</span>
-            {tip.title && (
-              <>
-                <span className="text-[9px] text-ink-3" aria-hidden="true">·</span>
-                <span className="min-w-0 truncate text-[10px] font-bold text-ink-2">{tip.title}</span>
-              </>
+          <div className={cn('flex gap-2', bubbleWide ? 'items-center' : 'items-start')}>
+            <div className={cn('min-w-0 flex-1', bubbleWide ? 'flex items-baseline gap-2' : 'pt-1')}>
+              <p className="shrink-0 text-meta text-ink-2">Biggie</p>
+              {tip.title && <p className="min-w-0 truncate text-label font-semibold text-ink">{tip.title}</p>}
+            </div>
+            {bubbleWide ? (
+              <div className="-my-1 -mr-1 flex shrink-0 items-center">
+                {quietButton}
+                {notNowButton}
+              </div>
+            ) : (
+              <IconButton label="Close suggestion" onClick={closeTip} className="-mr-1.5 -mt-1.5">
+                <X size={16} aria-hidden="true" />
+              </IconButton>
             )}
-            <button type="button" onClick={closeTip} aria-label="Close suggestion" className="ml-auto grid size-6 shrink-0 place-items-center rounded-full text-ink-3 transition-colors hover:bg-surface-2 hover:text-ink">
-              <X size={13} />
-            </button>
           </div>
-          <p className="mt-1 min-h-[2.6em] text-[12.5px] font-semibold leading-snug text-ink" aria-hidden="true">
-            {tip.text.slice(0, typed)}
-            {typing && <span className="ml-0.5 inline-block h-3 w-1.5 translate-y-0.5 animate-pulse rounded-sm bg-gold-bright" />}
-          </p>
-          <p className="sr-only" aria-live="polite">{tip.text}</p>
-          {choices.length > 0 && !typing && (
-            <div className="mt-2 space-y-1" style={{ animation: reducedMotion ? undefined : 'fade-up .2s ease-out' }}>
-              {choices.map((action) => {
-                const Icon = action.icon ?? Sparkles
-                return (
-                  <button
-                    key={action.label}
-                    type="button"
-                    onClick={() => runAction(action)}
-                    className="group flex w-full items-center gap-2 rounded-xl border border-line bg-surface-2/70 px-2 py-1.5 text-left transition-colors hover:border-gold-bright/50 hover:bg-gold-soft focus-visible:border-gold-bright focus-visible:outline-none"
-                  >
-                    <span className="grid size-6 shrink-0 place-items-center rounded-lg bg-gold-soft text-gold" aria-hidden="true"><Icon size={13} /></span>
-                    <span className="min-w-0 flex-1 truncate text-[11.5px] font-bold text-ink-2 group-hover:text-ink">{action.label}</span>
-                    <ChevronRight size={13} className="shrink-0 text-ink-3 group-hover:text-gold" aria-hidden="true" />
-                  </button>
-                )
-              })}
+          <p className="mt-1 text-ui text-ink" aria-live="polite">{tip.text}</p>
+          {choices.length > 0 && (
+            <div className={cn('mt-3 gap-1.5', bubbleWide ? 'flex flex-wrap' : 'grid')}>
+              {choices.map((action) => (
+                <button
+                  key={action.label}
+                  type="button"
+                  onClick={() => runAction(action)}
+                  className={cn(
+                    'flex min-h-10 cursor-pointer items-center gap-2 rounded-md border border-line bg-surface px-3 py-2 text-left text-label font-semibold text-ink hover:border-line-strong hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
+                    bubbleWide ? 'w-auto' : 'w-full',
+                  )}
+                >
+                  <span className="min-w-0 flex-1">{action.label}</span>
+                  <ChevronRight size={16} className="shrink-0 text-ink-3" aria-hidden="true" />
+                </button>
+              ))}
             </div>
           )}
-          <div className="mt-2 flex items-center justify-between gap-2">
-            <button type="button" onClick={closeTip} className="rounded-full px-1.5 py-0.5 text-[10.5px] font-semibold text-ink-3 transition-colors hover:text-ink-2">
-              {dismiss?.label ?? 'Not now'}
-            </button>
-            <button type="button" onClick={muteTips} className="inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-semibold text-ink-3 transition-colors hover:text-ink-2">
-              <BellOff size={11} aria-hidden="true" />
-              Quiet today
-            </button>
-          </div>
-          <span
-            aria-hidden="true"
-            className="absolute -bottom-[7px] size-3.5 rotate-45 border-b border-r border-gold-bright/50 bg-surface"
-            style={{ left: tailLeft }}
-          />
-        </div>
+          {!bubbleWide && (
+            <div className="mt-2 flex items-center justify-between gap-2">
+              {notNowButton}
+              {quietButton}
+            </div>
+          )}
+        </section>
       )}
-    </aside>
+    </>
   )
 }

@@ -1,11 +1,11 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { ArrowRight, CheckCircle2, ClipboardCheck } from 'lucide-react'
+import { ArrowRight, CheckCircle2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { transitionRecord } from '../../lib/api'
 import type { RecordRow } from '../../lib/types'
 import { cn } from '../../lib/utils'
 import type { WorkflowProcedure, WorkflowStepAction, WorkflowStepField } from '../../lib/workflow-types'
-import { Button } from '../ui/primitives'
+import { Badge, Button } from '../ui/primitives'
 import { Checkbox } from '../ui/controls'
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog'
 import { InlineAlert } from '../ui/states'
@@ -106,22 +106,21 @@ function StepDialogBody({ onClose, record, action, currentLabel, procedure, onDo
   return (
     <>
         <DialogHeader>
-          <div className="flex items-center gap-2 text-[10px] font-extrabold uppercase tracking-[0.16em] text-gold"><ClipboardCheck size={12} />Workflow step</div>
           <DialogTitle>{action.label}</DialogTitle>
-          <DialogDescription>{record.code} · {record.name}</DialogDescription>
+          <DialogDescription>{record.code}, {record.name}</DialogDescription>
         </DialogHeader>
         <DialogBody className="space-y-4">
-          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-line bg-surface-2 px-3.5 py-3" aria-label={`Moves from ${currentLabel} to ${action.toLabel}`}>
-            <span className="rounded-full border border-line bg-surface-3 px-2.5 py-0.5 text-[11px] font-bold text-ink">{currentLabel}</span>
-            <ArrowRight size={14} className="text-gold" aria-hidden />
-            <span className={cn('rounded-full border px-2.5 py-0.5 text-[11px] font-bold', danger ? 'border-critical/30 bg-critical-soft text-critical' : 'border-gold-bright/30 bg-gold-soft text-gold')}>{action.toLabel}</span>
+          <div className="flex flex-wrap items-center gap-2 rounded-md bg-surface-2 px-3.5 py-3" aria-label={`Moves from ${currentLabel} to ${action.toLabel}`}>
+            <span className="text-label font-semibold text-ink">{currentLabel}</span>
+            <ArrowRight size={14} className="text-ink-3" aria-hidden />
+            <Badge tone={danger ? 'critical' : 'gold'}>{action.toLabel}</Badge>
           </div>
 
           {(action.hint || procedure?.do.length) && (
-            <div className="rounded-xl border border-line-soft bg-surface-2/50 px-3.5 py-3 text-[12px] leading-relaxed text-ink-2">
+            <div className="border-l-2 border-line pl-3 text-ui leading-relaxed text-ink-2">
               {action.hint && <p className="font-semibold text-ink">{action.hint}</p>}
               {!action.hint && procedure && (
-                <ol className="list-decimal space-y-0.5 pl-4">
+                <ol className="list-decimal space-y-1 pl-5">
                   {procedure.do.map((line) => <li key={line}>{line}</li>)}
                 </ol>
               )}
@@ -130,18 +129,18 @@ function StepDialogBody({ onClose, record, action, currentLabel, procedure, onDo
 
           {requiredFields.length > 0 && (
             <fieldset className="space-y-3">
-              <legend className="mb-1 text-[10px] font-extrabold uppercase tracking-[0.14em] text-ink-3">Needed for this step</legend>
+              <legend className="mb-1 text-meta font-semibold text-ink-3">Needed for this step</legend>
               {requiredFields.map((field) => <StepField key={field.key} field={field} value={values[field.key] ?? ''} onChange={(value) => setValue(field.key, value)} invalid={touched && !values[field.key]?.trim()} />)}
             </fieldset>
           )}
 
           {action.evidence.length > 0 && (
             <fieldset className="space-y-2">
-              <legend className="mb-1 text-[10px] font-extrabold uppercase tracking-[0.14em] text-ink-3">Confirm before you continue</legend>
+              <legend className="mb-1 text-meta font-semibold text-ink-3">Confirm before you continue</legend>
               {action.evidence.map((item) => (
-                <label key={item.key} className={cn('flex cursor-pointer items-start gap-2.5 rounded-xl border px-3 py-2.5 transition-colors', checks[item.key] ? 'border-success/30 bg-success-soft/60' : touched ? 'border-warning/40 bg-warning-soft/40' : 'border-line bg-surface-2 hover:border-ink-3/40')}>
+                <label key={item.key} className={cn('flex min-h-10 cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2.5 transition-colors', checks[item.key] ? 'border-success bg-success-soft' : touched ? 'border-warning bg-warning-soft' : 'border-line-strong hover:bg-surface-2')}>
                   <Checkbox checked={Boolean(checks[item.key])} onCheckedChange={(value) => setChecks((current) => ({ ...current, [item.key]: Boolean(value) }))} className="mt-0.5" aria-label={item.label} />
-                  <span className="text-[12px] font-semibold leading-snug text-ink">{item.label}</span>
+                  <span className="text-ui font-semibold leading-snug text-ink">{item.label}</span>
                 </label>
               ))}
             </fieldset>
@@ -149,7 +148,7 @@ function StepDialogBody({ onClose, record, action, currentLabel, procedure, onDo
 
           {optionalFields.length > 0 && (
             <fieldset className="space-y-3">
-              <legend className="mb-1 text-[10px] font-extrabold uppercase tracking-[0.14em] text-ink-3">Also useful (optional)</legend>
+              <legend className="mb-1 text-meta font-semibold text-ink-3">Also useful (optional)</legend>
               {optionalFields.map((field) => <StepField key={field.key} field={field} value={values[field.key] ?? ''} onChange={(value) => setValue(field.key, value)} />)}
             </fieldset>
           )}
@@ -177,9 +176,9 @@ function StepDialogBody({ onClose, record, action, currentLabel, procedure, onDo
           {error && <InlineAlert tone="critical" title="Step not saved">{error}</InlineAlert>}
         </DialogBody>
         <DialogFooter>
-          <Button variant="ghost" size="sm" onClick={onClose} disabled={submitting}>Cancel</Button>
-          <Button variant={danger ? 'danger' : 'primary'} size="sm" loading={submitting} onClick={() => void submit()} icon={<CheckCircle2 size={14} />}>
-            {submitting ? 'Saving…' : action.label}
+          <Button variant="ghost" onClick={onClose} disabled={submitting}>Cancel</Button>
+          <Button variant={danger ? 'danger' : 'primary'} loading={submitting} onClick={() => void submit()} icon={<CheckCircle2 size={14} />}>
+            {submitting ? 'Saving' : action.label}
           </Button>
         </DialogFooter>
     </>
@@ -198,7 +197,7 @@ function StepField({ field, value, onChange, invalid = false }: { field: Workflo
       <div>
         {label}
         <select id={id} value={value} onChange={(event) => onChange(event.target.value)} className="field" required={field.required} aria-invalid={invalid}>
-          <option value="">Choose…</option>
+          <option value="">Choose one</option>
           {field.options.map((option) => <option key={option} value={option}>{option}</option>)}
         </select>
       </div>

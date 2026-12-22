@@ -4,15 +4,20 @@ import { useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, ArrowRight, Check, Compass, X } from 'lucide-react'
 import { useApp } from '../../lib/app-context'
 import { saveTourProgress } from '../../lib/api'
-import { rememberTourHere, tourSeenHere, TOUR_START_EVENT } from '../../lib/tour'
+import { rememberTourHere, tourSeenHere } from '../../lib/tour'
 import type { ApiContext, AuthMeResponse } from '../../lib/types'
 import { cn } from '../../lib/utils'
 import { ShieldMark } from '../brand/Logo'
+import { Button, IconButton } from '../ui/primitives'
 
 /**
  * First-time guide: a short, skippable walk past the main buttons of the app.
  * Steps point at elements marked with data-tour="…"; a step whose button is not on screen
  * (for example the help button on a phone) falls back to the next selector or is left out.
+ *
+ * The app loads this file only when the guide is needed: on a first visit, or when someone chooses
+ * "Show me around". Because the file may not be loaded yet at that moment, the app counts those requests
+ * and passes the count in as `startSignal`.
  */
 
 interface TourStep {
@@ -25,6 +30,8 @@ interface TourStep {
 const EDGE = 12
 const GAP = 14
 const SPOT_PAD = 6
+/** Corner of the highlight, in px: the same as `rounded-xl`. */
+const SPOT_RADIUS = 8
 
 function quickCreateText(role: string) {
   switch (role) {
@@ -55,7 +62,7 @@ function buildSteps(context: ApiContext | undefined, projectCount: number): Tour
       id: 'search',
       targets: ['[data-tour="sidebar-search"]', '[data-tour="search"]'],
       title: 'Find anything',
-      body: () => 'Search for a worker, permit or inspection by name or number, or jump to any page. On a computer you can press Ctrl + K.',
+      body: () => 'Search for a worker, permit or inspection by name or number, or jump to any page. You can also press Ctrl and K together.',
     },
     {
       id: 'quick-create',
@@ -76,12 +83,28 @@ function buildSteps(context: ApiContext | undefined, projectCount: number): Tour
       body: () => 'Biggie is your safety assistant. Ask in plain words, for example “Which permits expire today?”',
     },
     {
+      id: 'display',
+      targets: ['[data-tour="display"]'],
+      title: 'Make it easier to read',
+      body: () => 'Choose a light or dark screen, and larger text if the letters are too small.',
+    },
+    {
+      id: 'menu',
+      targets: ['[data-tour="menu"]'],
+      title: 'Every page',
+      body: () => 'Tap Menu to see every page. The buttons beside it open the pages used most.',
+    },
+    {
       id: 'help',
-      targets: ['[data-tour="help"]', '[data-tour="menu"]'],
+      targets: ['[data-tour="help"]'],
       title: 'Help is always here',
-      body: (found) => found.includes('menu')
-        ? 'To see this guide again, open the menu, tap your name at the bottom and choose “Show me around”.'
-        : 'Open help any time to see this guide again or to ask for support.',
+      body: () => 'Open help any time to see this guide again or to ask for support.',
+    },
+    {
+      id: 'more',
+      targets: ['[data-tour="more"]'],
+      title: 'Search, help and display',
+      body: () => 'The three dots hold search, help and this guide. You can also choose a dark screen or larger text there.',
     },
   ]
 }
@@ -108,7 +131,7 @@ function firstName(name: string | undefined) {
 
 const someDialogOpen = () => Boolean(document.querySelector('[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]'))
 
-export function GuidedTour({ disabled = false }: { disabled?: boolean }) {
+export function GuidedTour({ disabled = false, startSignal = 0 }: { disabled?: boolean; startSignal?: number }) {
   const { context, activeNav, projects } = useApp()
   const queryClient = useQueryClient()
   const [open, setOpen] = useState(false)
@@ -122,6 +145,7 @@ export function GuidedTour({ disabled = false }: { disabled?: boolean }) {
   const primaryRef = useRef<HTMLButtonElement | null>(null)
   const returnFocus = useRef<HTMLElement | null>(null)
   const autoTried = useRef(false)
+  const handledSignal = useRef(0)
   const titleId = useId()
   const bodyId = useId()
   const maskId = `tour-mask-${useId().replace(/:/g, '')}`
@@ -159,13 +183,15 @@ export function GuidedTour({ disabled = false }: { disabled?: boolean }) {
 
   // "Show me around" from the help or account menu.
   useEffect(() => {
-    const onStart = () => {
-      // Let the menu that started the tour close (and hand focus back) first.
-      window.setTimeout(() => begin(1), 80)
-    }
-    window.addEventListener(TOUR_START_EVENT, onStart)
-    return () => window.removeEventListener(TOUR_START_EVENT, onStart)
-  }, [begin])
+    if (!startSignal || startSignal === handledSignal.current) return
+    // Let the menu that started the tour close (and hand focus back) first.
+    const timer = window.setTimeout(() => {
+      handledSignal.current = startSignal
+      autoTried.current = true
+      begin(1)
+    }, 80)
+    return () => window.clearTimeout(timer)
+  }, [begin, startSignal])
 
   // First visit: open the welcome card once the screen has settled.
   useEffect(() => {
@@ -288,20 +314,17 @@ export function GuidedTour({ disabled = false }: { disabled?: boolean }) {
           <defs>
             <mask id={maskId}>
               <rect x="0" y="0" width="100%" height="100%" fill="white" />
-              <rect x={spotlight.left} y={spotlight.top} width={spotlight.width} height={spotlight.height} rx="14" fill="black" />
+              <rect x={spotlight.left} y={spotlight.top} width={spotlight.width} height={spotlight.height} rx={SPOT_RADIUS} fill="black" />
             </mask>
           </defs>
-          <rect x="0" y="0" width="100%" height="100%" fill="rgba(4, 7, 13, 0.62)" mask={`url(#${maskId})`} />
+          <rect x="0" y="0" width="100%" height="100%" className="fill-scrim" mask={`url(#${maskId})`} />
         </svg>
       ) : (
-        <div className="absolute inset-0 bg-[#04070d]/60 backdrop-blur-[2px]" aria-hidden="true" />
+        <div className="absolute inset-0 bg-scrim" aria-hidden="true" />
       )}
       {spotlight && (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none fixed rounded-[14px] border-2 border-gold-bright shadow-[0_0_0_6px_rgba(141,185,240,0.28)]"
-          style={spotlight}
-        />
+        // Drawn with the dark theme's colours, so the ring stays bright against the dimmed page in both themes.
+        <div data-theme="dark" aria-hidden="true" className="pointer-events-none fixed rounded-xl border-2 border-action" style={spotlight} />
       )}
 
       <div
@@ -310,62 +333,47 @@ export function GuidedTour({ disabled = false }: { disabled?: boolean }) {
         aria-modal="true"
         aria-labelledby={titleId}
         aria-describedby={bodyId}
-        className={cn(
-          'fixed w-[min(348px,calc(100vw-24px))] rounded-2xl border border-line bg-surface p-5 text-ink shadow-[var(--shadow-pop)] transition-[left,top,opacity] duration-300 ease-[cubic-bezier(.2,.7,.2,1)] motion-reduce:transition-none',
-          cardPos ? 'opacity-100' : 'opacity-0',
-        )}
+        className={cn('fixed w-[min(22rem,calc(100vw-1.5rem))] rounded-xl border border-line bg-surface p-5 text-ink shadow-pop', cardPos ? 'opacity-100' : 'opacity-0')}
         style={cardPos ?? { left: EDGE, top: EDGE }}
       >
         {index === 0 ? (
           <>
             <div className="flex items-start justify-between gap-3">
-              <span className="grid size-11 place-items-center rounded-xl bg-gold-soft" aria-hidden="true"><ShieldMark size={26} /></span>
-              <button type="button" onClick={finish} className="-mr-1.5 -mt-1.5 grid size-8 place-items-center rounded-lg text-ink-3 transition-colors hover:bg-surface-3 hover:text-ink" aria-label="Close the guide">
-                <X size={16} />
-              </button>
+              <ShieldMark size={36} />
+              <IconButton label="Close the guide" onClick={finish} className="-mr-2 -mt-2"><X size={18} aria-hidden="true" /></IconButton>
             </div>
-            <h2 id={titleId} className="mt-3 font-display text-[19px] font-semibold leading-tight tracking-[-0.02em]">
+            <h2 id={titleId} className="mt-3 font-display text-h3 font-bold leading-tight">
               {name ? `Welcome, ${name}` : 'Welcome to SENTRAVA'}
             </h2>
-            <div id={bodyId} className="mt-1.5 space-y-2 text-[13px] leading-relaxed text-ink-2">
-              {roleText && <p>{isSession ? 'You are signed in as' : 'You are working as'} <span className="font-bold text-ink">{roleText}</span>.</p>}
+            <div id={bodyId} className="mt-2 space-y-2 text-body leading-relaxed text-ink-2">
+              {roleText && <p>{isSession ? 'You are signed in as' : 'You are working as'} <span className="font-semibold text-ink">{roleText}</span>.</p>}
               <p>{total > 0 ? `Here is a quick look at the main buttons. It takes about a minute, in ${total} short steps.` : 'You can open this guide again from the help menu at any time.'}</p>
             </div>
             <div className="mt-5 flex flex-wrap items-center justify-end gap-2">
-              <button ref={total > 0 ? undefined : primaryRef} type="button" onClick={finish} className="h-10 rounded-xl px-3.5 text-[13px] font-bold text-ink-2 transition-colors hover:bg-surface-3 hover:text-ink">{total > 0 ? 'Skip for now' : 'Got it'}</button>
-              {total > 0 && (
-                <button ref={primaryRef} type="button" onClick={() => setIndex(1)} className="inline-flex h-10 items-center gap-2 rounded-xl bg-[linear-gradient(120deg,#8DB9F0,#F5B69E)] px-4 text-[13px] font-extrabold text-[#13213A] shadow-[0_12px_24px_-14px_rgba(47,101,157,.8)] transition-[filter] hover:brightness-[1.04] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold">
-                  <Compass size={15} aria-hidden="true" />Show me around
-                </button>
-              )}
+              <Button ref={total > 0 ? undefined : primaryRef} variant={total > 0 ? 'ghost' : 'primary'} onClick={finish}>{total > 0 ? 'Skip for now' : 'Got it'}</Button>
+              {total > 0 && <Button ref={primaryRef} variant="primary" icon={<Compass size={17} aria-hidden="true" />} onClick={() => setIndex(1)}>Show me around</Button>}
             </div>
           </>
         ) : step && (
           <>
             <div className="flex items-center justify-between gap-3">
-              <span className="text-[11px] font-bold uppercase tracking-[0.14em] text-gold">Step {index} of {total}</span>
-              <button type="button" onClick={finish} className="-mr-1.5 grid size-8 place-items-center rounded-lg text-ink-3 transition-colors hover:bg-surface-3 hover:text-ink" aria-label="Close the guide">
-                <X size={16} />
-              </button>
+              <span className="text-label font-semibold text-ink-2">Step {index} of {total}</span>
+              <IconButton label="Close the guide" onClick={finish} className="-mr-2 -mt-1"><X size={18} aria-hidden="true" /></IconButton>
             </div>
-            <h2 id={titleId} className="mt-1 font-display text-[18px] font-semibold leading-tight tracking-[-0.02em]">{step.title}</h2>
-            <p id={bodyId} className="mt-1.5 text-[13px] leading-relaxed text-ink-2">{step.body(found)}</p>
+            <h2 id={titleId} className="mt-1 font-display text-title font-bold leading-tight">{step.title}</h2>
+            <p id={bodyId} className="mt-1.5 text-body leading-relaxed text-ink-2">{step.body(found)}</p>
             <span className="sr-only" aria-live="polite">{`Step ${index} of ${total}. ${step.title}. ${step.body(found)}`}</span>
-            <div className="mt-4 flex items-center gap-1.5" aria-hidden="true">
+            <div className="mt-4 flex items-center gap-1" aria-hidden="true">
               {steps.map((item, position) => (
-                <span key={item.id} className={cn('h-1.5 rounded-full transition-all', position + 1 === index ? 'w-6 bg-gold-bright' : position + 1 < index ? 'w-1.5 bg-gold-bright/60' : 'w-1.5 bg-surface-3')} />
+                <span key={item.id} className={cn('h-1.5 flex-1 rounded-xs', position < index ? 'bg-action' : 'bg-surface-3')} />
               ))}
             </div>
             <div className="mt-4 flex items-center gap-2">
-              <button type="button" onClick={finish} className="mr-auto h-9 rounded-lg px-2 text-[12.5px] font-bold text-ink-3 transition-colors hover:bg-surface-3 hover:text-ink">Skip tour</button>
-              {index > 1 && (
-                <button type="button" onClick={() => setIndex(index - 1)} className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-line px-3 text-[12.5px] font-bold text-ink-2 transition-colors hover:bg-surface-2 hover:text-ink">
-                  <ArrowLeft size={14} aria-hidden="true" />Back
-                </button>
-              )}
-              <button ref={primaryRef} type="button" onClick={next} className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[linear-gradient(120deg,#8DB9F0,#F5B69E)] px-3.5 text-[12.5px] font-extrabold text-[#13213A] transition-[filter] hover:brightness-[1.04] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold">
-                {lastStep ? <><Check size={14} aria-hidden="true" />Finish</> : <>Next<ArrowRight size={14} aria-hidden="true" /></>}
-              </button>
+              <Button variant="ghost" className="-ml-2 mr-auto px-2.5" onClick={finish}>Skip</Button>
+              {index > 1 && <Button variant="secondary" icon={<ArrowLeft size={16} aria-hidden="true" />} onClick={() => setIndex(index - 1)}>Back</Button>}
+              <Button ref={primaryRef} variant="primary" onClick={next}>
+                {lastStep ? <><Check size={16} aria-hidden="true" />Finish</> : <>Next<ArrowRight size={16} aria-hidden="true" /></>}
+              </Button>
             </div>
           </>
         )}

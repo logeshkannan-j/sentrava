@@ -10,7 +10,7 @@ import { formatSiteTime, permitStatusTone, SIGN_BUTTON_LABELS } from '../../lib/
 import type { PermitActionCapability, PermitPayload, SignatureSlot } from '../../lib/permit-types'
 import { cn } from '../../lib/utils'
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog'
-import { Badge, Button, IconButton } from '../ui/primitives'
+import { Badge, Button, IconButton, SignMark } from '../ui/primitives'
 import { ErrorState, InlineAlert, Skeleton } from '../ui/states'
 import { Tabs } from '../ui/tabs'
 import { useToast } from '../ui/toast'
@@ -44,26 +44,27 @@ function defaultTab(permit: PermitPayload): TabId {
 
 function PermitGuide({ onClose }: { onClose: () => void }) {
   const steps = [
-    ['Fill in', 'The permit receiver fills in the work, place, time, hazards and PPE, then signs the request.'],
+    ['Request', 'The permit receiver fills in the work, place, time, hazards and PPE, then signs the request.'],
     ['Safety check', 'The safety officer visits the spot, answers every checklist item and signs. Gas tests for hot work and confined spaces.'],
-    ['Approve', 'The issuer or area in-charge signs to approve. This is blocked until every Must item is “Yes”.'],
-    ['Start work', 'Give the toolbox talk and display the permit at the work spot.'],
-    ['Hand back and close', 'When the work is done, the receiver hands back. The safety officer inspects and closes it.'],
+    ['Approval', 'The permit issuer or area in-charge signs to approve. This is blocked until every Must item is “Yes”.'],
+    ['Start work', 'The receiver gives the toolbox talk and displays the permit at the work spot.'],
+    ['Hand-back', 'When the work is done, the receiver hands the area back and signs.'],
+    ['Closure', 'The safety officer inspects the area and closes the permit.'],
   ]
   return (
-    <section aria-labelledby="ptw-guide-title" className="relative rounded-2xl border border-info/30 bg-info-soft/60 p-4 sm:p-5">
+    <section aria-labelledby="ptw-guide-title" className="surface relative p-4 sm:p-5">
       <IconButton label="Hide the guide" className="absolute right-2.5 top-2.5" onClick={onClose}><X size={15} /></IconButton>
-      <h3 id="ptw-guide-title" className="flex items-center gap-2 pr-10 font-display text-[14.5px] font-semibold text-ink"><CircleHelp size={16} className="text-info" aria-hidden="true" />How a work permit works</h3>
-      <ol className="mt-3 grid gap-2.5 sm:grid-cols-5">
+      <h3 id="ptw-guide-title" className="flex items-center gap-2 pr-10 font-display text-lead font-semibold text-ink"><CircleHelp size={18} className="text-ink-3" aria-hidden="true" />How a work permit works</h3>
+      <ol className="mt-3 grid gap-4 sm:grid-cols-3 lg:grid-cols-6 lg:gap-0 lg:divide-x lg:divide-line-soft">
         {steps.map(([title, text], index) => (
-          <li key={title} className="rounded-xl border border-line bg-surface/80 p-3">
-            <span className="mb-1 inline-grid size-6 place-items-center rounded-full bg-info text-[11px] font-bold text-white" aria-hidden="true">{index + 1}</span>
-            <div className="text-[12.5px] font-bold text-ink">{title}</div>
-            <p className="mt-0.5 text-[11.5px] leading-relaxed text-ink-2">{text}</p>
+          <li key={title} className="lg:px-3 lg:first:pl-0 lg:last:pr-0">
+            <span className="block font-display text-title font-bold leading-none text-ink-3" aria-hidden="true">{index + 1}</span>
+            <div className="mt-1 text-ui font-semibold text-ink">{title}</div>
+            <p className="mt-0.5 text-label leading-relaxed text-ink-2">{text}</p>
           </li>
         ))}
       </ol>
-      <p className="mt-3 text-[11.5px] text-ink-2">Each signature saves the signer’s name, role, time and a content code of the permit. One person cannot sign two steps that check each other.</p>
+      <p className="mt-3 text-label text-ink-2">Each signature saves the signer’s name, role, time and a content code of the permit. One person cannot sign two steps that check each other.</p>
     </section>
   )
 }
@@ -72,37 +73,39 @@ function HistoryList({ permit }: { permit: PermitPayload }) {
   const timeZone = permit.org.timeZone
   return (
     <div className="space-y-4">
-      <section className="surface rounded-2xl p-4 sm:p-5">
-        <h3 className="mb-3 font-display text-[14.5px] font-semibold text-ink">Permit history</h3>
-        {permit.history.length === 0 ? <p className="text-[12.5px] text-ink-3">Nothing has happened yet.</p> : (
-          <ol className="relative space-y-3.5 border-l border-line pl-5">
+      <section className="surface p-4 sm:p-5">
+        <h3 className="mb-3 font-display text-lead font-semibold text-ink">Permit history</h3>
+        {permit.history.length === 0 ? <p className="text-ui text-ink-3">Nothing has happened yet.</p> : (
+          <ol className="space-y-4">
             {permit.history.map((event) => (
-              <li key={event.id} className="relative">
-                <span className={cn('absolute -left-[26px] top-1 size-2.5 rounded-full ring-4 ring-surface', event.evidence?.e_signature ? 'bg-success' : 'bg-gold-bright')} aria-hidden="true" />
+              <li key={event.id} className="flex gap-3">
+                <SignMark tone={event.evidence?.e_signature ? 'success' : 'info'} size={12} className="mt-2" />
+                <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                  <span className="text-[13px] font-bold text-ink">{event.label}</span>
-                  {event.fromStatus !== event.toStatus && <span className="text-[11px] text-ink-3">{event.fromStatus} → {event.toStatus}</span>}
-                  {Boolean(event.evidence?.e_signature) && <Badge tone="success" icon={<PenLine size={10} />}>Signed</Badge>}
+                  <span className="text-body font-semibold text-ink">{event.label}</span>
+                  {event.fromStatus !== event.toStatus && <span className="text-label text-ink-3">{event.fromStatus} to {event.toStatus}</span>}
+                  {Boolean(event.evidence?.e_signature) && <Badge tone="success" icon={<PenLine size={12} />}>Signed</Badge>}
                 </div>
-                <div className="mt-0.5 text-[11.5px] text-ink-2">{event.actorName}{event.actorRoleLabel ? ` · ${event.actorRoleLabel}` : ''} · {formatSiteTime(event.createdAt, timeZone)}</div>
-                {event.reason && <p className="mt-1 rounded-lg bg-surface-2 px-2.5 py-1.5 text-[12px] text-ink">“{event.reason}”</p>}
-                {typeof event.evidence?.document_fingerprint === 'string' && <div className="mt-1 font-mono text-[10.5px] text-ink-3">Content code {event.evidence.document_fingerprint}</div>}
+                <div className="mt-0.5 text-label text-ink-2">{event.actorName}{event.actorRoleLabel ? `, ${event.actorRoleLabel}` : ''}, {formatSiteTime(event.createdAt, timeZone)}</div>
+                {event.reason && <p className="mt-1 rounded-md bg-surface-2 px-2.5 py-1.5 text-ui text-ink">“{event.reason}”</p>}
+                {typeof event.evidence?.document_fingerprint === 'string' && <div className="mt-1 font-mono text-meta text-ink-3">Content code {event.evidence.document_fingerprint}</div>}
+                </div>
               </li>
             ))}
           </ol>
         )}
       </section>
       {permit.voided.length > 0 && (
-        <section className="surface rounded-2xl p-4 sm:p-5">
-          <h3 className="mb-1 font-display text-[14.5px] font-semibold text-ink">Cancelled signatures</h3>
-          <p className="mb-3 text-[12px] text-ink-3">Signatures are cancelled when a permit is sent back for changes. They are kept here as a record.</p>
-          <ul className="space-y-2">
+        <section className="surface p-4 sm:p-5">
+          <h3 className="mb-1 font-display text-lead font-semibold text-ink">Cancelled signatures</h3>
+          <p className="mb-3 text-ui text-ink-3">Signatures are cancelled when a permit is sent back for changes. They are kept here as a record.</p>
+          <ul className="divide-y divide-line-soft">
             {permit.voided.map((signature) => (
-              <li key={signature.id} className="flex flex-wrap items-center gap-3 rounded-xl border border-line px-3 py-2">
+              <li key={signature.id} className="flex flex-wrap items-center gap-3 py-2.5">
                 {signature.image ? <img src={signature.image} alt={`Cancelled signature of ${signature.signerName}`} className="h-8 w-24 rounded bg-white object-contain opacity-60" /> : null}
-                <div className="min-w-0 text-[12px]">
-                  <div className="font-semibold text-ink line-through decoration-critical/60">{signature.label} · {signature.signerName}</div>
-                  <div className="text-ink-3">Signed {formatSiteTime(signature.signedAt, timeZone)} · cancelled {formatSiteTime(signature.voidedAt, timeZone)}{signature.voidReason ? ` · ${signature.voidReason}` : ''}</div>
+                <div className="min-w-0 text-ui">
+                  <div className="font-semibold text-ink line-through decoration-critical/60">{signature.label}, {signature.signerName}</div>
+                  <div className="text-ink-3">Signed {formatSiteTime(signature.signedAt, timeZone)}. Cancelled {formatSiteTime(signature.voidedAt, timeZone)}{signature.voidReason ? `. ${signature.voidReason}` : ''}</div>
                 </div>
               </li>
             ))}
@@ -218,28 +221,27 @@ export function PermitDocumentDialog({ recordId, open, onClose }: { recordId: st
   return (
     <Dialog open={open} onOpenChange={(value) => { if (!value) requestClose() }}>
       <DialogContent variant="full" hideClose aria-describedby={undefined} className="flex flex-col">
-        <div className="sticky top-0 z-20 border-b border-line bg-surface/95 backdrop-blur-xl">
+        <div className="sticky top-0 z-20 border-b border-line bg-surface">
           <div className="mx-auto flex max-w-[1240px] items-center gap-3 px-4 py-3 sm:px-6">
-            <span className="hidden size-9 shrink-0 place-items-center rounded-xl bg-gold-soft text-gold sm:grid" aria-hidden="true"><FileText size={18} /></span>
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                <span className="font-mono text-[11px] font-bold text-ink-3">{permit?.record.code ?? 'Permit'}</span>
+                <span className="font-mono text-label font-bold text-ink-3">{permit?.record.code ?? 'Permit'}</span>
                 {permit && <Badge tone={tone} dot>{permit.progress.status}</Badge>}
               </div>
-              <DialogTitle className="truncate text-[15.5px] sm:text-[17px]">{permit ? `${permit.type.title}: ${permit.record.name}` : 'Permit to Work'}</DialogTitle>
+              <DialogTitle className="truncate text-sub sm:text-title">{permit ? `${permit.type.title}: ${permit.record.name}` : 'Permit to Work'}</DialogTitle>
               <DialogDescription className="sr-only">The permit document, its checklist, signatures and history.</DialogDescription>
             </div>
             <div className="flex shrink-0 items-center gap-1.5">
-              <Button size="sm" variant="ghost" icon={<CircleHelp size={15} />} onClick={() => setGuideOpen((value) => !value)} aria-expanded={guideOpen} className="hidden sm:inline-flex">How it works</Button>
+              <Button variant="ghost" icon={<CircleHelp size={16} />} onClick={() => setGuideOpen((value) => !value)} aria-expanded={guideOpen} className="hidden sm:inline-flex">How it works</Button>
               <IconButton label="How it works" className="sm:hidden" onClick={() => setGuideOpen((value) => !value)}><CircleHelp size={16} /></IconButton>
-              <Button size="sm" variant="secondary" icon={<Printer size={15} />} onClick={() => setPrinting(true)} disabled={!permit} className="hidden sm:inline-flex">Print</Button>
+              <Button variant="secondary" icon={<Printer size={16} />} onClick={() => setPrinting(true)} disabled={!permit} className="hidden sm:inline-flex">Print</Button>
               <IconButton label="Print the permit" className="sm:hidden" onClick={() => setPrinting(true)} disabled={!permit}><Printer size={16} /></IconButton>
-              <IconButton label="Close the permit" onClick={requestClose}><X size={17} /></IconButton>
+              <IconButton label="Close the permit" onClick={requestClose}><X size={18} /></IconButton>
             </div>
           </div>
         </div>
 
-        <div className="mx-auto w-full max-w-[1240px] flex-1 space-y-4 px-3 py-4 sm:px-6 sm:py-5">
+        <div className="mx-auto w-full max-w-[1240px] flex-1 space-y-5 px-3 py-4 sm:px-6 sm:py-6">
           {permitQuery.isLoading && (
             <div className="space-y-3" aria-busy="true" aria-label="Loading the permit">
               <Skeleton className="h-20" /><Skeleton className="h-28" /><Skeleton className="h-[480px]" />
@@ -253,36 +255,36 @@ export function PermitDocumentDialog({ recordId, open, onClose }: { recordId: st
 
               {permit.progress.banner && (
                 <InlineAlert tone={permit.progress.banner.tone === 'neutral' ? 'info' : permit.progress.banner.tone} title={permit.progress.banner.title}>
-                  {permit.progress.banner.detail}{permit.progress.banner.at ? ` · ${formatSiteTime(permit.progress.banner.at, permit.org.timeZone)}` : ''}
+                  {permit.progress.banner.detail}{permit.progress.banner.at ? `. ${formatSiteTime(permit.progress.banner.at, permit.org.timeZone)}` : ''}
                 </InlineAlert>
               )}
 
               <PermitStepper steps={permit.progress.steps} timeZone={permit.org.timeZone} />
 
-              <section aria-labelledby="ptw-next-title" className={cn('surface rounded-2xl p-4 sm:p-5', next.byYou && 'ring-2 ring-gold-bright/40')}>
+              <section aria-labelledby="ptw-next-title" className={cn('surface p-4 sm:p-5', next.byYou && 'border-action')}>
                 <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="eyebrow">Next step</span>
-                      {next.who && (next.byYou ? <Badge tone="gold" icon={<UserRound size={11} />}>Your turn</Badge> : <Badge tone="neutral" icon={<UserRound size={11} />}>{next.who}</Badge>)}
+                      <span className="text-label font-semibold text-ink-2">Next step</span>
+                      {next.who && (next.byYou ? <Badge tone="gold" icon={<UserRound size={13} />}>Your turn</Badge> : <Badge tone="neutral" icon={<UserRound size={13} />}>{next.who}</Badge>)}
                     </div>
-                    <h3 id="ptw-next-title" className="mt-1 text-[14px] font-semibold leading-snug text-ink">{next.title}</h3>
+                    <h3 id="ptw-next-title" className="mt-1 font-display text-title font-semibold leading-snug text-ink">{next.title}</h3>
                     {next.missing.length > 0 && (
                       <div className="mt-2.5">
-                        <div className="text-[11.5px] font-bold text-ink-2">Still needed:</div>
-                        <ul className="mt-1 space-y-1 text-[12.5px] text-ink">
+                        <div className="text-label font-semibold text-ink-2">Still needed:</div>
+                        <ul className="mt-1 space-y-1 text-ui text-ink">
                           {next.missing.slice(0, 8).map((item) => (
-                            <li key={item} className="flex gap-2"><ShieldAlert size={14} className="mt-0.5 shrink-0 text-warning" aria-hidden="true" />{item}</li>
+                            <li key={item} className="flex gap-2"><ShieldAlert size={16} className="mt-0.5 shrink-0 text-warning" aria-hidden="true" />{item}</li>
                           ))}
                           {next.missing.length > 8 && <li className="pl-6 text-ink-3">and {next.missing.length - 8} more</li>}
                         </ul>
-                        <div className="mt-2 flex flex-wrap gap-1.5">
-                          {permit.can.edit !== 'none' && <Button size="xs" variant="secondary" icon={<ClipboardList size={13} />} onClick={() => goTo('details')}>Fill in the details</Button>}
-                          {editableChecklist && <Button size="xs" variant="secondary" icon={<ListChecks size={13} />} onClick={() => goTo('checklist')}>Open the checklist</Button>}
+                        <div className="mt-3 flex flex-wrap gap-2">
+                          {permit.can.edit !== 'none' && <Button variant="secondary" icon={<ClipboardList size={14} />} onClick={() => goTo('details')}>Fill in the details</Button>}
+                          {editableChecklist && <Button variant="secondary" icon={<ListChecks size={14} />} onClick={() => goTo('checklist')}>Open the checklist</Button>}
                         </div>
                       </div>
                     )}
-                    {next.blocked && !next.byYou && <p className="mt-2 text-[12px] text-ink-3">{next.blocked}</p>}
+                    {next.blocked && !next.byYou && <p className="mt-2 text-ui text-ink-3">{next.blocked}</p>}
                   </div>
                   <div className="flex shrink-0 flex-wrap gap-2">
                     {nextSign && (
@@ -298,14 +300,14 @@ export function PermitDocumentDialog({ recordId, open, onClose }: { recordId: st
                   </div>
                 </div>
                 {(otherSigns.length > 0 || otherActions.length > 0) && (
-                  <div className="mt-3.5 flex flex-wrap items-center gap-1.5 border-t border-line-soft pt-3">
-                    <span className="mr-1 text-[11px] font-bold uppercase tracking-[0.1em] text-ink-3">Other steps</span>
+                  <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-line-soft pt-3">
+                    <span className="mr-1 text-label font-semibold text-ink-3">Other steps</span>
                     {otherSigns.map((entry) => (
-                      <Button key={entry.slot} size="sm" variant="secondary" icon={<PenLine size={13} />} onClick={() => void openSign(entry.slot)}>{SIGN_BUTTON_LABELS[entry.slot]}</Button>
+                      <Button key={entry.slot} variant="secondary" icon={<PenLine size={14} />} onClick={() => void openSign(entry.slot)}>{SIGN_BUTTON_LABELS[entry.slot]}</Button>
                     ))}
                     {otherActions.map((entry) => (
                       <Button
-                        key={entry.action} size="sm"
+                        key={entry.action}
                         variant={['cancel_permit', 'suspend_permit', 'reject_permit'].includes(entry.action) ? 'outline' : 'secondary'}
                         className={['cancel_permit', 'suspend_permit', 'reject_permit'].includes(entry.action) ? 'text-critical' : undefined}
                         disabled={Boolean(entry.blocked) || dirty}
@@ -324,17 +326,17 @@ export function PermitDocumentDialog({ recordId, open, onClose }: { recordId: st
                   value={activeTab}
                   onValueChange={(value) => setTab(value as TabId)}
                   tabs={[
-                    { id: 'document', label: 'Permit document', icon: <FileText size={13} /> },
-                    { id: 'details', label: permit.can.edit === 'none' ? 'Details' : 'Fill in', icon: <ClipboardList size={13} /> },
-                    { id: 'checklist', label: 'Checklist', icon: <ListChecks size={13} />, count: answered },
-                    { id: 'history', label: 'History', icon: <History size={13} />, count: permit.history.length },
+                    { id: 'document', label: 'Permit document', icon: <FileText size={14} /> },
+                    { id: 'details', label: permit.can.edit === 'none' ? 'Details' : 'Fill in', icon: <ClipboardList size={14} /> },
+                    { id: 'checklist', label: 'Checklist', icon: <ListChecks size={14} />, count: answered },
+                    { id: 'history', label: 'History', icon: <History size={14} />, count: permit.history.length },
                   ]}
                 />
               </div>
 
               <div role="tabpanel" aria-label={activeTab === 'document' ? 'Permit document' : activeTab === 'details' ? 'Permit details' : activeTab === 'checklist' ? 'Checklist' : 'History'} className={cn(dirty && activeTab !== 'document' && activeTab !== 'history' && 'pb-20')}>
                 {activeTab === 'document' && (
-                  <div className="rounded-2xl bg-surface-3/60 p-2 sm:p-6">
+                  <div className="rounded-xl bg-surface-3 p-2 sm:p-6">
                     {dirty && <div className="mb-3"><InlineAlert tone="warning" title="You have unsaved changes">The document shows what is saved. Save your changes to see them here.</InlineAlert></div>}
                     <PermitDocumentView permit={permit} onSign={(slot) => void openSign(slot)} />
                   </div>
@@ -344,9 +346,9 @@ export function PermitDocumentDialog({ recordId, open, onClose }: { recordId: st
                   <div className="space-y-3">
                     <PermitChecklistEditor permit={permit} draft={current} onChange={setDraft} editable={editableChecklist} />
                     {permit.can.manageChecklists && (
-                      <p className="text-[12px] text-ink-3">
+                      <p className="text-ui text-ink-3">
                         Want your own checklist for {permit.type.title.toLowerCase()} permits?{' '}
-                        <button type="button" className="font-semibold text-gold underline-offset-2 hover:underline" onClick={() => { if (!dirty) { onClose(); navigate('permit-checklists') } else setConfirmClose(true) }}>Upload it from Excel</button>.
+                        <button type="button" className="font-semibold text-action underline-offset-2 hover:underline" onClick={() => { if (!dirty) { onClose(); navigate('permit-checklists') } else setConfirmClose(true) }}>Upload it from Excel</button>.
                         {' '}New permits will use it.
                       </p>
                     )}
@@ -359,7 +361,7 @@ export function PermitDocumentDialog({ recordId, open, onClose }: { recordId: st
         </div>
 
         {permit && dirty && activeTab !== 'document' && activeTab !== 'history' && (
-          <div className="sticky bottom-0 z-20 border-t border-line bg-surface/95 backdrop-blur-xl" role="region" aria-label="Save changes">
+          <div className="sticky bottom-0 z-20 border-t border-line bg-surface" role="region" aria-label="Save changes">
             <div className="mx-auto max-w-[1240px] space-y-2 px-4 py-3 sm:px-6">
               {saveError && (
                 <InlineAlert tone="critical" title={saveError.message}>
@@ -367,7 +369,7 @@ export function PermitDocumentDialog({ recordId, open, onClose }: { recordId: st
                 </InlineAlert>
               )}
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-[12.5px] font-semibold text-ink-2">You have unsaved changes</span>
+                <span className="text-ui font-semibold text-ink-2">You have unsaved changes</span>
                 <div className="flex gap-2">
                   <Button variant="ghost" icon={<Undo2 size={14} />} onClick={() => { setDraft(null); setSaveError(null) }} disabled={saving}>Discard</Button>
                   <Button variant="primary" icon={<Save size={14} />} loading={saving} onClick={() => void save()}>Save changes</Button>
@@ -413,7 +415,7 @@ export function PermitDocumentDialog({ recordId, open, onClose }: { recordId: st
               <DialogTitle>Save your changes?</DialogTitle>
               <DialogDescription>You changed this permit but did not save.</DialogDescription>
             </DialogHeader>
-            <DialogBody className="text-[12.5px] text-ink-2">If you close now, your changes are lost.</DialogBody>
+            <DialogBody className="text-ui text-ink-2">If you close now, your changes are lost.</DialogBody>
             <DialogFooter>
               <Button variant="ghost" onClick={() => setConfirmClose(false)}>Keep editing</Button>
               <Button variant="danger" onClick={() => { setConfirmClose(false); setDraft(null); onClose() }}>Close without saving</Button>

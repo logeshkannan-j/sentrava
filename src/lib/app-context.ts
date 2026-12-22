@@ -40,6 +40,13 @@ export interface AppContextValue {
   pendingRecord: { id: string; type?: string; module?: string; nonce: number } | null
   openRecord: (record: { id: string; type?: string; module?: string }) => void
   consumePendingRecord: () => void
+  /**
+   * Start loading a page's code before it is opened (call it when its menu item is hovered, focused or pressed),
+   * so the page appears at once. Safe to call often; does nothing when the page is already loaded.
+   */
+  warmPage: (key: string) => void
+  /** The same for the search box (command palette). */
+  warmCommandPalette: () => void
 }
 
 export const AppContext = createContext<AppContextValue | null>(null)

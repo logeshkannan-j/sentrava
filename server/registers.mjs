@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { siteDay } from './site-time.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const catalog = JSON.parse(readFileSync(resolve(root, 'shared/registers.json'), 'utf8'))
@@ -67,7 +68,8 @@ export function validateRegisterMeta(type, meta, { partial = false } = {}) {
 export function nextReference(rows, type, now = new Date()) {
   const register = registerFor(type)
   if (!register) return ''
-  const year = now.getUTCFullYear()
+  // The site's year: a permit raised just after midnight on 1 January belongs to the new year.
+  const year = Number(siteDay(now).slice(0, 4)) || now.getUTCFullYear()
   const pattern = new RegExp(`^${register.prefix}-${year}-(\\d+)$`, 'i')
   let highest = 0
   for (const row of rows) {

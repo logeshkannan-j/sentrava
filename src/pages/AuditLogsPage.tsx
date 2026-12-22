@@ -6,9 +6,10 @@ import { useApp } from '../lib/app-context'
 import { getAudit, getUsers } from '../lib/api'
 import { registerDefinition } from '../lib/registers'
 import type { AuditEvent, GateEvent } from '../lib/types'
-import { cn, evidenceLabel, exportCsv, formatBytes, formatDate, formatDateTime, formatRelative, formatTime, humanizeAction, roleLabel, statusTone, titleCase } from '../lib/utils'
+import { cn, evidenceLabel, exportCsv, formatBytes, formatDate, formatDateTime, formatRelative, formatTime, humanizeAction, roleLabel, statusTone, titleCase, todayISO } from '../lib/utils'
 import { Badge, Button, PageHeader } from '../components/ui/primitives'
 import { DataTable } from '../components/ui/data-table'
+import { KpiCard } from '../components/ui/kpi-card'
 import { Tabs } from '../components/ui/tabs'
 import { ErrorState, TableSkeleton } from '../components/ui/states'
 import { useToast } from '../components/ui/toast'
@@ -165,8 +166,8 @@ export function AuditLogsPage() {
       accessorKey: 'createdAt', header: 'When', size: 148,
       cell: ({ row }) => (
         <div>
-          <div className="whitespace-nowrap font-mono text-[10.5px] font-semibold text-ink-2">{formatDateTime(row.original.createdAt)}</div>
-          <div className="mt-0.5 text-[10px] text-ink-3">{formatRelative(row.original.createdAt)}</div>
+          <div className="whitespace-nowrap tabular text-label font-semibold text-ink">{formatDateTime(row.original.createdAt)}</div>
+          <div className="mt-0.5 text-meta text-ink-3">{formatRelative(row.original.createdAt)}</div>
         </div>
       ),
     },
@@ -183,13 +184,13 @@ export function AuditLogsPage() {
               type="button"
               onClick={(event) => { event.stopPropagation(); openEventRecord(row.original) }}
               disabled={!linked}
-              className={cn('text-[11px] font-bold text-gold hover:underline disabled:text-ink-2 disabled:no-underline', code && 'font-mono')}
+              className={'text-ui font-semibold text-action hover:underline disabled:text-ink disabled:no-underline'}
               title={linked ? 'Open' : undefined}
             >
               {code || area}
             </button>
-            <div className="mt-0.5 line-clamp-2 text-[12px] font-semibold leading-snug text-ink" title={row.original.recordName}>{row.original.recordName ? friendlyText(row.original.recordName) : '—'}</div>
-            {code && <div className="truncate text-[10.5px] text-ink-3">{area}</div>}
+            <div className="mt-0.5 line-clamp-2 text-ui font-semibold leading-snug text-ink" title={row.original.recordName}>{row.original.recordName ? friendlyText(row.original.recordName) : '—'}</div>
+            {code && <div className="truncate text-meta text-ink-2">{area}</div>}
           </div>
         )
       },
@@ -199,7 +200,7 @@ export function AuditLogsPage() {
       accessorFn: (row) => actionLabel(row.action),
       cell: ({ row }) => (
         <div>
-          <span className="text-[12px] font-semibold text-ink">{actionLabel(row.original.action)}</span>
+          <span className="text-ui font-semibold text-ink">{actionLabel(row.original.action)}</span>
           {/* Phones show the status change here; the Transition column is hidden there so activity rows have no empty label. */}
           <TransitionPills from={row.original.fromStatus} to={row.original.toStatus} className="mt-1 md:hidden" />
         </div>
@@ -215,13 +216,13 @@ export function AuditLogsPage() {
       accessorFn: (row) => `${actorName(row.actorId)} ${row.actorId}`,
       cell: ({ row }) => (
         <div className="min-w-0 max-w-[180px]">
-          <div className="truncate text-[12px] font-semibold text-ink" title={row.original.actorId}>{actorName(row.original.actorId)}</div>
-          <div className="truncate text-[10.5px] text-ink-3">{actorRoleLabel(row.original.actorRole)}</div>
+          <div className="truncate text-ui font-semibold text-ink" title={row.original.actorId}>{actorName(row.original.actorId)}</div>
+          <div className="truncate text-meta text-ink-3">{actorRoleLabel(row.original.actorRole)}</div>
         </div>
       ),
     },
     {
-      id: 'reason', header: 'Reason / evidence', size: 240,
+      id: 'reason', header: 'Reason and evidence', size: 240,
       accessorFn: (row) => `${row.reason} ${Object.keys(row.evidence ?? {}).join(' ')}`,
       cell: ({ row }) => {
         const evidenceKeys = Object.keys(row.original.evidence ?? {})
@@ -229,14 +230,14 @@ export function AuditLogsPage() {
         const reason = row.original.reason && row.original.reason !== row.original.recordName ? friendlyText(row.original.reason) : ''
         return (
           <div className="min-w-0 max-w-[280px]">
-            {reason && <div className="line-clamp-2 text-[11.5px] leading-snug text-ink-2">{reason}</div>}
+            {reason && <div className="line-clamp-2 text-label leading-snug text-ink-2">{reason}</div>}
             {evidenceKeys.length > 0 && (
               <div className="mt-1 flex flex-wrap gap-1">
-                {evidenceKeys.slice(0, 3).map((key) => <span key={key} className="rounded-md border border-line bg-surface-2 px-1.5 py-0.5 text-[9.5px] font-semibold text-ink-3" title={evidenceLabel(key)}>{evidenceLabel(key)}</span>)}
-                {evidenceKeys.length > 3 && <span className="text-[9.5px] font-bold text-ink-3">+{evidenceKeys.length - 3} more</span>}
+                {evidenceKeys.slice(0, 3).map((key) => <span key={key} className="rounded-sm bg-surface-3 px-1.5 py-0.5 text-meta font-semibold text-ink-2" title={evidenceLabel(key)}>{evidenceLabel(key)}</span>)}
+                {evidenceKeys.length > 3 && <span className="text-meta font-semibold text-ink-2">+{evidenceKeys.length - 3} more</span>}
               </div>
             )}
-            {!reason && evidenceKeys.length === 0 && <span className="text-[11px] text-ink-3">—</span>}
+            {!reason && evidenceKeys.length === 0 && <span className="text-label text-ink-3">—</span>}
           </div>
         )
       },
@@ -248,8 +249,8 @@ export function AuditLogsPage() {
       accessorKey: 'createdAt', header: 'When', size: 140,
       cell: ({ row }) => (
         <div>
-          <div className="whitespace-nowrap font-mono text-[10.5px] font-semibold text-ink-2">{formatTime(row.original.createdAt)}</div>
-          <div className="mt-0.5 text-[10px] text-ink-3">{formatDate(row.original.createdAt)}</div>
+          <div className="whitespace-nowrap tabular text-label font-semibold text-ink">{formatTime(row.original.createdAt)}</div>
+          <div className="mt-0.5 text-meta text-ink-3">{formatDate(row.original.createdAt)}</div>
         </div>
       ),
     },
@@ -257,40 +258,40 @@ export function AuditLogsPage() {
       accessorKey: 'code', header: 'Credential', size: 130,
       cell: ({ row }) => (
         <div>
-          <div className="font-mono text-[11px] font-bold text-gold">{row.original.code}</div>
-          <div className="text-[10px] text-ink-3">{titleCase(row.original.kind)}</div>
+          <div className="tabular text-ui font-semibold text-ink">{row.original.code}</div>
+          <div className="text-meta text-ink-2">{titleCase(row.original.kind)}</div>
         </div>
       ),
     },
     {
       accessorKey: 'name', header: 'Holder', size: 170,
-      cell: ({ row }) => <span className="block max-w-[180px] truncate text-[12px] font-semibold text-ink">{row.original.name || '—'}</span>,
+      cell: ({ row }) => <span className="block max-w-[180px] truncate text-ui font-semibold text-ink">{row.original.name || '—'}</span>,
     },
     {
       accessorKey: 'direction', header: 'Movement', size: 100,
       cell: ({ row }) => (
-        <span className={cn('inline-flex items-center gap-1 text-[11.5px] font-bold', row.original.direction === 'IN' ? 'text-success' : 'text-info')}>
-          {row.original.direction === 'IN' ? <ArrowDownLeft size={13} /> : <ArrowUpRight size={13} />}{row.original.direction}
+        <span className="inline-flex items-center gap-1 text-ui font-semibold text-ink">
+          {row.original.direction === 'IN' ? <ArrowDownLeft size={15} className="text-ink-3" /> : <ArrowUpRight size={15} className="text-ink-3" />}{row.original.direction === 'IN' ? 'In' : 'Out'}
         </span>
       ),
     },
     {
-      accessorKey: 'gate', header: 'Gate / method', size: 150,
+      accessorKey: 'gate', header: 'Gate and method', size: 150,
       accessorFn: (row) => `${row.gate} ${row.method}`,
-      cell: ({ row }) => <span className="whitespace-nowrap text-[11.5px] text-ink-2">{row.original.gate} · {row.original.method}</span>,
+      cell: ({ row }) => <div><div className="text-ui text-ink">{row.original.gate}</div><div className="text-meta text-ink-2">{row.original.method}</div></div>,
     },
     {
       accessorKey: 'result', header: 'Result', size: 108,
-      cell: ({ row }) => <Badge tone={row.original.result === 'Denied' ? 'critical' : 'success'} dot>{row.original.result}</Badge>,
+      cell: ({ row }) => <Badge tone={row.original.result === 'Denied' ? 'critical' : 'success'}>{row.original.result}</Badge>,
     },
     {
       accessorKey: 'detail', header: 'Detail', size: 260,
-      cell: ({ row }) => <span className="block max-w-[320px] text-[11.5px] leading-snug text-ink-2">{row.original.detail || '—'}</span>,
+      cell: ({ row }) => <span className="block max-w-[320px] text-label leading-snug text-ink-2">{row.original.detail || '—'}</span>,
     },
   ], [])
 
   const exportWorkflow = (rows: AuditEvent[]) => {
-    exportCsv(`sentrava-audit-workflow-${new Date().toISOString().slice(0, 10)}.csv`, rows.map((event) => ({
+    exportCsv(`sentrava-audit-workflow-${todayISO()}.csv`, rows.map((event) => ({
       Timestamp: event.createdAt, Record: readableCode(event.recordCode), Description: event.recordName ? friendlyText(event.recordName) : '', Area: moduleLabel(event),
       Action: actionLabel(event.action), From: event.fromStatus, To: event.toStatus, DoneBy: actorName(event.actorId), Username: event.actorId, Role: actorRoleLabel(event.actorRole),
       Reason: event.reason && event.reason !== event.recordName ? friendlyText(event.reason) : '',
@@ -300,7 +301,7 @@ export function AuditLogsPage() {
   }
 
   const exportGate = (rows: GateEvent[]) => {
-    exportCsv(`sentrava-audit-gate-${new Date().toISOString().slice(0, 10)}.csv`, rows.map((event) => ({
+    exportCsv(`sentrava-audit-gate-${todayISO()}.csv`, rows.map((event) => ({
       Timestamp: event.createdAt, Code: event.code, Kind: event.kind, Holder: event.name, Direction: event.direction, Gate: event.gate,
       Method: event.method, Result: event.result, Detail: event.detail, Project: event.projectId ?? '',
     })))
@@ -308,36 +309,21 @@ export function AuditLogsPage() {
   }
 
   const refresh = () => { void auditQuery.refetch() }
-  const scopeName = projectId === 'all' ? 'All authorised projects' : activeProject?.name ?? 'Active project'
+  const scopeName = projectId === 'all' ? 'all your projects' : activeProject?.name ?? 'Active project'
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       <PageHeader
-        eyebrow="Administration · Audit Logs"
-        title="Audit Logs"
+        title="Audit logs"
         description={`Every record change, sign-in, WhatsApp message, document and gate movement for ${scopeName}, with who did it and when. Entries can't be edited or deleted.`}
-        actions={<Button variant="secondary" size="sm" icon={<RefreshCw size={13} className={auditQuery.isFetching ? 'animate-spin' : undefined} />} onClick={refresh} disabled={auditQuery.isFetching}>Refresh</Button>}
+        actions={<Button variant="secondary" icon={<RefreshCw size={15} className={auditQuery.isFetching ? 'animate-spin' : undefined} />} onClick={refresh} disabled={auditQuery.isFetching}>Refresh</Button>}
       />
 
       <section className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-        {[
-          { label: 'Record changes', value: recordChanges, hint: 'Status changes on records', icon: Activity, tone: 'border-gold-bright/25 bg-gold-soft text-gold' },
-          { label: 'Other activity', value: otherActivity, hint: 'Sign-ins, WhatsApp, documents', icon: History, tone: 'border-info/25 bg-info-soft text-info' },
-          { label: 'Gate movements', value: gateEvents.length, hint: deniedCount > 0 ? `${deniedCount} refused at the gate` : 'None refused', icon: ScrollText, tone: deniedCount > 0 ? 'border-critical/25 bg-critical-soft text-critical' : 'border-success/25 bg-success-soft text-success' },
-          { label: 'People involved', value: actorCount, hint: 'Who made these changes', icon: Users, tone: 'border-violet/25 bg-violet-soft text-violet' },
-        ].map((item) => {
-          const Icon = item.icon
-          return (
-            <div key={item.label} className="surface flex items-center gap-3 p-3.5 sm:p-4">
-              <span className={cn('hidden size-10 shrink-0 place-items-center rounded-xl border sm:grid', item.tone)}><Icon size={17} /></span>
-              <div className="min-w-0">
-                <div className="text-[10.5px] font-extrabold uppercase tracking-[0.1em] text-ink-2">{item.label}</div>
-                <div className="font-display text-[22px] font-semibold leading-tight text-ink">{item.value}</div>
-                <div className="text-[10.5px] leading-snug text-ink-2">{item.hint}</div>
-              </div>
-            </div>
-          )
-        })}
+        <KpiCard label="Record changes" value={recordChanges} icon={<Activity size={16} />} hint="Status changes on records" loading={auditQuery.isLoading && !auditQuery.data} />
+        <KpiCard label="Other activity" value={otherActivity} icon={<History size={16} />} hint="Sign-ins, WhatsApp, documents" loading={auditQuery.isLoading && !auditQuery.data} />
+        <KpiCard label="Gate movements" value={gateEvents.length} icon={<ScrollText size={16} />} tone={deniedCount > 0 ? 'critical' : 'success'} hint={deniedCount > 0 ? `${deniedCount} refused at the gate` : 'None refused'} loading={auditQuery.isLoading && !auditQuery.data} />
+        <KpiCard label="People involved" value={actorCount} icon={<Users size={16} />} hint="Who made these changes" loading={auditQuery.isLoading && !auditQuery.data} />
       </section>
 
       <div className="flex flex-wrap items-center gap-2">
@@ -345,8 +331,8 @@ export function AuditLogsPage() {
           value={tab}
           onValueChange={(id) => setTab(id as AuditTab)}
           tabs={[
-            { id: 'workflow', label: 'Records & activity', count: events.length, icon: <Activity size={13} /> },
-            { id: 'gate', label: 'Gate register', count: gateEvents.length, icon: <ScrollText size={13} /> },
+            { id: 'workflow', label: 'Records and activity', count: events.length, icon: <Activity size={15} /> },
+            { id: 'gate', label: 'Gate register', count: gateEvents.length, icon: <ScrollText size={15} /> },
           ]}
         />
       </div>
@@ -363,16 +349,16 @@ export function AuditLogsPage() {
           columns={workflowColumns}
           getRowId={(row) => row.id}
           enableSelection={false}
-          searchPlaceholder="Search by record, action, person or reason…"
+          searchPlaceholder="Search by record, action, person or reason"
           onExport={exportWorkflow}
           exportLabel="Export CSV"
           onRowClick={openEventRecord}
           emptyTitle="Nothing recorded yet"
           emptyDescription="Submitting, approving or closing records, signing in and sending WhatsApp messages all show up here."
           filters={
-            <select value={actionFilter} onChange={(event) => setActionFilter(event.target.value)} className="field h-9 w-auto min-w-[160px] py-0 text-[12px]" aria-label="Filter by action">
+            <select value={actionFilter} onChange={(event) => setActionFilter(event.target.value)} className="field w-auto min-w-[160px]" aria-label="Filter by action">
               <option value="all">All actions</option>
-              {actions.map((action) => <option key={action} value={action}>{humanizeAction(action)}</option>)}
+              {actions.map((action) => <option key={action} value={action}>{actionLabel(action)}</option>)}
             </select>
           }
         />
@@ -384,13 +370,13 @@ export function AuditLogsPage() {
           columns={gateColumns}
           getRowId={(row) => row.id}
           enableSelection={false}
-          searchPlaceholder="Search by pass, name, gate or detail…"
+          searchPlaceholder="Search by pass, name, gate or detail"
           onExport={exportGate}
           exportLabel="Export CSV"
           emptyTitle="No gate movements yet"
-          emptyDescription="Scan a worker's ID card or pass at the Gate Terminal to record the first entry."
+          emptyDescription="Scan a worker's ID card or pass at the gate terminal to record the first entry."
           filters={
-            <select value={resultFilter} onChange={(event) => setResultFilter(event.target.value)} className="field h-9 w-auto min-w-[140px] py-0 text-[12px]" aria-label="Filter by result">
+            <select value={resultFilter} onChange={(event) => setResultFilter(event.target.value)} className="field w-auto min-w-[140px]" aria-label="Filter by result">
               <option value="all">All results</option>
               <option value="Granted">Granted</option>
               <option value="Denied">Denied</option>
@@ -399,7 +385,7 @@ export function AuditLogsPage() {
         />
       )}
 
-      <p className="px-1 text-[10.5px] leading-relaxed text-ink-3">
+      <p className="max-w-[70ch] px-1 text-label leading-relaxed text-ink-2">
         Entries can't be changed or deleted. Record changes show who made them, their role, the reason and the evidence given. Gate movements show every entry, exit and refusal for the selected project, most recent first.
       </p>
     </div>

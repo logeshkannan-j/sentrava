@@ -185,8 +185,8 @@ function freePort() {
 
 function serverEnv(name, port, env) {
   const base = {
-    ...process.env, OLLAMA_MODEL: '', AGENT_PROVIDER: '', WHATSAPP_AGENT: '', WHATSAPP_WEBHOOK_PORT: '', HOST: '', SENTRAVA_SERVE_APP: '',
-    SENTRAVA_DEMO_SIGN_IN: '', DEEPSEEK_API_KEY: '',
+    ...process.env, OLLAMA_MODEL: '', AGENT_PROVIDER: '', SENTRAVA_AI_BASE_URL: '', SENTRAVA_AI_MODEL: '', SENTRAVA_AI_API_KEY: '', SENTRAVA_AI_CHAT: '', WHATSAPP_AGENT: '', WHATSAPP_WEBHOOK_PORT: '', HOST: '', SENTRAVA_SERVE_APP: '',
+    SENTRAVA_DEMO_SIGN_IN: '', DEEPSEEK_API_KEY: '', SENTRAVA_ADMIN_PASSWORD: '', SENTRAVA_DEMO_PASSWORD: '', SENTRAVA_STORAGE_DRIVER: '',
   }
   // Developer shell settings must not change which projects or role the test server uses.
   delete base.SENTRAVA_DEV_ROLE
@@ -264,4 +264,19 @@ test('SENTRAVA_WORKSPACE_FILE=none keeps the sample dataset', async () => {
   const server = await startServer('workspace-none', { SENTRAVA_WORKSPACE_FILE: 'none', SENTRAVA_AUTH_REQUIRED: 'false', SENTRAVA_DEV_ROLE: 'org_admin' })
   const context = await getJson(server.baseUrl, '/api/context')
   assert.equal(context.data.projects.length, 3)
+})
+
+test('a workspace behind sign-in is a real site: a private administrator password and no sample accounts', async () => {
+  const file = writeWorkspace('real-site.json')
+  await assert.rejects(startServer('real-site-no-password', { SENTRAVA_WORKSPACE_FILE: file, SENTRAVA_AUTH_REQUIRED: 'true' }), /SENTRAVA_ADMIN_PASSWORD/)
+  await assert.rejects(startServer('real-site-public-password', { SENTRAVA_WORKSPACE_FILE: file, SENTRAVA_AUTH_REQUIRED: 'true', SENTRAVA_ADMIN_PASSWORD: 'Sentrava@2026' }), /public demo password/)
+  const server = await startServer('real-site', { SENTRAVA_WORKSPACE_FILE: file, SENTRAVA_AUTH_REQUIRED: 'true', SENTRAVA_ADMIN_PASSWORD: 'Harbour2026site' })
+  const login = (username, password) => fetch(`${server.baseUrl}/api/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username, password }) })
+  assert.equal((await login('safety.manager', 'Sentrava@2026')).status, 401)
+  assert.equal((await login('admin', 'Sentrava@2026')).status, 401)
+  const signedIn = await login('admin', 'Harbour2026site')
+  assert.equal(signedIn.status, 200)
+  const demos = await getJson(server.baseUrl, '/api/auth/demo-accounts')
+  assert.deepEqual(demos.data.accounts, [])
+  assert.equal(demos.data.visible, false)
 })

@@ -25,11 +25,11 @@ interface ToastContextValue {
 
 const ToastContext = createContext<ToastContextValue | null>(null)
 
-const styles: Record<ToastVariant, { icon: typeof Info; color: string; border: string; bg: string }> = {
-  success: { icon: CheckCircle2, color: 'text-success', border: 'border-l-success', bg: 'bg-success-soft' },
-  error: { icon: XCircle, color: 'text-critical', border: 'border-l-critical', bg: 'bg-critical-soft' },
-  warning: { icon: TriangleAlert, color: 'text-warning', border: 'border-l-warning', bg: 'bg-warning-soft' },
-  info: { icon: Info, color: 'text-info', border: 'border-l-info', bg: 'bg-info-soft' },
+const styles: Record<ToastVariant, { icon: typeof Info; color: string }> = {
+  success: { icon: CheckCircle2, color: 'text-success' },
+  error: { icon: XCircle, color: 'text-critical' },
+  warning: { icon: TriangleAlert, color: 'text-warning' },
+  info: { icon: Info, color: 'text-action' },
 }
 
 export function ToastProvider({ children }: { children: ReactNode }) {
@@ -70,16 +70,16 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             const style = styles[item.variant]
             const Icon = style.icon
             return (
-              <div key={item.id} role={item.variant === 'error' ? 'alert' : 'status'} className={cn('pointer-events-auto relative w-full max-w-[380px] overflow-hidden rounded-xl border border-line border-l-[3px] bg-surface shadow-pop animate-slide-in', style.border)}>
-                <div className="flex items-start gap-3 p-3.5 pr-9">
-                  <span className={cn('mt-0.5 grid size-7 shrink-0 place-items-center rounded-lg', style.bg, style.color)}><Icon size={16} /></span>
+              <div key={item.id} role={item.variant === 'error' ? 'alert' : 'status'} className="pointer-events-auto relative w-full max-w-[400px] overflow-hidden rounded-lg border border-line bg-surface shadow-pop animate-slide-in">
+                <div className="flex items-start gap-3 p-3.5 pr-11">
+                  <span className={cn('mt-0.5 shrink-0', style.color)}><Icon size={20} /></span>
                   <div className="min-w-0">
-                    <div className="text-[12.5px] font-bold leading-snug text-ink">{item.title}</div>
-                    {item.description && <div className="mt-0.5 text-[11.5px] leading-relaxed text-ink-2">{item.description}</div>}
+                    <div className="text-ui font-semibold leading-snug text-ink">{item.title}</div>
+                    {item.description && <div className="mt-0.5 text-label leading-relaxed text-ink-2">{item.description}</div>}
                   </div>
                 </div>
-                <button type="button" onClick={() => dismiss(item.id)} className="absolute right-2.5 top-2.5 grid size-6 place-items-center rounded-md text-ink-3 hover:bg-surface-3 hover:text-ink" aria-label="Dismiss notification"><X size={13} /></button>
-                <span className="absolute bottom-0 left-0 h-[2px] w-full origin-left bg-current opacity-25" style={{ color: item.variant === 'success' ? 'var(--success)' : item.variant === 'error' ? 'var(--critical)' : item.variant === 'warning' ? 'var(--warning)' : 'var(--info)', animation: `toast-progress ${item.duration}ms linear forwards` }} />
+                <button type="button" onClick={() => dismiss(item.id)} className="absolute right-1.5 top-1.5 grid size-9 place-items-center rounded-md text-ink-3 hover:bg-surface-3 hover:text-ink" aria-label="Dismiss"><X size={16} /></button>
+                <span className="absolute bottom-0 left-0 h-[3px] w-full origin-left bg-current opacity-60" style={{ color: item.variant === 'success' ? 'var(--success)' : item.variant === 'error' ? 'var(--critical)' : item.variant === 'warning' ? 'var(--warning)' : 'var(--info)', animation: `toast-progress ${item.duration}ms linear forwards` }} />
               </div>
             )
           })}

@@ -39,6 +39,28 @@ export function useMediaQuery(query: string): boolean {
   return matches
 }
 
+/**
+ * Run something once the browser has nothing more urgent to do, or after `timeout` ms at the latest.
+ * Returns a function that cancels it. Browsers without requestIdleCallback (Safari) wait a short moment instead.
+ */
+export function whenIdle(callback: () => void, timeout = 2000): () => void {
+  if (typeof window === 'undefined') return () => undefined
+  const request = window.requestIdleCallback as typeof window.requestIdleCallback | undefined
+  if (request) {
+    const id = request(() => callback(), { timeout })
+    return () => window.cancelIdleCallback(id)
+  }
+  const id = window.setTimeout(callback, Math.min(timeout, 400))
+  return () => window.clearTimeout(id)
+}
+
+/** False at first, true once the page has settled (see `whenIdle`). For things that can wait until after the first paint. */
+export function useIdle(timeout = 2000): boolean {
+  const [idle, setIdle] = useState(false)
+  useEffect(() => whenIdle(() => setIdle(true), timeout), [timeout])
+  return idle
+}
+
 export function useNow(intervalMs = 30000): number {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {

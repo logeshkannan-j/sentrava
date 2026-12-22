@@ -4,6 +4,8 @@
 //   • Ollama  — local and free (OLLAMA_MODEL, optional OLLAMA_BASE_URL / OLLAMA_NUM_CTX)
 //   • DeepSeek — cloud, pay-per-use, OpenAI-compatible (DEEPSEEK_API_KEY, optional DEEPSEEK_MODEL / DEEPSEEK_BASE_URL)
 // When both are configured DeepSeek is tried first unless AGENT_PROVIDER says otherwise; the other is the fallback.
+// customProvider() describes a third, OpenAI-compatible server (SENTRAVA_AI_BASE_URL / SENTRAVA_AI_MODEL, optional
+// SENTRAVA_AI_API_KEY) for Biggie's web chat; the WhatsApp agent's own provider list does not change.
 // Tools never commit changes themselves: they only read data or prepare drafts that a person confirms.
 import { deepSeekConfig } from './deepseek.mjs'
 
@@ -22,19 +24,44 @@ const positiveInt = (value, fallback) => {
   return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback
 }
 
+/** DeepSeek as an agent provider, or null without a key. */
+export function deepSeekProvider(env = process.env) {
+  const deepseek = deepSeekConfig(env)
+  return deepseek.configured
+    ? { provider: 'deepseek', kind: 'openai', baseUrl: deepseek.baseUrl, apiKey: deepseek.apiKey, model: deepseek.model, local: false, label: `DeepSeek ${deepseek.model} (cloud)`, extraBody: { thinking: { type: 'disabled' } } }
+    : null
+}
+
+/** A local Ollama model as an agent provider, or null when OLLAMA_MODEL is not set. */
+export function ollamaProvider(env = process.env) {
+  const ollamaModel = String(env.OLLAMA_MODEL ?? '').trim()
+  return ollamaModel
+    ? { provider: 'ollama', kind: 'ollama', baseUrl: (String(env.OLLAMA_BASE_URL ?? '').trim() || DEFAULT_OLLAMA_URL).replace(/\/+$/, ''), model: ollamaModel, numCtx: positiveInt(env.OLLAMA_NUM_CTX, DEFAULT_OLLAMA_CTX), local: true, label: `Ollama ${ollamaModel} (local, free)` }
+    : null
+}
+
+const LOCAL_HOST = /^(localhost|127(?:\.\d{1,3}){3}|\[::1\]|::1|0\.0\.0\.0|10(?:\.\d{1,3}){3}|192\.168(?:\.\d{1,3}){2}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2}|[^.]+\.local)$/i
+
+/**
+ * Any OpenAI-compatible server the administrator names (LM Studio, vLLM, Ollama's /v1 API, a hosted service):
+ * SENTRAVA_AI_BASE_URL (up to and including /v1) and SENTRAVA_AI_MODEL, with SENTRAVA_AI_API_KEY when the server
+ * needs one. Returns null unless both are set and the address is http(s). There is no default address.
+ */
+export function customProvider(env = process.env) {
+  const baseUrl = String(env.SENTRAVA_AI_BASE_URL ?? '').trim().replace(/\/+$/, '')
+  const model = String(env.SENTRAVA_AI_MODEL ?? '').trim()
+  if (!baseUrl || !model) return null
+  let url
+  try { url = new URL(baseUrl) } catch { return null }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return null
+  const local = LOCAL_HOST.test(url.hostname)
+  return { provider: 'custom', kind: 'openai', baseUrl, apiKey: String(env.SENTRAVA_AI_API_KEY ?? '').trim(), model, local, label: `${model} at ${url.host}${local ? ' (local)' : ''}` }
+}
+
 export function agentConfig(env = process.env) {
   const switchValue = String(env.WHATSAPP_AGENT ?? '').trim().toLowerCase()
   const disabled = ['off', 'false', '0', 'no'].includes(switchValue)
-  const deepseek = deepSeekConfig(env)
-  const ollamaModel = String(env.OLLAMA_MODEL ?? '').trim()
-  const available = {
-    deepseek: deepseek.configured
-      ? { provider: 'deepseek', kind: 'openai', baseUrl: deepseek.baseUrl, apiKey: deepseek.apiKey, model: deepseek.model, local: false, label: `DeepSeek ${deepseek.model} (cloud)`, extraBody: { thinking: { type: 'disabled' } } }
-      : null,
-    ollama: ollamaModel
-      ? { provider: 'ollama', kind: 'ollama', baseUrl: (String(env.OLLAMA_BASE_URL ?? '').trim() || DEFAULT_OLLAMA_URL).replace(/\/+$/, ''), model: ollamaModel, numCtx: positiveInt(env.OLLAMA_NUM_CTX, DEFAULT_OLLAMA_CTX), local: true, label: `Ollama ${ollamaModel} (local, free)` }
-      : null,
-  }
+  const available = { deepseek: deepSeekProvider(env), ollama: ollamaProvider(env) }
   const requested = String(env.AGENT_PROVIDER ?? '').trim().toLowerCase()
   const order = requested === 'ollama' ? ['ollama', 'deepseek'] : ['deepseek', 'ollama']
   const providers = order.map((key) => available[key]).filter(Boolean)
@@ -167,7 +194,7 @@ async function callModel(provider, system, transcript, tools, { fetchImpl, timeo
       .map((call, index) => ({ id: `call_${step}_${index}`, name: call?.function?.name, args: parseArgs(call?.function?.arguments) }))
       .filter((call) => known.has(call.name))
     if (!toolCalls.length && known.size) toolCalls = textToolCalls(message.content, known).map((call, index) => ({ ...call, id: `call_${step}_t${index}` }))
-    return { content: message.content ?? '', toolCalls }
+    return { content: message.content ?? '', toolCalls, model: typeof result.data?.model === 'string' ? result.data.model : '' }
   }
 
   const body = {
@@ -179,30 +206,35 @@ async function callModel(provider, system, transcript, tools, { fetchImpl, timeo
     ...(provider.extraBody ?? {}),
     ...(tools.length ? { tools: toolSpecs(tools), tool_choice: 'auto' } : {}),
   }
-  const result = await postJson(fetchImpl, `${provider.baseUrl}/chat/completions`, body, { headers: { authorization: `Bearer ${provider.apiKey}` }, timeoutMs })
+  const result = await postJson(fetchImpl, `${provider.baseUrl}/chat/completions`, body, { headers: authHeaders(provider), timeoutMs })
   if (!result.ok) throw new Error(`${provider.provider} HTTP ${result.status}: ${String(result.data?.error?.message ?? result.text).slice(0, 200)}`)
   const message = result.data?.choices?.[0]?.message ?? {}
   let toolCalls = (Array.isArray(message.tool_calls) ? message.tool_calls : [])
     .map((call, index) => ({ id: call?.id || `call_${step}_${index}`, name: call?.function?.name, args: parseArgs(call?.function?.arguments) }))
     .filter((call) => known.has(call.name))
   if (!toolCalls.length && known.size) toolCalls = textToolCalls(message.content, known).map((call, index) => ({ ...call, id: `call_${step}_t${index}` }))
-  return { content: message.content ?? '', toolCalls }
+  return { content: message.content ?? '', toolCalls, model: typeof result.data?.model === 'string' ? result.data.model : '' }
 }
+
+// The bearer key goes only to a provider that has one: a local OpenAI-compatible server may need none.
+const authHeaders = (provider) => (provider.apiKey ? { authorization: `Bearer ${provider.apiKey}` } : {})
 
 // ---------- Loop ----------
 
 async function loopWith(provider, { system, messages, tools, executeTool, maxSteps, fetchImpl, deadline }) {
   const transcript = [...messages]
   const toolsUsed = []
+  let responseModel = ''
   const remaining = () => deadline - Date.now()
   const callTimeout = () => Math.max(1000, Math.min(remaining(), provider.local ? OLLAMA_CALL_TIMEOUT_MS : CLOUD_CALL_TIMEOUT_MS))
   for (let step = 0; step < maxSteps; step += 1) {
     if (remaining() <= 1000) throw new Error('agent time budget exhausted')
     const reply = await callModel(provider, system, transcript, tools, { fetchImpl, timeoutMs: callTimeout(), step })
+    if (reply.model) responseModel = reply.model
     if (!reply.toolCalls.length) {
       const content = cleanModelText(reply.content)
       if (!content) throw new Error('model returned an empty reply')
-      return { content, toolsUsed, steps: step + 1 }
+      return { content, toolsUsed, steps: step + 1, responseModel }
     }
     transcript.push({ role: 'assistant', content: cleanModelText(reply.content), toolCalls: reply.toolCalls })
     for (const call of reply.toolCalls.slice(0, 4)) {
@@ -222,15 +254,16 @@ async function loopWith(provider, { system, messages, tools, executeTool, maxSte
   const final = await callModel(provider, system, transcript, [], { fetchImpl, timeoutMs: callTimeout(), step: maxSteps })
   const content = cleanModelText(final.content)
   if (!content) throw new Error('model returned an empty reply')
-  return { content, toolsUsed, steps: maxSteps + 1 }
+  return { content, toolsUsed, steps: maxSteps + 1, responseModel: final.model || responseModel }
 }
 
 /**
  * Run the tool-calling loop. `messages` are prior turns plus the new user message ({ role, content }).
- * Returns { content, toolsUsed, provider, model } or null when every provider failed — callers then
- * answer with the deterministic engine so the person still gets a reply.
+ * Returns { content, toolsUsed, provider, model, responseModel } or null when every provider failed — callers then
+ * answer with the deterministic engine so the person still gets a reply. `responseModel` is the model name the
+ * server reported, when it reported one.
  */
-export async function runAgent({ config = agentConfig(), system, messages, tools, executeTool, maxSteps = 5, fetchImpl = fetch, onProviderError }) {
+export async function runAgent({ config = agentConfig(), system, messages, tools, executeTool, maxSteps = 5, fetchImpl = fetch, onProviderError, logPrefix = '[whatsapp-agent]' }) {
   if (!config.enabled) return null
   const deadline = Date.now() + config.timeoutMs
   for (const provider of config.providers) {
@@ -240,7 +273,7 @@ export async function runAgent({ config = agentConfig(), system, messages, tools
       return { ...result, provider: provider.provider, model: provider.model }
     } catch (error) {
       const reason = error?.name === 'TimeoutError' ? 'timed out' : error?.message ?? 'request failed'
-      console.warn(`[whatsapp-agent] ${provider.label} failed: ${reason}`)
+      console.warn(`${logPrefix} ${provider.label} failed: ${reason}`)
       onProviderError?.(provider, reason)
     }
   }
@@ -291,7 +324,7 @@ export async function extractWithModel({ config = agentConfig(), system, message
           tools: toolSpecs([{ name, description, parameters: schema }]),
           tool_choice: { type: 'function', function: { name } },
         }
-        const result = await postJson(fetchImpl, `${provider.baseUrl}/chat/completions`, body, { headers: { authorization: `Bearer ${provider.apiKey}` }, timeoutMs })
+        const result = await postJson(fetchImpl, `${provider.baseUrl}/chat/completions`, body, { headers: authHeaders(provider), timeoutMs })
         if (!result.ok) throw new Error(`${provider.provider} HTTP ${result.status}: ${String(result.data?.error?.message ?? result.text).slice(0, 200)}`)
         const call = (result.data?.choices?.[0]?.message?.tool_calls ?? []).find((item) => item?.function?.name === name)
         args = call ? parseArgs(call.function.arguments) : null

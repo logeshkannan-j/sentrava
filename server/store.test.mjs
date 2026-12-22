@@ -10,6 +10,8 @@ import { getWorkflowActions } from './workflows.mjs'
 import { canCreateRecord, canEditRecord, canAccessDepartment, canManageUsers, canSendWhatsApp, canUseGate, canViewType, createTypesForRole, departmentsForRole, allowedTypesForRole, getRoleCatalog, resolveRequestContext } from './access.mjs'
 import { DEMO_PASSWORD, DEMO_USERS, PRIMARY_ROLES, hashPassword, hashToken, normalizePhoneNumber, verifyPassword } from './identity.mjs'
 import { detectRegisterFocus, generateAiReply } from './ai.mjs'
+import { nextReference } from './registers.mjs'
+import { setSiteTimeZone, siteDay, siteDayPlus, siteTimeZone } from './site-time.mjs'
 
 test('record validation rejects unsupported categories and invalid calendar dates', () => {
   const invalid = validateRecord({
@@ -529,4 +531,68 @@ test('AI focus keeps the shown register for follow-ups but yields to an explicit
   assert.equal(followUp.meta.focusType, 'observation')
   assert.match(followUp.content, /OBS-2026-001/)
   assert.doesNotMatch(followUp.content, /PTW-2026-001/)
+})
+test('a real site has only the administrator account, and a changed password setting is the way back in', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sentrava-real-site-'))
+  const file = join(dir, 'site.sqlite')
+  try {
+    // A sample database first: nine accounts on the public demo password.
+    let store = createStore(file, { seed: true })
+    assert.equal(store.listUsers().length, DEMO_USERS.length)
+    const keptId = store.createUser({ username: 'site.engineer', displayName: 'Site Engineer', role: 'engineering_manager', department: 'engineering', password: 'Engineer2026x', projectIds: '*' }).id
+    store.close()
+
+    // Opened as a real site: sample people are switched off, the administrator gets the private password.
+    store = createStore(file, { seed: true, adminPassword: 'Harbour2026site' })
+    assert.equal(store.authenticate('admin', DEMO_PASSWORD), null)
+    assert.equal(store.authenticate('safety.manager', DEMO_PASSWORD), null)
+    const admin = store.authenticate('admin', 'Harbour2026site')
+    assert.equal(admin.role, 'org_admin')
+    assert.equal(store.authenticate('site.engineer', 'Engineer2026x').id, keptId)
+    // The administrator then picks their own password in the app; a restart keeps it.
+    store.updateUser(admin.id, { password: 'MyOwnChoice77' })
+    store.close()
+    store = createStore(file, { seed: true, adminPassword: 'Harbour2026site' })
+    assert.equal(store.authenticate('admin', 'Harbour2026site'), null)
+    assert.ok(store.authenticate('admin', 'MyOwnChoice77'))
+    store.close()
+
+    // Forgotten password: changing the setting resets it.
+    store = createStore(file, { seed: true, adminPassword: 'NewSetting2027' })
+    assert.equal(store.authenticate('admin', 'MyOwnChoice77'), null)
+    assert.ok(store.authenticate('admin', 'NewSetting2027'))
+    store.close()
+
+    // A brand-new real site never gets the sample people at all.
+    const fresh = createStore(':memory:', { seed: true, adminPassword: 'Harbour2026site' })
+    assert.deepEqual(fresh.listUsers().map((user) => user.username), ['admin'])
+    fresh.close()
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('"today" is the site\'s day: India unless Settings name another time zone, never the UTC date', () => {
+  // 20:15 UTC on 22 December is already 01:45 on 23 December in India.
+  const lateUtc = new Date('2026-12-22T20:15:00.000Z')
+  assert.equal(siteDay(lateUtc, 'Asia/Kolkata'), '2026-12-23')
+  assert.equal(siteDay(lateUtc, 'UTC'), '2026-12-22')
+  assert.equal(siteDayPlus(7, new Date('2026-12-28T20:00:00.000Z'), 'Asia/Kolkata'), '2027-01-05')
+  assert.equal(siteDayPlus(-1, lateUtc, 'Asia/Kolkata'), '2026-12-22')
+  assert.equal(siteDay('not a date'), '')
+  const store = createStore(':memory:', { seed: true })
+  try {
+    assert.equal(siteTimeZone(), 'Asia/Kolkata')
+    // A permit raised at 00:30 on 1 January in India gets the new year's reference.
+    assert.match(nextReference([], 'permit', new Date('2026-12-31T19:00:00.000Z')), /^PTW-2027-/)
+    store.setSetting('timezone', 'Asia/Dubai')
+    assert.equal(siteTimeZone(), 'Asia/Dubai')
+    assert.equal(siteDay(lateUtc), '2026-12-23')
+    assert.match(nextReference([], 'permit', new Date('2026-12-31T19:00:00.000Z')), /^PTW-2026-/)
+    store.setSetting('timezone', 'Not/A_Zone')
+    assert.equal(siteTimeZone(), 'Asia/Kolkata')
+  } finally {
+    store.close()
+    setSiteTimeZone('Asia/Kolkata')
+  }
 })

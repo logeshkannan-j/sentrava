@@ -1,4 +1,5 @@
 import type { MonthlyReport, MonthlyReportData } from '../../lib/types'
+import type { Tone } from '../../lib/utils'
 
 /* Formatting and summary helpers for the monthly safety report, kept apart from the chart
    components so those files export only components. */
@@ -19,6 +20,9 @@ const LONG_MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'Ju
 
 export const formatCount = (value: number | null | undefined) => (typeof value === 'number' && Number.isFinite(value) ? value.toLocaleString('en-IN') : '—')
 
+/** "1 permit", "3 permits"; pass the plural when it is not just an added "s" ("1 near miss", "3 near misses"). */
+export const plural = (count: number, word: string, many = `${word}s`) => `${formatCount(count)} ${count === 1 ? word : many}`
+
 /** "2026-11" → "Nov" (or "Nov 2026" with the year). */
 export function shortMonth(month: string, withYear = false) {
   const [year, number] = month.split('-')
@@ -32,6 +36,11 @@ export function longMonth(month: string) {
   return `${LONG_MONTHS[Number(number) - 1] ?? month} ${year}`
 }
 
+/** "2026-11" → "November". */
+export function monthName(month: string) {
+  return LONG_MONTHS[Number(month.split('-')[1]) - 1] ?? month
+}
+
 /** "Apr–Nov 2026", or "Dec 2026–Jan 2027" across years. */
 export function monthRange(months: string[]) {
   if (!months.length) return ''
@@ -43,25 +52,32 @@ export function monthRange(months: string[]) {
     : `${shortMonth(first, true)}–${shortMonth(last, true)}`
 }
 
-/** One-sentence summary of the month for the dashboard hero. */
+/** How old the month's open observations are: those under 7 days, and those 7 days or older. Null when the report has no age split. */
+export function openObservationAge(data: MonthlyReportData) {
+  const buckets = data.observations?.openAgeing
+  if (!buckets?.length) return null
+  const isUnder7 = (label: string) => /under 7|< ?7/i.test(label)
+  const under7 = buckets.filter((bucket) => isUnder7(bucket.label)).reduce((sum, bucket) => sum + bucket.count, 0)
+  const older = buckets.filter((bucket) => !isUnder7(bucket.label)).reduce((sum, bucket) => sum + bucket.count, 0)
+  return { under7, older }
+}
+
+/** One sentence that sums up the month, for the strip under the dashboard's site safety board. */
 export function reportHeadline(report: MonthlyReport, projectName: string) {
   const data = report.data
-  const parts: string[] = []
   const obs = data.observations?.month
   if (obs) {
-    const under7 = data.observations?.openAgeing?.find((bucket) => /under 7|< ?7/i.test(bucket.label))?.count
-    const openNote = obs.open === 0 ? 'none left open' : `${formatCount(obs.open)} still open${under7 === obs.open ? ' (all under 7 days old)' : ''}`
-    parts.push(`${projectName} closed ${closedPercent(obs.closed, obs.total)}% of ${formatCount(obs.total)} safety observations in ${longMonth(report.month)}, with ${openNote}.`)
-  } else {
-    parts.push(`${projectName} safety performance for ${longMonth(report.month)}.`)
+    const age = openObservationAge(data)
+    const openNote = obs.open === 0 ? 'none left open' : `${formatCount(obs.open)} still open${age && age.older === 0 ? ' (all under 7 days old)' : ''}`
+    return `${projectName} closed ${closedPercent(obs.closed, obs.total)}% of ${formatCount(obs.total)} safety observations in ${longMonth(report.month)}, with ${openNote}.`
   }
   const stats = data.statistics
   const injuries: string[] = []
-  if (stats?.firstAid) injuries.push(stats.firstAid.month === 1 ? '1 first-aid case' : `${formatCount(stats.firstAid.month)} first-aid cases`)
-  if (stats?.nearHits) injuries.push(stats.nearHits.month === 0 ? 'no near hits' : `${formatCount(stats.nearHits.month)} near hit${stats.nearHits.month === 1 ? '' : 's'}`)
-  if (stats?.safeManHours) parts.push(`The site worked ${formatCount(stats.safeManHours.month)} safe man-hours${injuries.length ? ` with ${injuries.join(' and ')}` : ''}.`)
-  else if (injuries.length) parts.push(`It recorded ${injuries.join(' and ')}.`)
-  return parts.join(' ')
+  if (stats?.firstAid) injuries.push(plural(stats.firstAid.month, 'first-aid case'))
+  if (stats?.nearHits) injuries.push(stats.nearHits.month === 0 ? 'no near hits' : plural(stats.nearHits.month, 'near hit'))
+  if (stats?.safeManHours) return `${projectName} worked ${formatCount(stats.safeManHours.month)} safe man-hours in ${longMonth(report.month)}${injuries.length ? `, with ${injuries.join(' and ')}` : ''}.`
+  if (injuries.length) return `${projectName} recorded ${injuries.join(' and ')} in ${longMonth(report.month)}.`
+  return `${projectName} safety figures for ${longMonth(report.month)}.`
 }
 
 /** The latest month that has a score, and its rating band. */
@@ -72,6 +88,12 @@ export function latestScore(data: MonthlyReportData) {
   const band = data.scoreBands?.find((item) => latest.score >= item.min && latest.score <= item.max)?.label
   return { ...latest, band }
 }
+
+/** One colour rule for the site safety score wherever it is shown: 81 and above is good, 71 to 80 is to be worked on, below that is poor. */
+export const scoreTone = (score: number): Tone => (score >= 81 ? 'success' : score >= 71 ? 'gold' : 'critical')
+
+/** "79, OK": the score with the report's own rating word. */
+export const scoreLabel = (score: { score: number; band?: string }) => (score.band ? `${score.score}, ${score.band}` : String(score.score))
 
 /** Months in the score series that the report left blank. */
 export function unscoredMonths(data: MonthlyReportData) {

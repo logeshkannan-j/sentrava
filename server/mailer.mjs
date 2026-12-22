@@ -7,7 +7,9 @@ const truthy = (value) => /^(1|true|yes|on)$/i.test(String(value ?? '').trim())
 /**
  * Email settings from the environment (never sent to the browser):
  * SMTP_HOST, SMTP_PORT, SMTP_SECURE, SMTP_USER, SMTP_PASS and MAIL_FROM.
- * The free option is Gmail: smtp.gmail.com, port 465, a Google app password.
+ * The free option on your own computer is Gmail: smtp.gmail.com, port 465, a Google app password.
+ * Hosts that block SMTP (Render's free plan does) use an email service over HTTPS instead:
+ * BREVO_API_KEY and MAIL_FROM (a sender address you verified in Brevo). It is used first when both are set.
  */
 export function mailSettings(env = process.env) {
   const host = String(env.SMTP_HOST ?? '').trim()
@@ -20,7 +22,10 @@ export function mailSettings(env = process.env) {
   // Google shows app passwords in groups of four ("abcd efgh ijkl mnop"); the spaces are not part of it.
   const pass = gmail ? String(env.SMTP_PASS ?? '').replace(/\s+/g, '') : String(env.SMTP_PASS ?? '')
   const from = String(env.MAIL_FROM ?? '').trim() || (user.includes('@') ? `SENTRAVA <${user}>` : '')
-  return { host, port, secure, user, pass, from, gmail, enabled: Boolean(host && from) }
+  const apiKey = String(env.BREVO_API_KEY ?? '').trim()
+  const apiUrl = String(env.BREVO_API_URL ?? '').trim() || 'https://api.brevo.com/v3/smtp/email'
+  const api = Boolean(apiKey && from)
+  return { host, port, secure, user, pass, from, gmail, api, apiKey, apiUrl, enabled: api || Boolean(host && from) }
 }
 
 function maskAddress(address) {
@@ -29,7 +34,7 @@ function maskAddress(address) {
 }
 
 /**
- * Sends sign-in emails through SMTP. Without SMTP settings nothing fails: each message is saved as a
+ * Sends sign-in emails through SMTP or an HTTPS email API. Without email settings nothing fails: each message is saved as a
  * text file in the outbox folder instead (SENTRAVA_OUTBOX_DIR, default data/outbox) and one line is logged.
  */
 export function createMailer({ env = process.env, outboxDir, log = (line) => console.log(line) } = {}) {
@@ -40,8 +45,8 @@ export function createMailer({ env = process.env, outboxDir, log = (line) => con
     const address = settings.from.match(/<([^>]+)>/)?.[1] ?? settings.from
     return {
       enabled: settings.enabled,
-      mode: settings.enabled ? 'smtp' : 'outbox',
-      provider: settings.enabled ? (settings.gmail ? 'Gmail' : settings.host) : null,
+      mode: settings.api ? 'api' : settings.enabled ? 'smtp' : 'outbox',
+      provider: settings.api ? 'Brevo' : settings.enabled ? (settings.gmail ? 'Gmail' : settings.host) : null,
       from: settings.enabled ? address : null,
     }
   }
@@ -61,6 +66,25 @@ export function createMailer({ env = process.env, outboxDir, log = (line) => con
       })
     }
     return transporterPromise
+  }
+
+  /** Send one message through Brevo's HTTPS API. Throws with a short reason when it is refused. */
+  async function sendThroughApi(message) {
+    const named = settings.from.match(/^\s*(.*?)\s*<([^>]+)>\s*$/)
+    const sender = named ? { name: named[1].replace(/^"|"$/g, '') || 'SENTRAVA', email: named[2].trim() } : { name: 'SENTRAVA', email: settings.from }
+    const response = await fetch(settings.apiUrl, {
+      method: 'POST',
+      headers: { 'api-key': settings.apiKey, 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify({
+        sender, to: [{ email: message.to }], subject: message.subject, textContent: message.text,
+        ...(message.html ? { htmlContent: message.html } : {}),
+      }),
+      signal: AbortSignal.timeout(15_000),
+    })
+    if (response.ok) return
+    let detail = ''
+    try { detail = String((await response.json())?.message ?? '') } catch { /* no JSON body */ }
+    throw new Error(`the email service answered ${response.status}${detail ? `: ${detail}` : ''}`)
   }
 
   function saveToOutbox({ to, subject, text, kind = 'message' }, reason) {
@@ -85,13 +109,17 @@ export function createMailer({ env = process.env, outboxDir, log = (line) => con
   async function send(message) {
     if (!settings.enabled) {
       try {
-        return { delivered: false, via: 'outbox', file: saveToOutbox(message, 'is not set up (SMTP_HOST)') }
+        return { delivered: false, via: 'outbox', file: saveToOutbox(message, 'is not set up (BREVO_API_KEY or SMTP_HOST)') }
       } catch (error) {
         log(`SENTRAVA email is not set up and the outbox could not be written: ${error.message}`)
         return { delivered: false, via: 'none', error: error.message }
       }
     }
     try {
+      if (settings.api) {
+        await sendThroughApi(message)
+        return { delivered: true, via: 'api' }
+      }
       const transport = await transporter()
       await transport.sendMail({ from: settings.from, to: message.to, subject: message.subject, text: message.text, html: message.html })
       return { delivered: true, via: 'smtp' }

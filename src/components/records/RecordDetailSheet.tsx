@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { ArrowRight, Check, Clock3, History, Info, Minus, Pencil, ShieldCheck, Workflow, X } from 'lucide-react'
+import { ArrowRight, Clock3, History, Info, Pencil, ShieldCheck, Workflow, X } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { useApp } from '../../lib/app-context'
 import { getRecord, getRecordWorkflow, getWorkflowHistory } from '../../lib/api'
@@ -9,10 +9,10 @@ import { registerFieldsForType } from '../../lib/registers'
 import type { RecordRow, WorkflowAction } from '../../lib/types'
 import { cn, evidenceLabel, formatDate, formatDateTime, formatRelative, humanizeAction, priorityTone, roleLabel, statusTone } from '../../lib/utils'
 import type { WorkflowStepAction } from '../../lib/workflow-types'
-import { Badge, Button, IconButton } from '../ui/primitives'
+import { Badge, Button, IconButton, SignMark } from '../ui/primitives'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../ui/dialog'
 import { DetailGrid, Tabs } from '../ui/tabs'
-import { EmptyState, ErrorState, Skeleton } from '../ui/states'
+import { EmptyState, ErrorState, InlineAlert, Skeleton } from '../ui/states'
 import { RecordFormDialog } from './RecordFormDialog'
 import { WorkflowHistoryList, WorkflowPanel } from './WorkflowPanel'
 import { WorkflowStepDialog } from './WorkflowStepDialog'
@@ -30,11 +30,9 @@ function MetaValue({ type, fieldKey, value, meta, depth = 0 }: { type: string; f
       return (
         <ul className="space-y-1">
           {checklist.map((entry, index) => (
-            <li key={`${entry.label}-${index}`} className="flex items-start gap-1.5">
-              <span className={cn('mt-[2px] grid size-4 shrink-0 place-items-center rounded-full', entry.state === 'yes' ? 'bg-success-soft text-success' : entry.state === 'no' ? 'bg-critical-soft text-critical' : 'bg-surface-3 text-ink-3')} aria-hidden>
-                {entry.state === 'yes' ? <Check size={10} strokeWidth={3} /> : entry.state === 'no' ? <X size={10} strokeWidth={3} /> : <Minus size={10} />}
-              </span>
-              <span><span className="sr-only">{entry.state === 'yes' ? 'Yes: ' : entry.state === 'no' ? 'No: ' : ''}</span>{entry.label}{entry.note && <span className="text-ink-3"> — {entry.note}</span>}</span>
+            <li key={`${entry.label}-${index}`} className="flex items-start gap-2">
+              <SignMark tone={entry.state === 'yes' ? 'success' : entry.state === 'no' ? 'critical' : 'neutral'} size={12} className="mt-1.5" />
+              <span><span className="sr-only">{entry.state === 'yes' ? 'Yes: ' : entry.state === 'no' ? 'No: ' : ''}</span>{entry.label}{entry.note && <span className="text-ink-3">, {entry.note}</span>}</span>
             </li>
           ))}
         </ul>
@@ -49,13 +47,13 @@ function MetaValue({ type, fieldKey, value, meta, depth = 0 }: { type: string; f
   if (value && typeof value === 'object') {
     const entries = Object.entries(value as Record<string, unknown>).filter(([, item]) => item !== '' && item !== null && item !== undefined)
     if (!entries.length) return '—'
-    if (depth > 2) return entries.map(([key, item]) => `${humanizeKey(key)}: ${typeof item === 'object' ? '…' : displayScalar(item)}`).join(' · ')
+    if (depth > 2) return entries.map(([key, item]) => `${humanizeKey(key)}: ${typeof item === 'object' ? '…' : displayScalar(item)}`).join(', ')
     return (
-      <dl className="space-y-1 rounded-lg border border-line-soft bg-surface px-2.5 py-1.5">
+      <dl className="space-y-1 border-l-2 border-line pl-3">
         {entries.map(([key, item]) => (
           <div key={key} className="flex flex-wrap gap-x-1.5">
-            <dt className="text-[10.5px] font-bold text-ink-2">{humanizeKey(key)}:</dt>
-            <dd className="text-[11.5px]"><MetaValue type={type} fieldKey={key} value={item} meta={value as Record<string, unknown>} depth={depth + 1} /></dd>
+            <dt className="text-meta font-semibold text-ink-2">{humanizeKey(key)}:</dt>
+            <dd className="text-label"><MetaValue type={type} fieldKey={key} value={item} meta={value as Record<string, unknown>} depth={depth + 1} /></dd>
           </div>
         ))}
       </dl>
@@ -98,14 +96,14 @@ export function RecordDetailSheet({ recordId, open, onClose }: { recordId: strin
         <DialogContent variant="sheet" hideClose className="flex max-w-[580px] flex-col gap-0 p-0" aria-describedby="record-detail-desc">
           {recordQuery.isLoading ? (
             <div className="p-6">
-              <div className="flex items-center justify-between"><Skeleton className="h-4 w-24" /><Skeleton className="size-8 rounded-lg" /></div>
+              <div className="flex items-center justify-between"><Skeleton className="h-4 w-24" /><Skeleton className="size-10" /></div>
               <Skeleton className="mt-5 h-6 w-3/4" />
               <Skeleton className="mt-3 h-3 w-1/2" />
               <div className="mt-8 grid grid-cols-2 gap-4">{[...Array(8)].map((_, index) => <div key={index}><Skeleton className="h-2.5 w-16" /><Skeleton className="mt-2 h-4 w-28" /></div>)}</div>
             </div>
           ) : recordQuery.isError || !record ? (
             <div className="p-6">
-              <div className="flex justify-end"><IconButton label="Close record" onClick={onClose}><X size={17} /></IconButton></div>
+              <div className="flex justify-end"><IconButton label="Close record" onClick={onClose}><X size={18} /></IconButton></div>
               <ErrorState message={recordQuery.isError ? (recordQuery.error as Error).message : 'This record is not available in the selected project scope.'} onRetry={() => recordQuery.refetch()} />
             </div>
           ) : (
@@ -166,24 +164,23 @@ function RecordBody({ record, events, eventsLoading, projectName, tab, setTab, r
   return (
     <>
       <DialogHeader className="sticky top-0 z-10 shrink-0 border-b border-line bg-surface px-5 pb-3.5 pt-4 pr-14 sm:px-6">
-        <button type="button" onClick={onClose} className="absolute right-4 top-4 grid size-8 place-items-center rounded-lg text-ink-2 transition-colors hover:bg-surface-3 hover:text-ink" aria-label="Close record"><X size={17} /></button>
+        <button type="button" onClick={onClose} className="absolute right-3 top-3 grid size-10 place-items-center rounded-lg text-ink-2 transition-colors hover:bg-surface-3 hover:text-ink" aria-label="Close record"><X size={18} /></button>
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="font-mono text-[11px] font-bold text-gold">{record.code}</span>
+          <span className="font-mono text-label font-bold text-action">{record.code}</span>
           <Badge tone={statusTone(record.status)} dot>{record.status}</Badge>
           {record.priority && <Badge tone={priorityTone(record.priority)}>{record.priority}</Badge>}
         </div>
-        <DialogTitle className="mt-1 text-[19px] leading-snug">{record.name}</DialogTitle>
-        <DialogDescription id="record-detail-desc">{recordTypeLabel(record.type)} · {projectName} · v{record.version}</DialogDescription>
+        <DialogTitle className="mt-1 text-h3 leading-snug">{record.name}</DialogTitle>
+        <DialogDescription id="record-detail-desc">{recordTypeLabel(record.type)}, {projectName}, version {record.version}</DialogDescription>
         <div className="mt-3">
           <Tabs
-            size="sm"
             value={tab}
             onValueChange={setTab}
             className="w-fit"
             tabs={[
-              { id: 'overview', label: 'Overview', icon: <Info size={12} /> },
-              { id: 'workflow', label: 'Workflow', icon: <Workflow size={12} />, count: nextStepCount ?? actions.length },
-              { id: 'history', label: 'History', icon: <History size={12} />, count: events.length },
+              { id: 'overview', label: 'Overview', icon: <Info size={14} /> },
+              { id: 'workflow', label: 'Workflow', icon: <Workflow size={14} />, count: nextStepCount ?? actions.length },
+              { id: 'history', label: 'History', icon: <History size={14} />, count: events.length },
             ]}
           />
         </div>
@@ -191,13 +188,13 @@ function RecordBody({ record, events, eventsLoading, projectName, tab, setTab, r
 
       <div className="muted-scroll min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-6">
         {tab === 'overview' && (
-          <div className="space-y-5">
-            {readOnly && <div className="rounded-xl border border-warning/25 bg-warning-soft px-3.5 py-2.5 text-[11.5px] leading-relaxed text-warning">Portfolio scope is read-only. Select a specific project to edit this record or run workflow actions.</div>}
+          <div className="space-y-6">
+            {readOnly && <InlineAlert tone="warning">You are viewing all projects, so this record is read-only. Choose one project to edit it or run workflow steps.</InlineAlert>}
             {record.type === 'worker' && <WorkerPhotoSection workerId={record.id} name={record.name} code={record.code} projectId={record.projectId} />}
             {record.description && (
               <div>
-                <div className="eyebrow mb-1.5">Description</div>
-                <p className="rounded-xl border border-line-soft bg-surface-2/60 px-3.5 py-3 text-[12.5px] leading-relaxed text-ink">{record.description}</p>
+                <h3 className="mb-1.5 font-display text-sub font-semibold text-ink">Description</h3>
+                <p className="max-w-[70ch] text-body leading-relaxed text-ink">{record.description}</p>
               </div>
             )}
             <DetailGrid
@@ -205,31 +202,31 @@ function RecordBody({ record, events, eventsLoading, projectName, tab, setTab, r
               items={[
                 { label: 'Module', value: record.module },
                 { label: 'Record type', value: recordTypeLabel(record.type) },
-                { label: 'Owner / responsible', value: record.owner },
-                ...(record.trade ? [{ label: 'Trade / discipline', value: record.trade }] : []),
+                { label: 'Owner', value: record.owner },
+                ...(record.trade ? [{ label: 'Trade', value: record.trade }] : []),
                 ...(record.location ? [{ label: 'Location', value: record.location }] : []),
-                { label: 'Due / effective date', value: <span className="font-mono text-[12px]">{formatDate(record.date)}</span> },
+                { label: 'Date', value: <span className="tabular text-ui">{formatDate(record.date)}</span> },
                 { label: 'Created', value: formatDateTime(record.createdAt) },
-                { label: 'Last updated', value: record.updatedAt ? formatDateTime(record.updatedAt) : '—' },
+                { label: 'Last updated', value: record.updatedAt ? formatDateTime(record.updatedAt) : 'Not updated yet' },
               ]}
             />
             {metaEntries.length > 0 && (
               <div>
-                <div className="eyebrow mb-2">Record details</div>
-                <div className="overflow-hidden rounded-xl border border-line-soft">
+                <h3 className="mb-2 font-display text-sub font-semibold text-ink">Record details</h3>
+                <div className="border-t border-line-soft">
                   <dl className="divide-y divide-line-soft">
                     {metaEntries.map(([key, value]) => (
-                      <div key={key} className="grid grid-cols-[40%_60%] gap-3 bg-surface-2/40 px-3.5 py-2.5">
-                        <dt className="text-[11px] font-bold text-ink-2">{fieldLabel(record.type, key)}</dt>
-                        <dd className="break-words text-[12px] font-medium text-ink"><MetaValue type={record.type} fieldKey={key} value={value} meta={record.meta ?? {}} /></dd>
+                      <div key={key} className="grid grid-cols-[40%_60%] gap-3 py-2.5">
+                        <dt className="text-label font-semibold text-ink-2">{fieldLabel(record.type, key)}</dt>
+                        <dd className="break-words text-ui text-ink"><MetaValue type={record.type} fieldKey={key} value={value} meta={record.meta ?? {}} /></dd>
                       </div>
                     ))}
                   </dl>
                 </div>
               </div>
             )}
-            <div className="flex items-start gap-2 rounded-xl border border-line-soft bg-surface-2/40 px-3.5 py-2.5 text-[11px] leading-relaxed text-ink-3">
-              <ShieldCheck size={14} className="mt-0.5 shrink-0 text-success" />
+            <div className="flex items-start gap-2 rounded-md bg-surface-2 px-3.5 py-3 text-label leading-relaxed text-ink-2">
+              <ShieldCheck size={16} className="mt-0.5 shrink-0 text-ink-3" />
               <span>The status only changes through the workflow steps, and every step is kept in the history with who did it and when.</span>
             </div>
           </div>
@@ -239,34 +236,34 @@ function RecordBody({ record, events, eventsLoading, projectName, tab, setTab, r
 
         {tab === 'workflow' && !workflowPanel && (
           <div className="space-y-3">
-            <p className="text-[12px] leading-relaxed text-ink-2">The next steps depend on where this record is in its workflow and on your role.</p>
+            <p className="text-ui leading-relaxed text-ink-2">The next steps depend on where this record is in its workflow and on your role.</p>
             {actions.length === 0 ? (
               <EmptyState
                 icon={<Workflow size={21} />}
-                title={readOnly ? 'Switch to a project to act' : 'No workflow actions available'}
-                description={readOnly ? 'Workflow transitions need a specific project context.' : `“${record.status}” is not a state that your role can move forward${record.status === 'Expiring' ? '. Expiring permits are closed or extended by a safety manager from the Active state — use Edit to update details, or raise a fresh permit.' : '. Another role or a different state is required for the next step.'}`}
-                className="rounded-xl border border-line-soft bg-surface-2/40"
+                title={readOnly ? 'Choose a project first' : 'No workflow steps available'}
+                description={readOnly ? 'Workflow steps need one project to be chosen.' : `“${record.status}” is not a state that your role can move forward${record.status === 'Expiring' ? '. Expiring permits are closed or extended by a safety manager from the Active state. Use Edit to update details, or raise a fresh permit.' : '. Another role or a different state is required for the next step.'}`}
+                className="rounded-xl bg-surface-2"
               />
             ) : (
               actions.map((action) => (
                 <div key={action.action} className="surface-flat flex flex-col gap-3 p-4 sm:flex-row sm:items-center">
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-[13px] font-bold text-ink">{humanizeAction(action.action)}</span>
-                      <span className="inline-flex items-center gap-1 rounded-full border border-line bg-surface-2 px-2 py-0.5 text-[10px] font-bold text-ink-2">{record.status}<ArrowRight size={10} className="text-gold" />{action.to}</span>
+                      <span className="text-body font-semibold text-ink">{humanizeAction(action.action)}</span>
+                      <span className="inline-flex items-center gap-1 text-meta font-semibold text-ink-2">{record.status}<ArrowRight size={12} className="text-ink-3" />{action.to}</span>
                     </div>
                     <div className="mt-1.5 flex flex-wrap gap-1">
-                      {action.evidence.map((key) => <span key={key} className="rounded-md bg-surface-3 px-1.5 py-0.5 text-[9.5px] font-semibold text-ink-2">✓ {evidenceLabel(key)}</span>)}
-                      {action.reason && <span className="rounded-md bg-warning-soft px-1.5 py-0.5 text-[9.5px] font-semibold text-warning">Reason required</span>}
+                      {action.evidence.map((key) => <span key={key} className="rounded-sm bg-surface-3 px-1.5 py-0.5 text-meta font-semibold text-ink-2">{evidenceLabel(key)}</span>)}
+                      {action.reason && <Badge tone="warning">Reason required</Badge>}
                     </div>
                   </div>
-                  <Button size="sm" variant="primary" disabled={readOnly} onClick={() => onAction(action)} className="shrink-0">Run action</Button>
+                  <Button variant="primary" disabled={readOnly} onClick={() => onAction(action)} className="shrink-0">Run this step</Button>
                 </div>
               ))
             )}
             {events.length > 0 && (
               <div className="pt-2">
-                <div className="eyebrow mb-2">Latest transition</div>
+                <h3 className="mb-2 font-display text-sub font-semibold text-ink">Latest change</h3>
                 <EventRow event={events[0]} latest />
               </div>
             )}
@@ -280,21 +277,21 @@ function RecordBody({ record, events, eventsLoading, projectName, tab, setTab, r
             {eventsLoading ? (
               <div className="space-y-3">{[...Array(4)].map((_, index) => <div key={index} className="surface-flat p-4"><Skeleton className="h-3 w-32" /><Skeleton className="mt-2 h-2.5 w-48" /><Skeleton className="mt-2 h-2.5 w-full" /></div>)}</div>
             ) : events.length === 0 ? (
-              <EmptyState icon={<Clock3 size={21} />} title="No workflow history yet" description="This record has not been through a workflow transition. Changes made through Edit are captured in the audit log." className="rounded-xl border border-line-soft bg-surface-2/40" />
+              <EmptyState icon={<Clock3 size={21} />} title="No workflow history yet" description="This record has not been through a workflow step. Changes made with Edit are kept in the audit log." className="rounded-xl bg-surface-2" />
             ) : (
-              <ol className="relative space-y-3 before:absolute before:bottom-3 before:left-[15px] before:top-3 before:w-px before:bg-line">
-                {events.map((event) => <li key={event.id} className="relative"><EventRow event={event} latest={event.id === events[0].id} /></li>)}
+              <ol className="space-y-3">
+                {events.map((event) => <li key={event.id}><EventRow event={event} latest={event.id === events[0].id} /></li>)}
               </ol>
             )}
           </div>
         )}
       </div>
 
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-line bg-surface-2/60 px-5 py-3.5 sm:px-6">
-        <span className="text-[10.5px] text-ink-3">Version {record.version} · {record.code}</span>
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-line bg-surface-2 px-5 py-3.5 sm:px-6">
+        <span className="text-meta text-ink-3">Version {record.version}, {record.code}</span>
         <div className="flex items-center gap-2">
-          <Button variant="secondary" size="sm" onClick={onClose}>Close</Button>
-          <Button variant="primary" size="sm" icon={<Pencil size={13} />} onClick={onEdit} disabled={readOnly}>Edit record</Button>
+          <Button variant="secondary" onClick={onClose}>Close</Button>
+          <Button variant="primary" icon={<Pencil size={14} />} onClick={onEdit} disabled={readOnly}>Edit record</Button>
         </div>
       </div>
     </>
@@ -304,31 +301,29 @@ function RecordBody({ record, events, eventsLoading, projectName, tab, setTab, r
 function EventRow({ event, latest = false }: { event: { id: string; action: string; fromStatus: string; toStatus: string; actorId: string; actorRole: string; reason: string; evidence: Record<string, unknown>; createdAt: string }; latest?: boolean }) {
   const evidenceEntries = Object.entries(event.evidence ?? {})
   return (
-    <div className={cn('relative rounded-xl border bg-surface p-3.5', latest ? 'border-gold-bright/30' : 'border-line-soft')}>
+    <div className={cn('border-l-[3px] bg-surface-2 p-3.5', latest ? 'border-action' : 'border-line')}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className={cn('grid size-[18px] place-items-center rounded-full', latest ? 'bg-gold-bright text-[#101827]' : 'bg-surface-3 text-ink-2')}><History size={10} /></span>
-          <span className="text-[12px] font-bold text-ink">{humanizeAction(event.action)}</span>
-          <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-ink-2">
-            <Badge tone={statusTone(event.fromStatus)} className="!px-1.5 !py-0 !text-[9.5px]">{event.fromStatus}</Badge>
-            <ArrowRight size={10} className="text-gold" />
-            <Badge tone={statusTone(event.toStatus)} className="!px-1.5 !py-0 !text-[9.5px]">{event.toStatus}</Badge>
+        <div className="flex flex-wrap items-center gap-2">
+          <SignMark tone={latest ? 'info' : 'neutral'} size={12} />
+          <span className="text-ui font-semibold text-ink">{humanizeAction(event.action)}</span>
+          <span className="inline-flex flex-wrap items-center gap-1.5 text-meta font-semibold text-ink-2">
+            <Badge tone={statusTone(event.fromStatus)}>{event.fromStatus}</Badge>
+            <ArrowRight size={12} className="text-ink-3" />
+            <Badge tone={statusTone(event.toStatus)}>{event.toStatus}</Badge>
           </span>
         </div>
-        <span className="text-[10px] font-medium text-ink-3" title={formatDateTime(event.createdAt)}>{formatRelative(event.createdAt)}</span>
+        <span className="text-meta font-medium text-ink-3" title={formatDateTime(event.createdAt)}>{formatRelative(event.createdAt)}</span>
       </div>
-      <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-ink-2">
+      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-label text-ink-2">
         <span className="font-semibold text-ink">{event.actorId}</span>
-        <span className="text-ink-3">·</span>
         <span>{roleLabel(event.actorRole)}</span>
-        <span className="text-ink-3">·</span>
-        <span className="font-mono text-[10px]">{formatDateTime(event.createdAt)}</span>
+        <span className="tabular text-meta">{formatDateTime(event.createdAt)}</span>
       </div>
-      {event.reason && <p className="mt-2 rounded-lg border border-line-soft bg-surface-2/60 px-2.5 py-2 text-[11.5px] leading-relaxed text-ink-2">{event.reason}</p>}
+      {event.reason && <p className="mt-2 max-w-[70ch] text-label leading-relaxed text-ink-2">{event.reason}</p>}
       {evidenceEntries.length > 0 && (
         <div className="mt-2 flex flex-wrap gap-1">
           {evidenceEntries.map(([key, value]) => (
-            <span key={key} className={cn('rounded-md px-1.5 py-0.5 text-[9.5px] font-semibold', value ? 'bg-success-soft text-success' : 'bg-surface-3 text-ink-3')}>
+            <span key={key} className={cn('rounded-sm px-1.5 py-0.5 text-meta font-semibold', value ? 'bg-success-soft text-ink' : 'bg-surface-3 text-ink-3')}>
               {key === 'workerCode' ? `Worker ${String(value)}` : evidenceLabel(key)}
             </span>
           ))}

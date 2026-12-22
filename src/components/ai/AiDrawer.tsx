@@ -1,14 +1,21 @@
-import { Maximize2, Minus, Plus, X } from 'lucide-react'
+import { Maximize2, Plus, X } from 'lucide-react'
 import { useEffect, useRef } from 'react'
-import { IconButton } from '../ui/primitives'
-import { Tooltip } from '../ui/controls'
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../ui/dialog'
-import { AiChatPanel } from './AiChatPanel'
-import { Biggie3D } from './Biggie3D'
-import type { useAiChat } from './use-ai-chat'
 import type { PendingPrompt } from '../../lib/app-context'
 import { useApp } from '../../lib/app-context'
+import { useMediaQuery } from '../../lib/hooks'
+import { IconButton } from '../ui/primitives'
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../ui/dialog'
+import { AiChatPanel } from './AiChatPanel'
+import { BiggieBadge } from './BiggieBadge'
+import type { useAiChat } from './use-ai-chat'
 
+/** "Work permit" reads "work permit" inside a sentence; a leading short form such as "NCR" stays as it is. */
+const midSentence = (label: string) => (/^[A-Z][a-z]/.test(label) ? label.charAt(0).toLowerCase() + label.slice(1) : label)
+
+/**
+ * Biggie's chat in a side sheet, opened from "Ask Biggie", the companion or a question offered anywhere in
+ * the app. A question passed in (`pendingPrompt`) is sent as soon as the sheet opens.
+ */
 export function AiDrawer({ open, onOpenChange, chat, pendingPrompt, onConsumePrompt, onOpenWorkspace }: {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -17,51 +24,70 @@ export function AiDrawer({ open, onOpenChange, chat, pendingPrompt, onConsumePro
   onConsumePrompt: () => void
   onOpenWorkspace: () => void
 }) {
-  const { aiFocus } = useApp()
+  const { aiFocus, activeNav, navigate } = useApp()
   const sendRef = useRef(chat.send)
-  sendRef.current = chat.send
+  const pageRef = useRef(activeNav)
+  useEffect(() => {
+    sendRef.current = chat.send
+    pageRef.current = activeNav
+  })
   const consumedRef = useRef<number | null>(null)
+  const contentRef = useRef<HTMLDivElement>(null)
+  const touch = useMediaQuery('(pointer: coarse)')
 
   useEffect(() => {
     if (!open || !pendingPrompt) return
     if (consumedRef.current === pendingPrompt.id) return
     consumedRef.current = pendingPrompt.id
     onConsumePrompt()
-    void sendRef.current(pendingPrompt.prompt)
+    void sendRef.current(pendingPrompt.prompt, { page: pageRef.current })
   }, [open, pendingPrompt, onConsumePrompt])
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent variant="sheet" hideClose className="flex max-w-[560px] flex-col gap-0 p-0" aria-describedby="ai-drawer-desc">
-        <DialogHeader className="flex shrink-0 flex-row items-center gap-3 border-b border-line bg-surface px-4 py-3.5 pr-2">
-          <div className="relative grid size-11 shrink-0 place-items-center overflow-hidden rounded-full bg-[radial-gradient(circle_at_50%_28%,#FFFFFF_0%,#E9E8F8_58%,#CFE0F7_100%)] ring-1 ring-gold-bright/45">
-            <Biggie3D size={44} view="bust" className="pointer-events-none" />
-          </div>
+      <DialogContent
+        ref={contentRef}
+        variant="sheet"
+        hideClose
+        className="flex flex-col gap-0 overflow-hidden p-0"
+        aria-describedby="ai-drawer-description"
+        onOpenAutoFocus={(event) => {
+          // The message box takes the focus, not the first button in the header. On a touch screen the sheet
+          // itself does, so the on-screen keyboard does not open by itself and cover half of the chat.
+          event.preventDefault()
+          const target = (touch ? null : contentRef.current?.querySelector('textarea')) ?? contentRef.current
+          target?.focus({ preventScroll: true })
+        }}
+      >
+        <DialogHeader className="shrink-0 flex-row items-center gap-3 px-4 py-3 pr-2 sm:pl-5 sm:pr-3">
+          <BiggieBadge size={40} />
           <div className="min-w-0 flex-1">
-            <DialogTitle className="flex items-center gap-2 text-[15px]">
-              Biggie
-              <span className="rounded-md bg-gold-soft px-1.5 py-0.5 text-[8.5px] font-extrabold uppercase tracking-[0.12em] text-gold">Safety companion</span>
-            </DialogTitle>
-            <DialogDescription id="ai-drawer-desc" className="truncate">
-              {aiFocus ? `Focused on ${aiFocus.label} — answers from live records` : 'Grounded in live records — verify before acting'}
+            <DialogTitle className="text-title">Biggie</DialogTitle>
+            <DialogDescription id="ai-drawer-description" className="truncate text-label">
+              {aiFocus ? `Asking about ${midSentence(aiFocus.label)}` : 'Site safety assistant'}
             </DialogDescription>
           </div>
-          <div className="flex shrink-0 items-center gap-0.5">
-            <Tooltip content="New conversation">
-              <IconButton label="Start new conversation" onClick={() => chat.setConversationId(null)} className="border border-line"><Plus size={16} /></IconButton>
-            </Tooltip>
-            <Tooltip content="Maximize to Biggie workspace">
-              <IconButton label="Maximize Biggie workspace" onClick={onOpenWorkspace} className="border border-line"><Maximize2 size={15} /></IconButton>
-            </Tooltip>
-            <Tooltip content="Minimize">
-              <IconButton label="Minimize Biggie" onClick={() => onOpenChange(false)} className="border border-line"><Minus size={16} /></IconButton>
-            </Tooltip>
-            <Tooltip content="Close Biggie">
-              <IconButton label="Close Biggie" onClick={() => onOpenChange(false)} className="border border-transparent"><X size={16} /></IconButton>
-            </Tooltip>
+          <div className="flex shrink-0 items-center">
+            <IconButton label="New conversation" onClick={() => chat.setConversationId(null)}>
+              <Plus size={18} aria-hidden="true" />
+            </IconButton>
+            <IconButton label="Open the Biggie page" onClick={onOpenWorkspace}>
+              <Maximize2 size={18} aria-hidden="true" />
+            </IconButton>
+            <IconButton label="Close Biggie" onClick={() => onOpenChange(false)}>
+              <X size={18} aria-hidden="true" />
+            </IconButton>
           </div>
         </DialogHeader>
-        <AiChatPanel chat={chat} compact autoFocus={open} />
+        <AiChatPanel
+          chat={chat}
+          compact
+          autoFocus={open}
+          onSuggestionNavigate={(key) => {
+            onOpenChange(false)
+            navigate(key)
+          }}
+        />
       </DialogContent>
     </Dialog>
   )

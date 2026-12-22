@@ -10,6 +10,7 @@ import type {
   AccessCode, AccessCodesResponse, ActivationStartResponse, AuthOptions, CreateAccessCodeInput, ForgotPasswordResponse, MailStatus,
 } from './types'
 import type { RecordWorkflow } from './workflow-types'
+import type { AiBriefing } from './types'
 
 const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL ?? '/api').replace(/\/+$/, '')
 const STORAGE_KEY = 'sentrava.projectId'
@@ -257,8 +258,12 @@ export const getConversations = (signal?: AbortSignal) => request<{ conversation
 export const getAiStatus = (signal?: AbortSignal) => request<AiStatus>('/ai/status', { signal })
 export const getConversation = (id: string, signal?: AbortSignal) => request<{ conversation: Conversation }>(`/ai/conversations/${encodeURIComponent(id)}`, { signal })
 export const deleteConversation = (id: string) => request<{ ok: true }>(`/ai/conversations/${encodeURIComponent(id)}`, { method: 'DELETE' })
-export const aiChat = (body: { message: string; conversationId?: string; language?: string; focusType?: string }) =>
+/** `page` is the menu key of the page the person is on, so Biggie can answer about it when the question names no register. */
+export const aiChat = (body: { message: string; conversationId?: string; language?: string; focusType?: string; page?: string }) =>
   request<{ conversation: Conversation; userMessage: AiMessage; reply: AiMessage }>('/ai/chat', { method: 'POST', body: JSON.stringify(body) })
+/** What needs attention on this project, riskiest first. `page` (a menu key) narrows it to the page the person is on. */
+export const getAiBriefing = (page?: string, signal?: AbortSignal) =>
+  request<AiBriefing>(`/ai/briefing${page ? `?page=${encodeURIComponent(page)}` : ''}`, { signal })
 
 export const getNotifications = (signal?: AbortSignal) => request<{ notifications: NotificationRow[] }>('/notifications', { signal })
 export const markNotificationsRead = (id?: string) =>

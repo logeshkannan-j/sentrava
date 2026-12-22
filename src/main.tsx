@@ -1,6 +1,5 @@
-import '@fontsource-variable/manrope'
-import '@fontsource-variable/space-grotesk'
-import '@fontsource-variable/jetbrains-mono'
+import '@fontsource-variable/sofia-sans-semi-condensed'
+import '@fontsource-variable/sofia-sans-condensed'
 import './index.css'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'

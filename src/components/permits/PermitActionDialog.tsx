@@ -70,7 +70,6 @@ export function PermitActionDialog({ open, onClose, permit, action, onDone }: {
       <DialogContent aria-describedby={`${id}-text`}>
         <form onSubmit={submit}>
           <DialogHeader>
-            <span className="eyebrow">{permit.record.code}</span>
             <DialogTitle>{copy.title}</DialogTitle>
             <DialogDescription id={`${id}-text`}>{copy.text}</DialogDescription>
           </DialogHeader>
@@ -79,7 +78,7 @@ export function PermitActionDialog({ open, onClose, permit, action, onDone }: {
               <fieldset className="space-y-2">
                 <legend className="label">Confirm</legend>
                 {action.evidence.map((item) => (
-                  <label key={item.key} className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-line bg-surface-2/50 px-3 py-2.5 text-[12.5px] text-ink">
+                  <label key={item.key} className="flex cursor-pointer items-start gap-2.5 min-h-10 rounded-lg border border-line-strong px-3 py-2.5 text-ui text-ink hover:bg-surface-2">
                     <Checkbox checked={Boolean(checks[item.key])} onCheckedChange={(value) => setChecks((current) => ({ ...current, [item.key]: value === true }))} className="mt-0.5" />
                     <span>{item.label}</span>
                   </label>
@@ -90,7 +89,7 @@ export function PermitActionDialog({ open, onClose, permit, action, onDone }: {
               <div>
                 <label className="label" htmlFor={`${id}-reason`}>{copy.reasonLabel}</label>
                 <textarea id={`${id}-reason`} className="field min-h-[84px]" value={reason} maxLength={500} placeholder={copy.placeholder} onChange={(event) => setReason(event.target.value)} />
-                {action.reason && <p className="mt-1 text-[11px] text-ink-3">At least 8 characters. Everyone on the permit sees this.</p>}
+                {action.reason && <p className="mt-1 text-label text-ink-3">At least 8 characters. Everyone on the permit sees this.</p>}
               </div>
             )}
             {action.blocked && <InlineAlert tone="warning" title="Not possible right now">{action.blocked}</InlineAlert>}

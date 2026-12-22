@@ -9,6 +9,7 @@ import { hasUnknownRecordCodes } from './deepseek.mjs'
 import { departmentDefinition, roleDefinition } from './identity.mjs'
 import { registerFor, registers } from './registers.mjs'
 import { validateRecord } from './validation.mjs'
+import { siteDay } from './site-time.mjs'
 import { getWorkflowActions } from './workflows.mjs'
 
 export const PENDING_TTL_MS = 30 * 60 * 1000
@@ -22,7 +23,7 @@ export const CONFIRM_PATTERN = /^(yes|y|yeah|yep|yup|ok|okay|confirm(ed)?|sure|g
 export const CANCEL_PATTERN = /^(no|n|nope|cancel|stop|don'?t|discard|vendam|venda|vendaam|illa|வேண்டாம்|இல்லை)[\s.!]*$/iu
 export const RESET_PATTERN = /^(reset|new chat|start over|clear( chat)?|restart)[\s.!]*$/i
 
-const isoToday = () => new Date().toISOString().slice(0, 10)
+const isoToday = () => siteDay()
 const isDateOnly = (value) => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`))
 const normalizeKey = (value) => String(value ?? '').toLowerCase().replace(/[^a-z0-9]/g, '')
 const clampInt = (value, min, max, fallback) => {

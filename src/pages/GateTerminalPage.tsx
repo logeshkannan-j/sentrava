@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  ArrowDownLeft, ArrowLeft, ArrowUpRight, BadgeCheck, Camera, CheckCircle2, Clock3, DoorOpen, IdCard, Loader2, LogIn, LogOut, QrCode as QrIcon,
-  ScanLine, ShieldAlert, ShieldCheck, UserCheck, XCircle,
+  ArrowDownLeft, ArrowLeft, ArrowUpRight, Camera, Clock3, DoorOpen, IdCard, LogIn, LogOut, QrCode as QrIcon,
+  ScanLine, ShieldAlert, ShieldCheck, XCircle,
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react'
 import { useApp } from '../lib/app-context'
@@ -9,9 +9,9 @@ import { ApiError, gateAction, gateScan, getGate } from '../lib/api'
 import { useLocalStorageState } from '../lib/hooks'
 import type { GateEvent, GateScan } from '../lib/types'
 import { cn, formatTime, titleCase } from '../lib/utils'
-import { Badge, Button, PageHeader } from '../components/ui/primitives'
-import { InlineAlert, ErrorState } from '../components/ui/states'
-import { SegmentedControl } from '../components/ui/tabs'
+import { Badge, Button, PageHeader, SignMark } from '../components/ui/primitives'
+import { InlineAlert, ErrorState, EmptyState } from '../components/ui/states'
+import { SegmentedControl, StatPill } from '../components/ui/tabs'
 import { useToast } from '../components/ui/toast'
 import { WorkerPortrait } from '../components/brand/WorkerPortrait'
 import { CameraQrScanner } from '../components/idcards/CameraQrScanner'
@@ -24,12 +24,12 @@ type Outcome =
   | { kind: 'denied'; message: string; logged: boolean }
 
 const DEMO_CODES: Array<{ code: string; hint: string }> = [
-  { code: 'WRK-08421', hint: 'Worker · inside' },
-  { code: 'WRK-09118', hint: 'Worker · inside' },
-  { code: 'WRK-07764', hint: 'Worker · outside' },
+  { code: 'WRK-08421', hint: 'Worker, inside' },
+  { code: 'WRK-09118', hint: 'Worker, inside' },
+  { code: 'WRK-07764', hint: 'Worker, outside' },
   { code: 'GA-001', hint: 'Gate pass' },
-  { code: 'VIS-0209', hint: 'Visitor · pending' },
-  { code: 'VIS-0214', hint: 'Visitor · approved' },
+  { code: 'VIS-0209', hint: 'Visitor, pending' },
+  { code: 'VIS-0214', hint: 'Visitor, approved' },
   { code: 'VEH-0341', hint: 'Vehicle' },
   { code: 'UNKNOWN-8841', hint: 'Unknown credential' },
 ]
@@ -89,7 +89,10 @@ export function GateTerminalPage() {
   }, [])
 
   const focusInput = useCallback(() => {
-    window.setTimeout(() => inputRef.current?.focus(), 30)
+    // A hand scanner types into the focused box, so a desktop keeps it focused. A phone does not: focusing there
+    // opens the keyboard over half the screen, and the guard scans with the camera instead.
+    if (window.matchMedia('(pointer: coarse)').matches) return
+    window.setTimeout(() => inputRef.current?.focus({ preventScroll: true }), 30)
   }, [])
 
   useEffect(() => { focusInput() }, [focusInput, gate])
@@ -116,7 +119,7 @@ export function GateTerminalPage() {
     const value = raw.trim()
     if (!value) return
     if (readOnlyScope) {
-      toast.toast({ title: 'Select a specific project', description: 'Gate operations need an active project. Choose one in the top bar to continue.', variant: 'warning' })
+      toast.toast({ title: 'Choose a project first', description: 'Gate entries are recorded against one project. Choose one in the top bar.', variant: 'warning' })
       return
     }
     const seq = ++scanSeq.current
@@ -135,7 +138,7 @@ export function GateTerminalPage() {
       }
     } catch (caught) {
       if (seq !== scanSeq.current) return
-      toast.error('Scan failed', (caught as Error).message)
+      toast.error('Could not read the card', (caught as Error).message)
     } finally {
       if (seq === scanSeq.current) setScanning(false)
     }
@@ -150,7 +153,7 @@ export function GateTerminalPage() {
       const response = await gateAction({ code: scan.code, direction, gate, method: usedMethod, logDenied: false })
       setOutcome({ kind: 'success', event: response.event, scan: response.scan, at: Date.now() })
       scanSeq.current += 1
-      toast.success(direction === 'IN' ? `${response.event.name ?? scan.name} admitted` : `${response.event.name ?? scan.name} exit recorded`, `${scan.code} · ${direction === 'IN' ? 'Entry' : 'Exit'} at ${gate} · ${usedMethod}`)
+      toast.success(direction === 'IN' ? `${response.event.name ?? scan.name} admitted` : `${response.event.name ?? scan.name} exit recorded`, `${scan.code}, ${direction === 'IN' ? 'entry' : 'exit'} at ${gate} by ${usedMethod}`)
       invalidateGate()
     } catch (caught) {
       const error = caught as ApiError
@@ -158,7 +161,7 @@ export function GateTerminalPage() {
         const nextScan = (error.payload as { scan?: GateScan }).scan
         if (nextScan) setScan(nextScan)
       }
-      toast.error('Movement not recorded', error.message)
+      toast.error('Entry or exit not recorded', error.message)
       invalidateGate()
     } finally {
       setActing(false)
@@ -181,11 +184,11 @@ export function GateTerminalPage() {
           if (!(caught instanceof ApiError)) throw caught
         }
       }
-      setOutcome({ kind: 'denied', message: scan?.message ?? 'Access denied — credential not registered for the active project.', logged: true })
-      toast.toast({ title: 'Denied attempt logged', description: `${targetCode} · ${gate} · recorded in the gate register.`, variant: 'warning' })
+      setOutcome({ kind: 'denied', message: scan?.message ?? 'Not allowed. This card is not registered for the active project.', logged: true })
+      toast.toast({ title: 'Refused entry recorded', description: `${targetCode} at ${gate} is recorded in the gate register.`, variant: 'warning' })
       invalidateGate()
     } catch (caught) {
-      toast.error('Could not log the denied attempt', (caught as Error).message)
+      toast.error('Could not record the refused entry', (caught as Error).message)
     } finally {
       setLogging(false)
     }
@@ -219,25 +222,24 @@ export function GateTerminalPage() {
   const workerPhoto = scan?.kind === 'worker' ? scan.worker : undefined
 
   return (
-    <div className="space-y-4">
+    <div data-theme="dark" className="space-y-4 rounded-xl bg-canvas p-4 text-ink sm:p-5">
       <PageHeader
-        eyebrow="Security & Access · Gate Terminal"
-        title="Gate Terminal"
-        description={readOnlyScope ? 'Fast, distraction-free gate check-in for the gate operator.' : `${activeProject?.name ?? 'Active project'} · Record entries, exits and denied attempts at the gate in seconds.`}
+        title="Gate terminal"
+        description={readOnlyScope ? 'Check people and vehicles in and out at the gate.' : `${activeProject?.name ?? 'Active project'}. Record entries, exits and refused entries at the gate.`}
         actions={
           <>
-            <Button variant="secondary" size="sm" icon={<ArrowLeft size={13} />} onClick={() => navigate('gate-dashboard')}>Gate Control Room</Button>
-            <Button variant="secondary" size="sm" icon={<QrIcon size={13} />} onClick={() => navigate('worker-registration')}>Register worker</Button>
+            <Button variant="secondary" size="md" icon={<ArrowLeft size={14} />} onClick={() => navigate('gate-dashboard')}>Gate control room</Button>
+            <Button variant="secondary" size="md" icon={<QrIcon size={14} />} onClick={() => navigate('worker-registration')}>Register worker</Button>
           </>
         }
       />
 
       {readOnlyScope && (
-        <InlineAlert tone="warning" title="Portfolio scope is read-only">
-          Gate operations must be recorded against a specific project.
+        <InlineAlert tone="warning" title="Choose a project first">
+          Gate entries are recorded against one project. Pick the project this gate belongs to.
           <div className="mt-2 flex flex-wrap gap-2">
             {projects.slice(0, 3).map((project) => (
-              <Button key={project.id} size="xs" variant="secondary" onClick={() => setProjectId(project.id)}>{project.name}</Button>
+              <Button key={project.id} size="md" variant="secondary" onClick={() => setProjectId(project.id)}>{project.name}</Button>
             ))}
           </div>
         </InlineAlert>
@@ -245,50 +247,46 @@ export function GateTerminalPage() {
 
       <div className="grid gap-4 xl:grid-cols-12">
         {/* Terminal */}
-        <section className="relative overflow-hidden rounded-[1.4rem] border border-[#22324a] bg-[linear-gradient(150deg,#131e31_0%,#0c131f_52%,#080d16_100%)] text-white shadow-[0_32px_80px_-38px_rgba(0,0,0,.9)] xl:col-span-7" aria-label="Gate scan terminal">
-          <div className="pointer-events-none absolute inset-0 blueprint-grid opacity-60" />
-          <div className="pointer-events-none absolute -right-24 -top-28 size-72 rounded-full" style={{ background: 'radial-gradient(circle, rgba(141,185,240,.2), transparent 64%)' }} />
-
+        <section className="surface overflow-hidden xl:col-span-7" aria-label="Gate scan terminal">
           {/* Terminal header */}
-          <div className="relative flex flex-wrap items-center gap-2 border-b border-white/10 px-4 py-3 sm:px-5">
-            <span className="inline-flex items-center gap-2 rounded-lg border border-[#8DB9F0]/30 bg-[#8DB9F0]/10 px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-[0.16em] text-[#F5B69E]">
-              <span className={cn('size-1.5 rounded-full', readOnlyScope ? 'bg-[#F5B69E]' : 'bg-[#20A779] animate-pulse-soft')} />
-              Terminal online
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-line px-4 py-3 sm:px-5">
+            <span className="inline-flex items-center gap-2 text-label font-semibold text-ink">
+              <SignMark tone={readOnlyScope ? 'warning' : 'success'} size={12} />
+              {readOnlyScope ? 'Choose a project' : 'Terminal online'}
             </span>
-            <span className="hidden text-[11px] font-semibold text-[#8FA0B8] sm:inline">{activeProject?.code ?? 'Portfolio'} · {activeProject?.location ?? 'All sites'}</span>
-            <span className="ml-auto font-mono text-[13px] font-bold tabular-nums tracking-wide text-[#E7ECF4]" aria-label="Terminal clock">
+            <span className="hidden text-label text-ink-2 sm:inline">{activeProject ? `${activeProject.code}, ${activeProject.location}` : 'All sites'}</span>
+            <span className="tabular ml-auto font-display text-title font-bold text-ink" aria-label="Terminal clock">
               {clock.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })}
             </span>
-            <span className="hidden text-[10px] font-bold uppercase tracking-[0.14em] text-[#7F90A8] sm:inline">{clock.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}</span>
+            <span className="hidden text-label text-ink-2 sm:inline">{clock.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}</span>
           </div>
 
           {/* Controls */}
-          <div className="relative flex flex-wrap items-center gap-2 border-b border-white/10 px-4 py-3 sm:px-5">
-            <label className="flex items-center gap-2 text-[10px] font-extrabold uppercase tracking-[0.12em] text-[#8FA0B8]">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-3 border-b border-line bg-surface-2 px-4 py-3 sm:px-5">
+            <label className="flex items-center gap-2 text-label font-semibold text-ink-2">
               Gate
               <select
                 value={gate}
                 onChange={(event) => { setGate(event.target.value); reset() }}
-                className="h-8 rounded-lg border border-white/12 bg-[#111b2b] px-2.5 text-[12px] font-bold text-white outline-none focus-visible:outline-2 focus-visible:outline-[#8DB9F0]"
+                className="field h-10 w-auto py-0 font-semibold"
                 aria-label="Select gate"
               >
                 {gates.map((name) => <option key={name} value={name}>{name}</option>)}
               </select>
             </label>
             <div className="flex items-center gap-2">
-              <span className="text-[10px] font-extrabold uppercase tracking-[0.12em] text-[#8FA0B8]">Mode</span>
+              <span className="text-label font-semibold text-ink-2">How</span>
               <SegmentedControl<Method>
-                size="sm"
+                size="lg"
                 value={method}
                 onChange={(next) => { setMethod(next); reset() }}
-                options={[{ value: 'QR scan', label: 'QR' }, { value: 'ID card', label: 'ID card' }, { value: 'Manual entry', label: 'Manual' }, { value: 'ANPR', label: 'ANPR' }]}
-                className="border-white/10 bg-white/[0.04]"
+                options={[{ value: 'QR scan', label: 'QR' }, { value: 'ID card', label: 'ID' }, { value: 'Manual entry', label: 'Typed' }, { value: 'ANPR', label: 'Plate' }]}
               />
             </div>
-            <span className="ml-auto inline-flex items-center gap-1.5 text-[10.5px] font-semibold text-[#8FA0B8]" title={cameraSupport && cameraSupport !== 'yes' ? CAMERA_SUPPORT_MESSAGE[cameraSupport] : undefined}><Camera size={12} className="text-[#8DB9F0]" />{cameraSupport === 'yes' ? 'Camera scanning available' : 'QR scanner or typed ID'}</span>
+            <span className="inline-flex items-center gap-1.5 text-label text-ink-2 sm:ml-auto" title={cameraSupport && cameraSupport !== 'yes' ? CAMERA_SUPPORT_MESSAGE[cameraSupport] : undefined}><Camera size={14} className="text-ink-3" />{cameraSupport === 'yes' ? 'Camera scanning available' : 'Use a QR scanner or type the ID'}</span>
           </div>
 
-          <div className="relative p-4 sm:p-5">
+          <div className="p-4 sm:p-5">
             {outcome?.kind === 'success' ? (
               <SuccessPanel outcome={outcome} onNext={reset} />
             ) : outcome?.kind === 'denied' ? (
@@ -326,27 +324,27 @@ export function GateTerminalPage() {
               />
             )}
 
-            {/* Scanner input bar — visible while reviewing an eligible or ineligible scan */}
+            {/* Scanner input bar: visible while reviewing a scan */}
             {scan && (
               <form
                 className="mt-4 flex flex-col gap-2 sm:flex-row"
                 onSubmit={(event) => { event.preventDefault(); const value = code.trim(); if (value) void runScan(value) }}
               >
                 <div className="relative flex-1">
-                  <ScanLine size={17} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#8DB9F0]" />
+                  <ScanLine size={18} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-3" />
                   <input
                     ref={inputRef}
                     value={code}
                     onChange={(event) => setCode(event.target.value)}
                     onKeyDown={onKeyDown}
-                    placeholder="Scan next credential or type ID…"
+                    placeholder="Scan the next card or type the ID"
                     aria-label="Scan or type credential ID"
-                    className="h-11 w-full rounded-xl border border-white/12 bg-[#0a101a]/80 pl-10 pr-3 font-mono text-[13px] font-bold uppercase tracking-wide text-white outline-none placeholder:font-sans placeholder:font-medium placeholder:normal-case placeholder:tracking-normal placeholder:text-[#64748B] focus:border-[#8DB9F0]/60 focus:ring-2 focus:ring-[#8DB9F0]/20"
+                    className="field h-12 w-full pl-10 font-mono font-bold"
                     autoComplete="off"
                     spellCheck={false}
                   />
                 </div>
-                <Button type="submit" variant="primary" size="md" loading={scanning} icon={<ScanLine size={15} />} disabled={!code.trim() || readOnlyScope} className="h-11 shrink-0">Scan credential</Button>
+                <Button type="submit" variant="primary" size="lg" loading={scanning} icon={<ScanLine size={16} />} disabled={!code.trim() || readOnlyScope} className="shrink-0">Scan card</Button>
               </form>
             )}
           </div>
@@ -354,64 +352,62 @@ export function GateTerminalPage() {
 
         {/* Side column */}
         <aside className="space-y-4 xl:col-span-5">
-          <section className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 xl:grid-cols-2">
-            {[
-              { label: 'Entries today', value: stats?.entriesToday ?? '—', icon: LogIn, tone: 'text-success bg-success-soft border-success/25' },
-              { label: 'Exits today', value: stats?.exitsToday ?? '—', icon: LogOut, tone: 'text-info bg-info-soft border-info/25' },
-              { label: 'Denied today', value: stats?.deniedToday ?? '—', icon: ShieldAlert, tone: 'text-critical bg-critical-soft border-critical/25' },
-              { label: 'Workers inside', value: stats ? `${stats.insideWorkers}/${stats.totalWorkforce}` : '—', icon: UserCheck, tone: 'text-gold bg-gold-soft border-gold-bright/25' },
-            ].map((item) => {
-              const Icon = item.icon
-              return (
-                <div key={item.label} className="surface-flat flex items-center gap-3 p-3">
-                  <span className={cn('grid size-9 shrink-0 place-items-center rounded-xl border', item.tone)}><Icon size={16} /></span>
-                  <div className="min-w-0">
-                    <div className="truncate text-[9.5px] font-extrabold uppercase tracking-[0.12em] text-ink-3">{item.label}</div>
-                    <div className="font-display text-[18px] font-semibold leading-tight text-ink">{item.value}</div>
-                  </div>
-                </div>
-              )
-            })}
+          <section className="grid grid-cols-2 gap-3" aria-label="Today at the gate">
+            <StatPill label="Entries today" value={stats?.entriesToday ?? '—'} tone="success" />
+            <StatPill label="Exits today" value={stats?.exitsToday ?? '—'} tone="info" />
+            <StatPill label="Refused today" value={stats?.deniedToday ?? '—'} tone="critical" />
+            <StatPill label="Workers inside" value={stats ? `${stats.insideWorkers} of ${stats.totalWorkforce}` : '—'} />
           </section>
 
           {gateQuery.isError && !data && <ErrorState compact message={(gateQuery.error as Error).message} onRetry={() => { void gateQuery.refetch() }} />}
 
           <section className="surface overflow-hidden">
-            <div className="flex items-center justify-between border-b border-line-soft px-4 py-3">
-              <div>
-                <div className="eyebrow">Live gate register</div>
-                <h2 className="mt-0.5 font-display text-[14px] font-semibold tracking-tight text-ink">Recent movements</h2>
-              </div>
-              <Badge tone="neutral" dot>{recent.length} shown</Badge>
+            <div className="flex items-center justify-between gap-3 border-b border-line-soft px-4 py-3">
+              <h2 className="font-display text-title font-semibold text-ink">Recent movements</h2>
+              <Badge tone="neutral">{recent.length} shown</Badge>
             </div>
             {recent.length === 0 ? (
-              <div className="px-4 py-8 text-center text-[12px] text-ink-2">No gate movements recorded yet. Scan a credential to begin.</div>
+              <EmptyState title="No movements yet" description="Scan a card to record the first entry or exit." className="py-8" />
             ) : (
               <ul className="max-h-[360px] divide-y divide-line-soft overflow-y-auto muted-scroll">
                 {recent.map((event) => (
-                  <li key={event.id} className="flex items-center gap-3 px-4 py-2.5">
-                    <span className={cn('grid size-8 shrink-0 place-items-center rounded-lg border', event.result === 'Denied' ? 'border-critical/25 bg-critical-soft text-critical' : event.direction === 'IN' ? 'border-success/25 bg-success-soft text-success' : 'border-info/25 bg-info-soft text-info')}>
-                      {event.result === 'Denied' ? <XCircle size={14} /> : event.direction === 'IN' ? <ArrowDownLeft size={14} /> : <ArrowUpRight size={14} />}
+                  <li key={event.id} className="flex items-center gap-3 px-4 py-3">
+                    <span className="shrink-0" role="img" aria-label={event.result === 'Denied' ? 'Refused' : event.direction === 'IN' ? 'Entry' : 'Exit'}>
+                      {event.result === 'Denied' ? <XCircle size={20} className="text-critical" /> : event.direction === 'IN' ? <ArrowDownLeft size={20} className="text-success" /> : <ArrowUpRight size={20} className="text-ink-2" />}
                     </span>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
-                        <span className="truncate text-[12px] font-bold text-ink">{event.name || titleCase(event.kind)}</span>
-                        <span className="hidden shrink-0 font-mono text-[10px] font-bold text-gold sm:inline">{event.code}</span>
+                        <span className="truncate text-ui font-semibold text-ink">{event.name || titleCase(event.kind)}</span>
+                        <span className="hidden shrink-0 font-mono text-meta font-semibold text-ink-3 sm:inline">{event.code}</span>
                       </div>
-                      <div className="truncate text-[10.5px] text-ink-3">{event.result === 'Denied' ? 'Denied · ' : ''}{event.direction} · {event.gate} · {event.method}{event.result === 'Denied' ? ` · ${event.detail}` : ''}</div>
+                      <div className="truncate text-meta text-ink-3">{event.result === 'Denied' ? 'Refused. ' : ''}{event.direction === 'IN' ? 'In' : 'Out'} at {event.gate} by {event.method}{event.result === 'Denied' ? `. ${event.detail}` : ''}</div>
                     </div>
-                    <span className="shrink-0 font-mono text-[10px] font-semibold text-ink-3">{formatTime(event.createdAt)}</span>
+                    <span className="tabular shrink-0 text-meta font-semibold text-ink-3">{formatTime(event.createdAt)}</span>
                   </li>
                 ))}
               </ul>
             )}
-            <div className="border-t border-line-soft px-4 py-2.5 text-[10.5px] text-ink-3">Entries and exits update worker status immediately across dashboards and reports.</div>
+            <div className="border-t border-line-soft bg-surface-2 px-4 py-2.5 text-meta text-ink-3">Entries and exits update worker status on every dashboard and report.</div>
           </section>
 
           {canOperate === false && data && !readOnlyScope && (
-            <InlineAlert tone="warning" title="Read-only gate role">Your configured role ({titleCase(data.role)}) can scan credentials but cannot record gate movements.</InlineAlert>
+            <InlineAlert tone="warning" title="You can look up cards but not record entries">Your role ({titleCase(data.role)}) can scan cards but cannot record gate movements.</InlineAlert>
           )}
         </aside>
+      </div>
+    </div>
+  )
+}
+
+/** The verdict: a big sign, plain words and the reason. It is the first thing the guard reads. */
+function Verdict({ tone, title, reason }: { tone: 'success' | 'critical' | 'warning'; title: string; reason?: string }) {
+  const tint = { success: 'bg-success-soft', critical: 'bg-critical-soft', warning: 'bg-warning-soft' }[tone]
+  return (
+    <div className={cn('flex flex-col items-center gap-4 px-5 py-6 text-center sm:flex-row sm:text-left', tint)} role={tone === 'critical' ? 'alert' : 'status'}>
+      <SignMark tone={tone} size={88} />
+      <div className="min-w-0">
+        <div className="font-display text-d3 font-bold leading-none text-ink sm:text-d2">{title}</div>
+        {reason && <p className="mt-2 text-lead font-medium leading-snug text-ink">{reason}</p>}
       </div>
     </div>
   )
@@ -443,67 +439,60 @@ function ScannerIdle({
     else setCameraNote(CAMERA_SUPPORT_MESSAGE[cameraSupport ?? 'no-reader'])
   }
   return (
-    <div className="animate-fade-in">
-      {/* QR display area */}
+    <div>
       {!showManual ? (
-        <div className="relative mx-auto flex max-w-md flex-col items-center rounded-2xl border border-dashed border-[#8DB9F0]/30 bg-[#080d16]/50 px-6 py-7 text-center">
+        <div className="mx-auto flex max-w-md flex-col items-center rounded-xl border-2 border-dashed border-line-strong px-5 py-6 text-center">
           {cameraOpen && !disabled ? (
             <CameraQrScanner onResult={(value) => { setCameraOpen(false); onPick(value) }} onClose={() => setCameraOpen(false)} />
           ) : (
-          <div className="relative grid size-36 place-items-center">
-            <span className="absolute inset-0 rounded-[1.6rem] border-2 border-[#8DB9F0]/25" />
-            <span className="absolute left-0 top-0 size-7 rounded-tl-[1.4rem] border-l-[3px] border-t-[3px] border-[#8DB9F0]" />
-            <span className="absolute right-0 top-0 size-7 rounded-tr-[1.4rem] border-r-[3px] border-t-[3px] border-[#8DB9F0]" />
-            <span className="absolute bottom-0 left-0 size-7 rounded-bl-[1.4rem] border-b-[3px] border-l-[3px] border-[#8DB9F0]" />
-            <span className="absolute bottom-0 right-0 size-7 rounded-br-[1.4rem] border-b-[3px] border-r-[3px] border-[#8DB9F0]" />
-            <QrIcon size={62} strokeWidth={1.2} className="text-[#8DB9F0]/80" />
-            {scanning && <span className="pointer-events-none absolute inset-x-3 top-1/2 h-0.5 rounded-full bg-[#8DB9F0] shadow-[0_0_18px_4px_rgba(141,185,240,.55)]" style={{ animation: 'scan 1.1s ease-in-out infinite' }} />}
-          </div>
+            <div className="relative grid size-32 place-items-center">
+              <QrIcon size={72} strokeWidth={1.2} className="text-ink-3" />
+              {scanning && <span className="pointer-events-none absolute inset-x-2 top-1/2 h-0.5 bg-action" style={{ animation: 'scan 1.1s ease-in-out infinite' }} />}
+            </div>
           )}
-          <div className="mt-4 text-[11px] font-extrabold uppercase tracking-[0.2em] text-[#F5B69E]">{scanning ? 'Reading credential…' : cameraOpen ? 'Camera on' : 'Ready to scan'}</div>
-          <p className="mt-1.5 max-w-xs text-[12px] leading-relaxed text-[#9EACC0]">Scan the worker’s ID card, gate pass or visitor pass with the QR scanner{method === 'QR scan' ? ' or the camera' : ''}, or type the ID below.</p>
+          <div className="mt-3 font-display text-title font-semibold text-ink">{scanning ? 'Reading the card…' : cameraOpen ? 'Camera on' : 'Ready to scan'}</div>
+          <p className="mt-1.5 max-w-xs text-ui leading-relaxed text-ink-2">Scan the ID card, gate pass or visitor pass with the QR scanner{method === 'QR scan' ? ' or the camera' : ''}, or type the ID below.</p>
           {method === 'QR scan' && !cameraOpen && (
-            <Button type="button" variant="secondary" size="sm" icon={<Camera size={14} />} disabled={disabled} onClick={openCamera} className="mt-3 border-white/12 bg-white/[0.05] text-[#DCE4EF] hover:bg-white/[0.09]">Scan with camera</Button>
+            <Button type="button" variant="secondary" size="lg" icon={<Camera size={16} />} disabled={disabled} onClick={openCamera} className="mt-3">Scan with camera</Button>
           )}
-          {cameraNote && !cameraOpen && <p className="mt-2 max-w-sm text-[11.5px] leading-relaxed text-[#F5B69E]" role="status">{cameraNote}</p>}
+          {cameraNote && !cameraOpen && <p className="mt-2 max-w-sm text-label leading-relaxed text-ink-2" role="status">{cameraNote}</p>}
           <form
             className="mt-4 flex w-full flex-col gap-2 sm:flex-row"
             onSubmit={(event) => { event.preventDefault(); onScan() }}
           >
             <div className="relative flex-1">
-              <ScanLine size={17} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#8DB9F0]" />
+              <ScanLine size={18} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-3" />
               <input
                 ref={inputRef}
                 value={code}
                 onChange={(event) => setCode(event.target.value.toUpperCase())}
                 onKeyDown={onKeyDown}
-                placeholder="Scan or type ID, e.g. WRK-08421"
+                placeholder="Scan or type the ID"
                 aria-label="Scan or type credential ID"
-                className="h-12 w-full rounded-xl border border-white/15 bg-[#0a101a]/80 pl-10 pr-3 font-mono text-[14px] font-bold uppercase tracking-wide text-white outline-none placeholder:font-sans placeholder:font-medium placeholder:normal-case placeholder:tracking-normal placeholder:text-[#64748B] focus:border-[#8DB9F0]/60 focus:ring-2 focus:ring-[#8DB9F0]/20"
+                className="field h-12 w-full pl-10 font-mono font-bold"
                 autoComplete="off"
-                autoFocus
                 spellCheck={false}
                 disabled={disabled}
               />
             </div>
-            <Button type="submit" variant="primary" size="lg" loading={scanning} disabled={disabled || !code.trim()} icon={<ScanLine size={16} />} className="h-12 shrink-0 px-5">Scan</Button>
+            <Button type="submit" variant="primary" size="lg" loading={scanning} disabled={disabled || !code.trim()} icon={<ScanLine size={16} />} className="shrink-0 px-5">Scan</Button>
           </form>
-          <button type="button" onClick={() => setManualFallback(true)} className="mt-3 text-[11px] font-bold text-[#9EACC0] underline-offset-2 hover:text-[#F5B69E] hover:underline">Manual fallback — enter ID without camera</button>
+          <Button type="button" variant="ghost" size="md" onClick={() => setManualFallback(true)} className="mt-3">Type the ID without the camera</Button>
         </div>
       ) : (
         <div className="mx-auto max-w-md">
-          <div className="flex items-center gap-2.5">
-            <span className="grid size-9 place-items-center rounded-xl border border-[#8DB9F0]/30 bg-[#8DB9F0]/10 text-[#F5B69E]"><IdCard size={17} /></span>
+          <div className="flex items-start gap-3">
+            <IdCard size={22} className="mt-0.5 shrink-0 text-ink-3" aria-hidden="true" />
             <div>
-              <div className="text-[13px] font-bold text-white">Manual credential entry</div>
-              <div className="text-[11px] text-[#9EACC0]">Use this when the QR code is damaged or the camera is unavailable.</div>
+              <div className="font-display text-title font-semibold text-ink">Type the ID</div>
+              <div className="text-label text-ink-2">Use this when the QR code is damaged or the camera is not working.</div>
             </div>
           </div>
           <form
-            className="mt-4 space-y-2.5"
+            className="mt-4 space-y-3"
             onSubmit={(event) => { event.preventDefault(); onScan() }}
           >
-            <label htmlFor="manual-credential" className="block text-[10px] font-extrabold uppercase tracking-[0.14em] text-[#8FA0B8]">Worker ID / pass / visitor / vehicle code</label>
+            <label htmlFor="manual-credential" className="label">Worker ID, pass, visitor or vehicle code</label>
             <input
               id="manual-credential"
               ref={inputRef}
@@ -511,37 +500,37 @@ function ScannerIdle({
               onChange={(event) => setCode(event.target.value.toUpperCase())}
               onKeyDown={onKeyDown}
               placeholder="WRK-08421"
-              className="h-14 w-full rounded-xl border border-white/15 bg-[#0a101a]/80 px-4 font-mono text-[20px] font-bold uppercase tracking-[0.06em] text-white outline-none placeholder:text-[#475569] focus:border-[#8DB9F0]/60 focus:ring-2 focus:ring-[#8DB9F0]/20"
+              className="field h-14 w-full px-4 font-mono text-h3 font-bold"
               autoComplete="off"
               autoFocus
               spellCheck={false}
               disabled={disabled}
             />
-            <div className="flex gap-2">
-              <Button type="submit" variant="primary" size="lg" loading={scanning} disabled={disabled || !code.trim()} icon={<ScanLine size={16} />} className="h-12 flex-1">Look up credential</Button>
-              <Button type="button" variant="secondary" size="lg" className="h-12 border-white/12 bg-white/[0.05] text-[#DCE4EF] hover:bg-white/[0.09]" onClick={() => { setManualFallback(false); setCode('') }}>Back to QR</Button>
+            <div className="flex flex-wrap gap-2">
+              <Button type="submit" variant="primary" size="lg" loading={scanning} disabled={disabled || !code.trim()} icon={<ScanLine size={16} />} className="flex-1">Look up card</Button>
+              <Button type="button" variant="secondary" size="lg" onClick={() => { setManualFallback(false); setCode('') }}>Back to scanning</Button>
             </div>
           </form>
         </div>
       )}
 
-      {/* Demo credentials */}
-      {showDemoCodes && <div className="mt-6 border-t border-white/10 pt-4">
-        <div className="mb-2 flex items-center justify-between gap-2">
-          <span className="text-[10px] font-extrabold uppercase tracking-[0.16em] text-[#8FA0B8]">Try these credentials</span>
-          <span className="text-[10px] text-[#64748B]">Click to scan instantly</span>
+      {/* Sample credentials */}
+      {showDemoCodes && <div className="mt-6 border-t border-line pt-4">
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <span className="text-label font-semibold text-ink-2">Try these sample cards</span>
+          <span className="text-meta text-ink-3">Press one to scan it</span>
         </div>
-        <div className="flex flex-wrap gap-1.5">
+        <div className="flex flex-wrap gap-2">
           {DEMO_CODES.map((item) => (
             <button
               key={item.code}
               type="button"
               disabled={scanning || disabled}
               onClick={() => onPick(item.code)}
-              className="group inline-flex items-center gap-2 rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1.5 text-left transition-colors hover:border-[#8DB9F0]/40 hover:bg-white/[0.08] disabled:opacity-50"
+              className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-line-strong bg-surface px-3 py-1.5 text-left transition-colors hover:bg-surface-3 disabled:opacity-50"
             >
-              <span className="font-mono text-[10.5px] font-bold text-[#F5B69E]">{item.code}</span>
-              <span className="text-[10px] font-medium text-[#8FA0B8]">{item.hint}</span>
+              <span className="font-mono text-label font-bold text-ink">{item.code}</span>
+              <span className="text-meta font-medium text-ink-3">{item.hint}</span>
             </button>
           ))}
         </div>
@@ -568,104 +557,94 @@ function ScanResultPanel({
 }) {
   const meta = workerPhoto?.meta ?? {}
   const photoSrc = usePhotoSrc(scan.kind === 'worker' && scan.id ? photoPath('worker', scan.id, scan.photoTag) : null)
+  const notice = eligible ? scan.notice : ''
+  const direction = scan.suggestedDirection === 'OUT' ? 'out' : 'in'
   return (
-    <div className="animate-fade-in" aria-live="polite">
-      <div className={cn('overflow-hidden rounded-2xl border', eligible ? 'border-[#20A779]/35 bg-[#0b1f1a]/50' : 'border-[#D94B4B]/40 bg-[#251014]/60')}>
-        {/* Status strip */}
-        <div className={cn('flex flex-wrap items-center gap-2 border-b px-4 py-2.5', eligible ? 'border-[#20A779]/25 bg-[#20A779]/10' : 'border-[#D94B4B]/25 bg-[#D94B4B]/10')}>
-          {eligible ? <CheckCircle2 size={16} className="text-[#4FD1A5]" /> : <ShieldAlert size={16} className="text-[#F38B8B]" />}
-          <span className={cn('text-[11px] font-extrabold uppercase tracking-[0.16em]', eligible ? 'text-[#6fe0bb]' : 'text-[#F3A1A1]')}>
-            {eligible ? `${kindLabel(scan.kind)} recognised · ready for ${scan.suggestedDirection === 'IN' ? 'entry' : 'exit'}` : 'Access denied'}
-          </span>
-          <span className="ml-auto rounded-md border border-white/10 bg-white/[0.05] px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.1em] text-[#C7D1E0]">{kindLabel(scan.kind)}</span>
-        </div>
+    <div aria-live="polite">
+      <div className="overflow-hidden rounded-xl border border-line">
+        {/* Verdict */}
+        {eligible
+          ? notice
+            ? <Verdict tone="warning" title={`Allowed ${direction}, with a warning`} reason={notice} />
+            : <Verdict tone="success" title={`Allowed ${direction}`} reason={scan.message || `${kindLabel(scan.kind)} recognised. Ready to record ${direction === 'in' ? 'entry' : 'exit'}.`} />
+          : <Verdict tone="critical" title="Stop: not allowed" reason={scan.message || 'This card is not valid for this site.'} />}
 
         {/* Identity */}
-        <div className="flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:p-5">
+        <div className="flex flex-col gap-4 border-t border-line p-4 sm:flex-row sm:items-center sm:p-5">
           <div className="mx-auto w-28 shrink-0 sm:mx-0">
             {scan.kind === 'worker' ? (
-              <div className="overflow-hidden rounded-2xl border-2 border-white/15 bg-[#16243A] shadow-[0_16px_36px_-18px_rgba(0,0,0,.8)]">
+              <div className="overflow-hidden rounded-xl border border-line-strong">
                 <WorkerPortrait name={scan.name ?? scan.code} code={scan.code} photoUrl={photoSrc} className="aspect-[4/5] w-full" rounded="xl" />
               </div>
             ) : (
-              <div className={cn('grid aspect-[4/5] w-full place-items-center rounded-2xl border-2', eligible ? 'border-[#8DB9F0]/30 bg-[#8DB9F0]/10 text-[#F5B69E]' : 'border-[#D94B4B]/30 bg-[#D94B4B]/10 text-[#F38B8B]')}>
+              <div className="grid aspect-[4/5] w-full place-items-center rounded-xl border border-line-strong bg-surface-2 text-ink-3">
                 {scan.kind === 'vehicle' ? <DoorOpen size={40} strokeWidth={1.4} /> : scan.kind === 'unknown' ? <ShieldAlert size={40} strokeWidth={1.4} /> : <IdCard size={40} strokeWidth={1.4} />}
               </div>
             )}
           </div>
           <div className="min-w-0 flex-1 text-center sm:text-left">
-            <div className="font-mono text-[11.5px] font-bold tracking-[0.08em] text-[#F5B69E]">{scan.code || 'NO CODE'}</div>
-            <h2 className="mt-1 font-display text-[24px] font-semibold leading-tight tracking-[-0.02em] text-white sm:text-[28px]">{scan.name ?? 'Unregistered credential'}</h2>
-            <p className="mt-1 text-[12.5px] text-[#A9B7CB]">{scan.subtitle ?? 'No matching worker, pass, visitor or vehicle record'}</p>
+            <div className="font-mono text-label font-bold text-ink-2">{scan.code || 'No code'}</div>
+            <h2 className="mt-1 font-display text-h2 font-bold leading-tight text-ink sm:text-h1">{scan.name ?? 'Unregistered card'}</h2>
+            <p className="mt-1 text-body text-ink-2">{scan.subtitle ?? 'No matching worker, pass, visitor or vehicle record'}</p>
             <div className="mt-3 flex flex-wrap items-center justify-center gap-2 sm:justify-start">
-              {scan.status && <span className="rounded-lg border border-white/12 bg-white/[0.05] px-2 py-1 text-[10.5px] font-bold text-[#E7ECF4]">Status · {scan.status}</span>}
-              {scan.idCard?.rejected && <span className="rounded-lg border border-[#F38B8B]/40 bg-[#D94B4B]/20 px-2 py-1 text-[10.5px] font-bold text-[#FCC5C5]">ID card rejected{scan.idCard.reason ? ` · ${scan.idCard.reason}` : ''}</span>}
-              {scan.kind === 'worker' && Boolean(meta.bloodGroup) && <span className="rounded-lg border border-white/12 bg-white/[0.05] px-2 py-1 text-[10.5px] font-bold text-[#E7ECF4]">Blood {String(meta.bloodGroup)}</span>}
-              {scan.kind === 'worker' && workerPhoto?.trade && <span className="rounded-lg border border-white/12 bg-white/[0.05] px-2 py-1 text-[10.5px] font-bold text-[#E7ECF4]">{workerPhoto.trade}</span>}
-              {scan.record?.owner && <span className="rounded-lg border border-white/12 bg-white/[0.05] px-2 py-1 text-[10.5px] font-bold text-[#E7ECF4]">{scan.record.owner}</span>}
+              <Badge tone="neutral">{kindLabel(scan.kind)}</Badge>
+              {scan.status && <Badge tone="neutral">Status: {scan.status}</Badge>}
+              {scan.idCard?.rejected && <Badge tone="critical">ID card rejected{scan.idCard.reason ? `: ${scan.idCard.reason}` : ''}</Badge>}
+              {scan.kind === 'worker' && Boolean(meta.bloodGroup) && <Badge tone="neutral">Blood group {String(meta.bloodGroup)}</Badge>}
+              {scan.kind === 'worker' && workerPhoto?.trade && <Badge tone="neutral">{workerPhoto.trade}</Badge>}
+              {scan.record?.owner && <Badge tone="neutral">{scan.record.owner}</Badge>}
             </div>
           </div>
         </div>
 
         {/* Checks */}
-        <div className="grid gap-2 border-t border-white/10 px-4 py-3.5 sm:grid-cols-3 sm:px-5">
-          {checks.map((check) => (
-            <div key={check.label} className={cn('flex items-start gap-2.5 rounded-xl border px-3 py-2.5', check.verified ? 'border-[#20A779]/25 bg-[#20A779]/[0.07]' : 'border-[#D94B4B]/30 bg-[#D94B4B]/[0.08]')}>
-              <span className={cn('mt-0.5 grid size-6 shrink-0 place-items-center rounded-lg', check.verified ? 'bg-[#20A779]/20 text-[#6fe0bb]' : 'bg-[#D94B4B]/20 text-[#F38B8B]')}>
-                {check.verified ? <BadgeCheck size={14} /> : <XCircle size={14} />}
-              </span>
-              <div className="min-w-0">
-                <div className="text-[9.5px] font-extrabold uppercase tracking-[0.12em] text-[#8FA0B8]">{check.label}</div>
-                <div className={cn('mt-0.5 text-[11.5px] font-semibold leading-snug', check.verified ? 'text-[#D7E0EC]' : 'text-[#F3A1A1]')}>{check.value}</div>
-              </div>
-            </div>
-          ))}
-        </div>
-
-        {/* Message */}
-        <div className={cn('mx-4 mb-4 rounded-xl border px-3.5 py-2.5 text-[12px] font-medium leading-relaxed sm:mx-5', eligible ? 'border-white/10 bg-white/[0.04] text-[#D7E0EC]' : 'border-[#D94B4B]/30 bg-[#D94B4B]/10 text-[#F3A1A1]')}>
-          {scan.message}
-        </div>
+        {checks.length > 0 && (
+          <ul className="grid divide-y divide-line-soft border-t border-line bg-surface-2 sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+            {checks.map((check) => (
+              <li key={check.label} className="flex items-start gap-2.5 px-4 py-3">
+                <SignMark tone={check.verified ? 'success' : 'critical'} size={16} className="mt-1" />
+                <div className="min-w-0">
+                  <div className="text-meta font-semibold text-ink-3">{check.label}</div>
+                  <div className="mt-0.5 text-ui font-semibold leading-snug text-ink">{check.value}</div>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
 
       {/* Actions */}
       <div className="mt-4">
         {eligible && scan.suggestedDirection ? (
           <>
-            <button
+            <Button
               type="button"
+              variant="primary"
+              size="lg"
               onClick={onConfirm}
               disabled={acting || logging}
-              className={cn(
-                'group relative flex h-16 w-full items-center justify-center gap-3 overflow-hidden rounded-2xl text-[17px] font-extrabold tracking-tight transition-all active:scale-[0.99] disabled:opacity-60',
-                isInsideNow
-                  ? 'bg-gradient-to-r from-[#2f73c4] to-[#4f97e6] text-white shadow-[0_18px_40px_-16px_rgba(79,151,230,.65)] hover:brightness-105'
-                  : 'bg-gradient-to-r from-[#6EA3E6] to-[#A9CCF7] text-[#101827] shadow-[0_18px_40px_-16px_rgba(141,185,240,.65)] hover:brightness-105',
-              )}
+              loading={acting}
+              icon={scan.suggestedDirection === 'IN' ? <LogIn size={22} /> : <LogOut size={22} />}
+              className="h-16 w-full text-title"
             >
-              {acting ? <Loader2 size={22} className="animate-spin" /> : scan.suggestedDirection === 'IN' ? <LogIn size={22} /> : <LogOut size={22} />}
-              {acting ? 'Recording movement…' : scan.suggestedDirection === 'IN' ? `Confirm entry at ${gate}` : `Confirm exit at ${gate}`}
-              <span className="rounded-lg bg-black/15 px-2 py-0.5 font-mono text-[10.5px] font-bold tracking-wide">{scan.code}</span>
-            </button>
-            <div className="mt-2.5 flex flex-wrap items-center justify-center gap-2 text-[10.5px] font-semibold text-[#8FA0B8]">
-              <span className="inline-flex items-center gap-1"><ShieldCheck size={12} className="text-[#4FD1A5]" />{manualFallback ? 'Manual entry' : 'Credential verified'}</span>
-              <span>·</span>
-              <span>Movement is recorded against {gate} and written to the audit trail</span>
+              {acting ? 'Recording…' : scan.suggestedDirection === 'IN' ? `Record entry at ${gate}` : `Record exit at ${gate}`}
+            </Button>
+            <div className="mt-3 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-label text-ink-2">
+              <span className="inline-flex items-center gap-1.5"><ShieldCheck size={14} className="text-success" />{manualFallback ? 'Typed by hand' : 'Card checked'}</span>
+              <span>{isInsideNow ? 'The worker is inside now.' : 'The movement is saved in the gate register.'}</span>
             </div>
           </>
         ) : (
-          <div className="flex flex-col gap-2 sm:flex-row">
-            <Button variant="danger" size="lg" loading={logging} icon={<ShieldAlert size={16} />} onClick={onLogDenied} className="h-12 flex-1">
-              {logging ? 'Logging denied attempt…' : 'Log denied attempt'}
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+            <Button variant="danger" size="lg" loading={logging} icon={<ShieldAlert size={16} />} onClick={onLogDenied} className="flex-1">
+              {logging ? 'Saving…' : 'Record refused entry'}
             </Button>
-            <span className="flex-1 self-center text-[11px] leading-snug text-[#9EACC0]">Recorded in the gate register as denied. No access is granted.</span>
+            <span className="flex-1 text-label leading-snug text-ink-2">The refusal is saved in the gate register. No access is given.</span>
           </div>
         )}
-        <div className="mt-2.5 flex items-center justify-between gap-2">
-          <button type="button" onClick={onClear} disabled={acting || logging} className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-[11.5px] font-bold text-[#9EACC0] transition-colors hover:bg-white/[0.06] hover:text-white disabled:opacity-50">
-            <XCircle size={13} />Cancel &amp; clear (Esc)
-          </button>
-          <span className="inline-flex items-center gap-1.5 text-[10.5px] text-[#64748B]"><Clock3 size={11} />{formatTime(new Date().toISOString())}</span>
+        <div className="mt-3 flex items-center justify-between gap-2">
+          <Button type="button" variant="ghost" size="md" onClick={onClear} disabled={acting || logging} icon={<XCircle size={14} />}>Cancel and clear</Button>
+          <span className="inline-flex items-center gap-1.5 text-meta text-ink-3"><Clock3 size={13} />{formatTime(new Date().toISOString())}</span>
         </div>
       </div>
     </div>
@@ -676,43 +655,39 @@ function SuccessPanel({ outcome, onNext }: { outcome: Extract<Outcome, { kind: '
   const { event, scan } = outcome
   const inbound = event.direction === 'IN'
   return (
-    <div className="animate-scale-in rounded-2xl border border-[#20A779]/35 bg-[#0b1f1a]/60 p-5 text-center sm:p-7" role="status" aria-live="assertive">
-      <div className={cn('mx-auto grid size-20 place-items-center rounded-[1.6rem] border-2', inbound ? 'border-[#20A779]/50 bg-[#20A779]/15 text-[#6fe0bb]' : 'border-[#4F97E6]/50 bg-[#4F97E6]/15 text-[#93C5FD]')}>
-        {inbound ? <LogIn size={38} strokeWidth={1.8} /> : <LogOut size={38} strokeWidth={1.8} />}
+    <div className="animate-scale-in overflow-hidden rounded-xl border border-line text-center" role="status" aria-live="assertive">
+      <Verdict tone="success" title={inbound ? 'Allowed in' : 'Allowed out'} reason={inbound ? 'Entry recorded.' : 'Exit recorded.'} />
+      <div className="p-5 sm:p-7">
+        <h2 className="font-display text-h2 font-bold leading-tight text-ink sm:text-h1">{event.name ?? scan.name ?? scan.code}</h2>
+        <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+          <Badge tone="neutral"><span className="font-mono">{event.code}</span></Badge>
+          <Badge tone="neutral">{inbound ? 'In' : 'Out'} at {event.gate}</Badge>
+          <Badge tone="neutral">{event.method}</Badge>
+        </div>
+        {event.detail && <p className="mx-auto mt-3 max-w-md text-ui leading-relaxed text-ink-2">{event.detail}</p>}
+        <div className="mt-3 inline-flex items-center gap-2 text-label font-semibold text-ink-2">
+          <Clock3 size={14} className="text-ink-3" />
+          {new Date(event.createdAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })}, {scan.name ?? event.name} is now {inbound ? 'inside the site' : 'outside the site'}
+        </div>
+        <div className="mt-6">
+          <Button variant="primary" size="lg" onClick={onNext} icon={<ScanLine size={17} />} className="w-full sm:w-auto sm:px-8" autoFocus>Scan next card</Button>
+        </div>
+        <div className="mt-3 text-meta text-ink-3">The gate register, workforce status and dashboards are updated.</div>
       </div>
-      <div className="mt-4 text-[11px] font-extrabold uppercase tracking-[0.22em] text-[#6fe0bb]">{inbound ? 'Entry granted' : 'Exit recorded'}</div>
-      <h2 className="mt-1.5 font-display text-[30px] font-semibold leading-tight tracking-[-0.03em] text-white sm:text-[36px]">{event.name ?? scan.name ?? scan.code}</h2>
-      <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
-        <span className="rounded-lg border border-[#8DB9F0]/30 bg-[#8DB9F0]/10 px-2.5 py-1 font-mono text-[11.5px] font-bold text-[#F5B69E]">{event.code}</span>
-        <span className="rounded-lg border border-white/12 bg-white/[0.05] px-2.5 py-1 text-[11px] font-bold text-[#D7E0EC]">{event.direction === 'IN' ? 'IN' : 'OUT'} · {event.gate}</span>
-        <span className="rounded-lg border border-white/12 bg-white/[0.05] px-2.5 py-1 text-[11px] font-bold text-[#D7E0EC]">{event.method}</span>
-      </div>
-      <p className="mx-auto mt-3 max-w-md text-[12px] leading-relaxed text-[#A9B7CB]">{event.detail}</p>
-      <div className="mt-4 inline-flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.04] px-3.5 py-2 text-[11.5px] font-semibold text-[#D7E0EC]">
-        <Clock3 size={13} className="text-[#F5B69E]" />
-        {new Date(event.createdAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })} · {scan.name ?? event.name} is now {inbound ? 'inside site' : 'outside site'}
-      </div>
-      <div className="mt-6">
-        <Button variant="primary" size="lg" onClick={onNext} icon={<ScanLine size={17} />} className="h-12 w-full sm:w-auto sm:px-8" autoFocus>Scan next credential</Button>
-      </div>
-      <div className="mt-3 text-[10.5px] text-[#64748B]">The gate register, workforce status and dashboards have been updated.</div>
     </div>
   )
 }
 
 function DeniedPanel({ outcome, code, onNext }: { outcome: Extract<Outcome, { kind: 'denied' }>; code: string; onNext: () => void }) {
   return (
-    <div className="animate-scale-in rounded-2xl border border-[#D94B4B]/40 bg-[#251014]/60 p-5 text-center sm:p-7" role="alert">
-      <div className="mx-auto grid size-20 place-items-center rounded-[1.6rem] border-2 border-[#D94B4B]/50 bg-[#D94B4B]/15 text-[#F38B8B]">
-        <ShieldAlert size={38} strokeWidth={1.8} />
-      </div>
-      <div className="mt-4 text-[11px] font-extrabold uppercase tracking-[0.22em] text-[#F3A1A1]">Access denied · attempt logged</div>
-      <h2 className="mt-1.5 font-display text-[28px] font-semibold leading-tight tracking-[-0.03em] text-white sm:text-[32px]">Do not admit</h2>
-      <div className="mt-2 inline-flex items-center gap-2 rounded-lg border border-[#D94B4B]/30 bg-[#D94B4B]/10 px-2.5 py-1 font-mono text-[11.5px] font-bold text-[#F3A1A1]">{code || 'UNKNOWN'}</div>
-      <p className="mx-auto mt-3 max-w-md text-[12.5px] leading-relaxed text-[#E3B8B8]">{outcome.message}</p>
-      <p className="mx-auto mt-2 max-w-md text-[11px] leading-relaxed text-[#9EACC0]">Escalate to the gate supervisor or security control room. The denied attempt is now visible in the gate register and audit logs.</p>
-      <div className="mt-6">
-        <Button variant="primary" size="lg" onClick={onNext} icon={<ScanLine size={17} />} className="h-12 w-full sm:w-auto sm:px-8" autoFocus>Scan next credential</Button>
+    <div className="animate-scale-in overflow-hidden rounded-xl border border-line text-center" role="alert">
+      <Verdict tone="critical" title="Stop: not allowed" reason={outcome.message} />
+      <div className="p-5 sm:p-7">
+        <div className="inline-flex items-center rounded-sm bg-surface-3 px-2.5 py-1 font-mono text-label font-bold text-ink">{code || 'Unknown card'}</div>
+        <p className="mx-auto mt-3 max-w-md text-ui leading-relaxed text-ink-2">The refusal is saved in the gate register. Tell the gate supervisor or the security control room.</p>
+        <div className="mt-6">
+          <Button variant="primary" size="lg" onClick={onNext} icon={<ScanLine size={17} />} className="w-full sm:w-auto sm:px-8" autoFocus>Scan next card</Button>
+        </div>
       </div>
     </div>
   )

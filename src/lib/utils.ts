@@ -1,5 +1,20 @@
 import { clsx, type ClassValue } from 'clsx'
-import { twMerge } from 'tailwind-merge'
+import { extendTailwindMerge } from 'tailwind-merge'
+
+/*
+ * The class merger must know the app's own names from src/index.css. Without this it mistakes a text size
+ * such as "text-ui" for a text colour and silently drops whichever of the two comes first.
+ */
+const twMerge = extendTailwindMerge({
+  extend: {
+    theme: {
+      text: ['micro', 'meta', 'label', 'ui', 'body', 'lead', 'sub', 'title', 'h3', 'h2', 'h1', 'd3', 'd2', 'd1'],
+      font: ['display'],
+      shadow: ['card', 'pop'],
+      animate: ['fade-up', 'fade-in', 'scale-in', 'slide-in', 'shimmer', 'scan', 'pulse-soft', 'spin-slow'],
+    },
+  },
+})
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
@@ -95,8 +110,10 @@ export function formatRelative(value?: string, now = Date.now()): string {
   return formatDate(value)
 }
 
-export function todayISO(): string {
+/** Today's date on this device's clock (YYYY-MM-DD), or the day `addDays` days from today. */
+export function todayISO(addDays = 0): string {
   const d = new Date()
+  if (addDays) d.setDate(d.getDate() + addDays)
   const offset = d.getTimezoneOffset()
   return new Date(d.getTime() - offset * 60000).toISOString().slice(0, 10)
 }
@@ -113,6 +130,12 @@ export function initials(name?: string, max = 2): string {
   const parts = name.replace(/[^\p{L}\p{N}\s.-]/gu, ' ').split(/\s+/).filter(Boolean)
   if (!parts.length) return '—'
   return parts.slice(0, max).map((part) => part[0]?.toUpperCase()).join('')
+}
+
+/** The first two parts of an address ("Harbour Point, Chennai 600001, Tamil Nadu" → "Harbour Point, Chennai 600001"), for tight spaces such as an ID card. */
+export function shortPlace(location?: string): string | undefined {
+  const parts = (location ?? '').split(',').map((part) => part.trim()).filter(Boolean)
+  return parts.length ? parts.slice(0, 2).join(', ') : undefined
 }
 
 export function titleCase(value: string): string {
@@ -205,13 +228,6 @@ export function exportExcel(filename: string, title: string, rows: Array<Record<
   const escapeHtml = (value: unknown) => String(value ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
   const html = `<html xmlns:x="urn:schemas-microsoft-com:office:excel"><head><meta charset="utf-8"><style>table{border-collapse:collapse}th,td{border:1px solid #cbd5e1;padding:6px 10px;font-family:Calibri;font-size:11pt}th{background:#2f659d;color:#f7f5ff;text-align:left}h1{font-family:Calibri;font-size:16pt}</style></head><body><h1>${escapeHtml(title)}</h1><table><thead><tr>${headers.map((h) => `<th>${escapeHtml(h)}</th>`).join('')}</tr></thead><tbody>${rows.map((row) => `<tr>${headers.map((h) => `<td>${escapeHtml(row[h])}</td>`).join('')}</tr>`).join('')}</tbody></table></body></html>`
   downloadFile(filename, html, 'application/vnd.ms-excel;charset=utf-8')
-}
-
-export function projectAccent(projectId: string): string {
-  const palette = ['#8DB9F0', '#438BD8', '#20A779', '#A78BFA', '#F5B69E', '#14B8A6']
-  let hash = 0
-  for (const char of projectId) hash = (hash * 31 + char.charCodeAt(0)) % 9973
-  return palette[hash % palette.length]
 }
 
 export function isDueSoon(date: string, days = 3): boolean {

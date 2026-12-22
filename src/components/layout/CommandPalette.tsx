@@ -1,63 +1,73 @@
 import { useQuery } from '@tanstack/react-query'
-import {
-  ArrowRight, Building2, CornerDownLeft, EyeOff, FilePlus2, FileText, FolderKanban, Moon, Search, Sparkles, Sun, UserPlus, Building, ScanLine,
-} from 'lucide-react'
-import { createElement, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Bot, CornerDownLeft, EyeOff, FileText, FolderKanban, Moon, ScanLine, Search, Sun, Type, UserPlus, X, type LucideIcon } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { useApp } from '../../lib/app-context'
 import { searchRecords } from '../../lib/api'
 import { useDebounced } from '../../lib/hooks'
-import { canCreateType, canViewNavItem, navByKey, navGroups, navKeyForRecord, quickCreateNavItems, visibleNavItems, type NavItem } from '../../lib/navigation'
-import { useTheme } from '../../lib/theme'
+import { canCreateType, canViewNavItem, navByKey, navGroupLabel, navItemMatches, navKeyForRecord, quickCreateNavItems, visibleNavItems } from '../../lib/navigation'
+import { useTheme, type TextSize } from '../../lib/theme'
 import { cn, statusTone } from '../../lib/utils'
-import { Badge } from '../ui/primitives'
-import { Dialog, DialogContent, DialogTitle } from '../ui/dialog'
+import { Badge, IconButton, Kbd } from '../ui/primitives'
+import { Dialog, DialogClose, DialogContent, DialogTitle } from '../ui/dialog'
+
+type GroupName = 'Recently visited' | 'Actions' | 'Pages' | 'Records'
 
 interface PaletteEntry {
   id: string
-  group: string
+  group: GroupName
   label: string
   hint?: string
-  icon: ReactNode
+  /** A reference number shown before the hint, for records that are real documents. */
+  code?: string
+  icon: LucideIcon
   onSelect: () => void
-  badge?: string
+  /** The page this entry opens, so its code can start loading as soon as the entry is pressed. */
+  pageKey?: string
   /** Record status, shown as a badge on record results. */
   status?: string
 }
 
+const groupOrder: GroupName[] = ['Recently visited', 'Actions', 'Pages', 'Records']
+
 /** Real documents keep their reference number in results; other records lead with their name only. */
 const isDocumentType = (type?: string) => /permit|ncr|incident|gate_pass|^access$|^visitor$/.test(type ?? '')
 
-/** The record's module icon from the navigation. */
-function recordIcon(record: { type?: string; module?: string }) {
+const textSizeNames: Record<TextSize, string> = { normal: 'normal', large: 'large', larger: 'larger' }
+
+/** The page a record belongs to, when the menu has one. */
+function recordPage(record: { type?: string; module?: string }) {
   const key = navKeyForRecord(record)
-  const item = key !== 'dashboard' ? navByKey[key] as NavItem | undefined : undefined
-  return createElement(item ? item.icon : FileText, { size: 15 })
+  return key !== 'dashboard' ? navByKey[key] : undefined
 }
 
-const groupOrder = ['Quick actions', 'Navigate', 'Records']
-
+/**
+ * The search box behind Ctrl K: find a page, a record or something to do.
+ * The app only loads this file when the box is first needed.
+ */
 export function CommandPalette() {
-  const { paletteOpen, setPaletteOpen, paletteSeed, projects, projectId, setProjectId, navigate, openQuickCreate, openAI, lockWorkspace, openRecord, context } = useApp()
-  const { resolvedTheme, setTheme } = useTheme()
-  const [query, setQuery] = useState('')
+  const { paletteOpen, setPaletteOpen, paletteSeed } = useApp()
+  return (
+    <Dialog open={paletteOpen} onOpenChange={setPaletteOpen}>
+      {/* The body is created each time the box opens, so it always starts from the words it was opened with. */}
+      {paletteOpen && <PaletteBody key={paletteSeed} seed={paletteSeed} />}
+    </Dialog>
+  )
+}
+
+function PaletteBody({ seed }: { seed: string }) {
+  const { setPaletteOpen, projects, projectId, setProjectId, navigate, activeNav, recentNav, openQuickCreate, openAI, lockWorkspace, openRecord, context, warmPage } = useApp()
+  const { resolvedTheme, setTheme, textSize, setTextSize } = useTheme()
+  const [query, setQuery] = useState(seed)
   const [activeIndex, setActiveIndex] = useState(0)
   const inputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const debounced = useDebounced(query.trim(), 220)
   const validQuery = debounced.length >= 2
 
-  useEffect(() => {
-    if (paletteOpen) {
-      setQuery(paletteSeed ?? '')
-      setActiveIndex(0)
-      window.setTimeout(() => inputRef.current?.focus(), 30)
-    }
-  }, [paletteOpen, paletteSeed])
-
   const recordSearch = useQuery({
     queryKey: ['palette-records', debounced, projectId],
     queryFn: ({ signal }) => searchRecords(debounced, signal),
-    enabled: paletteOpen && validQuery,
+    enabled: validQuery,
     staleTime: 5000,
   })
 
@@ -66,55 +76,62 @@ export function CommandPalette() {
     const matches = (...values: Array<string | undefined>) => !q || values.some((value) => value?.toLowerCase().includes(q))
     const result: PaletteEntry[] = []
 
-    // Quick actions — only show create actions this role is allowed to perform.
-    const canRegisterWorker = canViewNavItem(navByKey['worker-registration'], context) && canCreateType('worker', context)
-    const canLaunchGate = Boolean(context?.canUseGate)
-    const actions: PaletteEntry[] = [
-      ...quickCreateNavItems(context).map((item) => ({
-        id: `create-${item.key}`, group: 'Quick actions', label: `${item.create!.label}`, hint: `Add to ${item.label}`, badge: 'Create',
-        icon: <FilePlus2 size={15} />, onSelect: () => openQuickCreate(item.create!),
-      })),
-      ...(canRegisterWorker ? [{ id: 'action-worker', group: 'Quick actions', label: 'Register new worker', hint: '8-step onboarding & digital ID', icon: <UserPlus size={15} />, onSelect: () => navigate('worker-registration') }] : []),
-      ...(canLaunchGate ? [{ id: 'action-gate', group: 'Quick actions', label: 'Launch gate terminal', hint: 'Scan QR or enter ID', icon: <ScanLine size={15} />, onSelect: () => navigate('worker-entry') }] : []),
-      { id: 'action-ai', group: 'Quick actions', label: 'Ask Biggie', hint: 'Live project intelligence', icon: <Sparkles size={15} className="text-gold" />, onSelect: () => openAI() },
-      { id: 'action-theme', group: 'Quick actions', label: resolvedTheme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme', hint: 'Appearance', icon: resolvedTheme === 'dark' ? <Sun size={15} /> : <Moon size={15} />, onSelect: () => setTheme(resolvedTheme === 'dark' ? 'light' : 'dark') },
-      { id: 'action-lock', group: 'Quick actions', label: 'Hide screen', hint: 'Hide this screen from people nearby', icon: <EyeOff size={15} />, onSelect: lockWorkspace },
-    ]
-    result.push(...actions.filter((entry) => matches(entry.label, entry.hint)).slice(0, 8))
-
-    // Project switching (the project already open is not offered)
-    if (q) {
-      projects.filter((project) => project.id !== projectId && matches(project.name, project.code, project.location)).slice(0, 3).forEach((project) => {
-        result.push({ id: `project-${project.id}`, group: 'Quick actions', label: `Switch to ${project.name}`, hint: project.location ?? 'Project', icon: <FolderKanban size={15} />, onSelect: () => setProjectId(project.id) })
-      })
+    // Recently visited: only before anything is typed.
+    if (!q) {
+      recentNav
+        .map((key) => navByKey[key])
+        .filter((item) => item && item.key !== activeNav && canViewNavItem(item, context))
+        .slice(0, 4)
+        .forEach((item) => result.push({ id: `recent-${item.key}`, group: 'Recently visited', label: item.label, hint: item.description, icon: item.icon, pageKey: item.key, onSelect: () => navigate(item.key) }))
     }
 
-    // Navigation — scoped to destinations this role can open.
-    const navMatches = visibleNavItems(context).filter((item) => matches(item.label, item.description, item.group)).slice(0, q ? 8 : 6)
-    navMatches.forEach((item: NavItem) => {
-      const groupLabel = navGroups.find((group) => group.id === item.group)?.label ?? item.group
-      result.push({ id: `nav-${item.key}`, group: 'Navigate', label: item.label, hint: groupLabel, icon: <item.icon size={15} />, onSelect: () => navigate(item.key) })
-    })
+    // Actions: only what this person is allowed to do.
+    const canRegisterWorker = canViewNavItem(navByKey['worker-registration'], context) && canCreateType('worker', context)
+    const actions: PaletteEntry[] = [
+      ...quickCreateNavItems(context).map((item): PaletteEntry => ({ id: `create-${item.key}`, group: 'Actions', label: item.create!.label, hint: `Adds to ${item.label}`, icon: item.icon, onSelect: () => openQuickCreate(item.create!) })),
+      ...(canRegisterWorker ? [{ id: 'action-worker', group: 'Actions', label: 'Register a new worker', hint: 'Step by step, ending with a printed ID card', icon: UserPlus, onSelect: () => navigate('worker-registration') } satisfies PaletteEntry] : []),
+      ...(context?.canUseGate ? [{ id: 'action-gate', group: 'Actions', label: 'Open the gate terminal', hint: 'Scan an ID card or type the number', icon: ScanLine, onSelect: () => navigate('worker-entry') } satisfies PaletteEntry] : []),
+      { id: 'action-ai', group: 'Actions', label: 'Ask Biggie', hint: 'Ask the safety assistant about this project', icon: Bot, onSelect: () => openAI() },
+      { id: 'action-theme', group: 'Actions', label: resolvedTheme === 'dark' ? 'Switch to the light theme' : 'Switch to the dark theme', hint: 'Display', icon: resolvedTheme === 'dark' ? Sun : Moon, onSelect: () => setTheme(resolvedTheme === 'dark' ? 'light' : 'dark') },
+      { id: 'action-lock', group: 'Actions', label: 'Hide screen', hint: 'Hides this screen from people nearby', icon: EyeOff, onSelect: lockWorkspace },
+    ]
+    if (q) {
+      // Text size is found by searching; the Display menu in the top bar shows all three choices.
+      (['normal', 'large', 'larger'] as TextSize[]).filter((size) => size !== textSize).forEach((size) => {
+        actions.push({ id: `action-text-${size}`, group: 'Actions', label: `Use ${textSizeNames[size]} text`, hint: 'Display, text size, bigger or smaller letters', icon: Type, onSelect: () => setTextSize(size) })
+      })
+      // Switching project (the project already open is not offered).
+      projects.filter((project) => project.id !== projectId && matches(project.name, project.code, project.location)).slice(0, 3).forEach((project) => {
+        result.push({ id: `project-${project.id}`, group: 'Actions', label: `Switch to ${project.name}`, hint: project.location || 'Project', icon: FolderKanban, onSelect: () => setProjectId(project.id) })
+      })
+    }
+    result.push(...actions.filter((entry) => matches(entry.label, entry.hint)).slice(0, q ? 8 : 5))
+
+    // Pages this person can open.
+    visibleNavItems(context)
+      .filter((item) => navItemMatches(item, q))
+      .slice(0, q ? 8 : 5)
+      .forEach((item) => result.push({ id: `nav-${item.key}`, group: 'Pages', label: item.label, hint: q ? item.description : navGroupLabel(item.group), icon: item.icon, pageKey: item.key, onSelect: () => navigate(item.key) }))
 
     if (validQuery && recordSearch.data?.records.length) {
       recordSearch.data.records.slice(0, 6).forEach((record) => {
+        const page = recordPage(record)
         result.push({
-          id: `record-${record.id}`, group: 'Records', label: record.name, hint: isDocumentType(record.type) ? `${record.code} · ${record.module}` : record.module, status: record.status,
-          icon: recordIcon(record),
+          id: `record-${record.id}`, group: 'Records', label: record.name, hint: page?.label ?? record.module, code: isDocumentType(record.type) ? record.code : undefined, status: record.status,
+          icon: page?.icon ?? FileText,
           onSelect: () => openRecord({ id: record.id, type: record.type, module: record.module }),
         })
       })
     }
     return result
-  }, [query, resolvedTheme, projects, projectId, validQuery, recordSearch.data, navigate, openQuickCreate, openAI, lockWorkspace, openRecord, setProjectId, setTheme, context])
+  }, [query, resolvedTheme, textSize, projects, projectId, validQuery, recordSearch.data, navigate, activeNav, recentNav, openQuickCreate, openAI, lockWorkspace, openRecord, setProjectId, setTheme, setTextSize, context])
 
-  useEffect(() => { setActiveIndex(0) }, [query, recordSearch.data])
-
-  const grouped = useMemo(() => {
-    const map = new Map<string, PaletteEntry[]>()
-    entries.forEach((entry) => { map.set(entry.group, [...(map.get(entry.group) ?? []), entry]) })
-    return groupOrder.filter((group) => map.has(group)).map((group) => ({ group, items: map.get(group)! }))
-  }, [entries])
+  // Entries in the order they are shown, group by group, so the arrow keys follow the screen.
+  const grouped = useMemo(() => groupOrder
+    .map((group) => ({ group, items: entries.filter((entry) => entry.group === group) }))
+    .filter((section) => section.items.length > 0), [entries])
+  const ordered = useMemo(() => grouped.flatMap((section) => section.items), [grouped])
+  const activeEntry = ordered[Math.min(activeIndex, ordered.length - 1)] as PaletteEntry | undefined
 
   const run = (entry?: PaletteEntry) => {
     if (!entry) return
@@ -122,96 +139,107 @@ export function CommandPalette() {
     entry.onSelect()
   }
 
-  const onKeyDown = (event: React.KeyboardEvent) => {
-    if (event.key === 'ArrowDown') { event.preventDefault(); setActiveIndex((index) => entries.length ? (index + 1) % entries.length : 0) }
-    else if (event.key === 'ArrowUp') { event.preventDefault(); setActiveIndex((index) => entries.length ? (index - 1 + entries.length) % entries.length : 0) }
-    else if (event.key === 'Enter') { event.preventDefault(); run(entries[activeIndex]) }
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key === 'ArrowDown') { event.preventDefault(); setActiveIndex((index) => (ordered.length ? (Math.min(index, ordered.length - 1) + 1) % ordered.length : 0)) }
+    else if (event.key === 'ArrowUp') { event.preventDefault(); setActiveIndex((index) => (ordered.length ? (Math.min(index, ordered.length - 1) - 1 + ordered.length) % ordered.length : 0)) }
+    else if (event.key === 'Enter') { event.preventDefault(); run(activeEntry) }
   }
 
   useEffect(() => {
-    const node = listRef.current?.querySelector<HTMLElement>('[data-active="true"]')
-    node?.scrollIntoView({ block: 'nearest' })
+    listRef.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' })
   }, [activeIndex])
 
-  let runningIndex = -1
+  const searching = validQuery && recordSearch.isFetching
+  const scopeName = projectId === 'all' ? 'all projects' : projects.find((project) => project.id === projectId)?.name ?? 'this project'
 
   return (
-    <Dialog open={paletteOpen} onOpenChange={setPaletteOpen}>
-      <DialogContent variant="palette" hideClose className="top-[8vh] max-h-[78dvh] sm:top-[11vh]" aria-describedby={undefined}>
-        <DialogTitle className="sr-only">Universal search and command palette</DialogTitle>
-        <div className="flex items-center gap-3 border-b border-line px-4">
-          <Search size={17} className="shrink-0 text-gold" />
-          <input
-            ref={inputRef}
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={onKeyDown}
-            placeholder="Search records, jump to a module, or run an action…"
-            className="h-14 w-full bg-transparent text-[14px] font-medium text-ink outline-none placeholder:text-ink-3"
-            aria-label="Search records, modules and actions"
-            role="combobox"
-            aria-expanded="true"
-            aria-controls="palette-results"
-            aria-activedescendant={entries[activeIndex] ? `palette-${entries[activeIndex].id}` : undefined}
-          />
-          <kbd className="hidden shrink-0 rounded-md border border-line bg-surface-2 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-ink-3 sm:block">ESC</kbd>
-        </div>
+    <DialogContent
+      variant="palette"
+      hideClose
+      className="top-[6vh] flex max-h-[84dvh] flex-col sm:top-[11vh] sm:max-h-[76dvh]"
+      aria-describedby={undefined}
+      onOpenAutoFocus={(event) => { event.preventDefault(); inputRef.current?.focus({ preventScroll: true }) }}
+    >
+      <DialogTitle className="sr-only">Search pages, records and actions</DialogTitle>
+      <div className="flex shrink-0 items-center gap-3 border-b border-line pl-4 pr-2 sm:pr-4">
+        <Search size={18} className="shrink-0 text-ink-3" aria-hidden="true" />
+        <input
+          ref={inputRef}
+          value={query}
+          onChange={(event) => { setQuery(event.target.value); setActiveIndex(0) }}
+          onKeyDown={onKeyDown}
+          placeholder="Search for a page, a worker or a permit"
+          className="h-14 w-full min-w-0 bg-transparent text-lead text-ink outline-none placeholder:text-ink-3"
+          aria-label="Search for a page, a record or an action"
+          role="combobox"
+          aria-expanded="true"
+          aria-autocomplete="list"
+          aria-controls="palette-results"
+          aria-activedescendant={activeEntry ? `palette-${activeEntry.id}` : undefined}
+          autoComplete="off"
+          spellCheck={false}
+        />
+        <span className="hidden shrink-0 sm:block"><Kbd>Esc</Kbd></span>
+        <DialogClose asChild><IconButton label="Close search" className="shrink-0 sm:hidden"><X size={19} aria-hidden="true" /></IconButton></DialogClose>
+      </div>
 
-        <div ref={listRef} id="palette-results" role="listbox" className="muted-scroll max-h-[54dvh] overflow-y-auto p-2">
-          {grouped.length === 0 && (
-            <div className="px-4 py-10 text-center">
-              <div className="mx-auto mb-3 grid size-10 place-items-center rounded-xl border border-line bg-surface-2 text-ink-3"><Search size={17} /></div>
-              <div className="text-[13px] font-bold text-ink">No results for “{query}”</div>
-              <p className="mt-1 text-[11.5px] text-ink-2">Try a worker name, permit number, module name or action like “create observation”.</p>
-              {validQuery && recordSearch.isFetching && <p className="mt-2 text-[11px] text-ink-3">Searching project records…</p>}
-            </div>
-          )}
-          {grouped.map((section) => (
-            <div key={section.group} className="mb-1.5 last:mb-0">
-              <div className="px-2.5 pb-1 pt-2 text-[9.5px] font-extrabold uppercase tracking-[0.16em] text-ink-3">{section.group}</div>
-              {section.items.map((entry) => {
-                runningIndex += 1
-                const index = runningIndex
-                const active = index === activeIndex
-                return (
-                  <button
-                    key={entry.id}
-                    id={`palette-${entry.id}`}
-                    type="button"
-                    role="option"
-                    aria-selected={active}
-                    data-active={active || undefined}
-                    onMouseEnter={() => setActiveIndex(index)}
-                    onClick={() => run(entry)}
-                    className={cn('flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left transition-colors', active ? 'bg-gold-soft' : 'hover:bg-surface-2')}
-                  >
-                    <span className={cn('grid size-8 shrink-0 place-items-center rounded-lg border', active ? 'border-gold-bright/40 bg-surface text-gold' : 'border-line bg-surface-2 text-ink-2')}>{entry.icon}</span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[12.5px] font-semibold text-ink">{entry.label}</span>
-                      {entry.hint && <span className="block truncate text-[10.5px] text-ink-3">{entry.hint}</span>}
-                    </span>
-                    {entry.status && <Badge tone={statusTone(entry.status)}>{entry.status}</Badge>}
-                    {entry.badge && <Badge tone="gold">{entry.badge}</Badge>}
-                    {active && <CornerDownLeft size={13} className="shrink-0 text-gold" />}
-                  </button>
-                )
-              })}
-            </div>
-          ))}
-          {validQuery && recordSearch.isFetching && grouped.length > 0 && (
-            <div className="flex items-center gap-2 px-3 py-2 text-[11px] text-ink-3"><span className="size-3 rounded-full border-2 border-ink-3 border-t-gold animate-spin" />Searching records…</div>
-          )}
-          {validQuery && recordSearch.isError && <div className="px-3 py-2 text-[11px] text-critical">{/npm run|dev:full|unavailable|did not respond|failed to fetch/i.test((recordSearch.error as Error).message) ? 'Record search isn’t available right now. Try again in a moment.' : `Record search failed: ${(recordSearch.error as Error).message}`}</div>}
-        </div>
+      <div ref={listRef} id="palette-results" role="listbox" aria-label="Results" className="muted-scroll min-h-0 flex-1 overflow-y-auto p-2">
+        {grouped.length === 0 && (
+          <div className="px-3 py-8">
+            <div className="text-body font-semibold text-ink">{searching ? 'Searching…' : `Nothing found for “${query.trim()}”`}</div>
+            {!searching && <p className="mt-1 text-ui leading-relaxed text-ink-2">Try a worker’s name, a permit number or the name of a page, such as “inspections”.</p>}
+          </div>
+        )}
+        {grouped.map((section) => (
+          <div key={section.group} role="group" aria-labelledby={`palette-group-${section.group.replace(/\s+/g, '-')}`} className="mb-1 last:mb-0">
+            <div id={`palette-group-${section.group.replace(/\s+/g, '-')}`} className="px-2.5 pb-1 pt-2.5 text-meta font-semibold text-ink-3">{section.group}</div>
+            {section.items.map((entry) => {
+              const index = ordered.indexOf(entry)
+              const active = entry === activeEntry
+              const Icon = entry.icon
+              return (
+                <div
+                  key={entry.id}
+                  id={`palette-${entry.id}`}
+                  role="option"
+                  aria-selected={active}
+                  onPointerMove={() => { if (!active) setActiveIndex(index) }}
+                  onPointerDown={() => { if (entry.pageKey) warmPage(entry.pageKey) }}
+                  onClick={() => run(entry)}
+                  className={cn('flex min-h-12 cursor-pointer items-center gap-3 rounded-md px-2.5 py-1.5', active && 'bg-surface-3')}
+                >
+                  <Icon size={18} className="shrink-0 text-ink-3" aria-hidden="true" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-ui font-semibold text-ink">{entry.label}</span>
+                    {(entry.hint || entry.code) && (
+                      <span className="flex min-w-0 gap-2 text-meta text-ink-2">
+                        {entry.code && <span className="tabular shrink-0 font-semibold">{entry.code}</span>}
+                        {entry.hint && <span className="truncate">{entry.hint}</span>}
+                      </span>
+                    )}
+                  </span>
+                  {entry.status && <Badge tone={statusTone(entry.status)} className="shrink-0">{entry.status}</Badge>}
+                  {active && <CornerDownLeft size={15} className="hidden shrink-0 text-ink-3 sm:block" aria-hidden="true" />}
+                </div>
+              )
+            })}
+          </div>
+        ))}
+        {searching && grouped.length > 0 && <div role="status" className="px-2.5 py-2 text-meta text-ink-3">Searching records…</div>}
+        {validQuery && recordSearch.isError && (
+          <div role="alert" className="px-2.5 py-2 text-label text-critical">
+            {/npm run|dev:full|unavailable|did not respond|failed to fetch/i.test((recordSearch.error as Error).message) ? 'Records can’t be searched right now. Try again in a moment.' : `Records could not be searched: ${(recordSearch.error as Error).message}`}
+          </div>
+        )}
+      </div>
 
-        <div className="flex items-center justify-between gap-2 border-t border-line bg-surface-2/60 px-4 py-2.5 text-[10px] font-medium text-ink-3">
-          <span className="flex items-center gap-3">
-            <span className="flex items-center gap-1"><kbd className="rounded border border-line bg-surface px-1 font-mono text-[9px]">↑</kbd><kbd className="rounded border border-line bg-surface px-1 font-mono text-[9px]">↓</kbd> navigate</span>
-            <span className="flex items-center gap-1"><kbd className="rounded border border-line bg-surface px-1 font-mono text-[9px]">↵</kbd> open</span>
-          </span>
-          <span className="hidden items-center gap-1.5 sm:flex"><ArrowRight size={11} /> Searching {projectId === 'all' ? 'all projects' : 'this project'} · {projectId === 'all' ? <Building size={11} /> : <Building2 size={11} />} {projectId === 'all' ? `${projects.length} projects` : projects.find((project) => project.id === projectId)?.name ?? projectId}</span>
-        </div>
-      </DialogContent>
-    </Dialog>
+      <div className="flex shrink-0 items-center justify-between gap-3 border-t border-line bg-surface-2 px-4 py-2.5 text-meta text-ink-2">
+        <span className="hidden items-center gap-4 sm:flex">
+          <span className="flex items-center gap-1.5"><Kbd>↑</Kbd><Kbd>↓</Kbd>Move</span>
+          <span className="flex items-center gap-1.5"><Kbd>Enter</Kbd>Open</span>
+        </span>
+        <span className="min-w-0 truncate">Searching in {scopeName}</span>
+      </div>
+    </DialogContent>
   )
 }

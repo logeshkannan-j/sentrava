@@ -1,14 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import {
-  Activity, AlertTriangle, CheckCircle2, ChevronDown, Clock3, Cloud, CloudUpload, Database, Download, MessageCircle, RefreshCw, Server, ShieldCheck, Sparkles, Users, Wrench, XCircle,
-} from 'lucide-react'
+import { Activity, CheckCircle2, ChevronDown, CloudUpload, Database, Download, RefreshCw, Server, ShieldCheck, Sparkles, Wrench } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useApp } from '../lib/app-context'
 import { createBackup, downloadBackup, getBackups, getSystem, getWhatsAppHealth } from '../lib/api'
 import type { AuditEvent, DatabaseBackupInfo, SystemInfo, WhatsAppHealth } from '../lib/types'
-import { cn, formatDateTime, formatRelative, humanizeAction, roleLabel, titleCase, type Tone } from '../lib/utils'
-import { Badge, Button, PageHeader } from '../components/ui/primitives'
-import { ErrorState, Skeleton } from '../components/ui/states'
+import { formatDateTime, formatRelative, humanizeAction, roleLabel, titleCase, type Tone } from '../lib/utils'
+import { Badge, Button, PageHeader, SignMark } from '../components/ui/primitives'
+import { KpiCard } from '../components/ui/kpi-card'
+import { ErrorState, InlineAlert, Skeleton } from '../components/ui/states'
 import { useToast } from '../components/ui/toast'
 
 function formatUptime(totalSeconds: number): string {
@@ -61,28 +60,23 @@ function friendlyCheck(check: SystemInfo['checks'][number], data: SystemInfo) {
     case 'API gateway': return { name: 'App server', detail: 'Responding normally' }
     case 'SQLite datastore': return { name: 'Database', detail: 'Saving and loading records normally' }
     case 'Document storage': return { name: 'Document storage', detail: data.storage?.cloud ? 'Uploaded files are kept in cloud storage' : 'Uploaded files are kept on the server' }
-    case 'Biggie engine': return { name: 'Biggie assistant', detail: data.ai?.configured ? 'Using online AI' : 'Using built-in answers (no online AI)' }
+    case 'Biggie engine': return { name: 'Biggie assistant', detail: data.ai?.configured ? (data.ai.provider === 'ollama' ? 'Built-in answers, worded by the AI model on this computer' : 'Built-in answers, worded by an online AI model') : 'Built-in answers and safety knowledge (no online AI)' }
     case 'Gate scanner bridge': return { name: 'Gate scanner', detail: 'QR scan by camera or typed code is available' }
     default: return { name: check.name, detail: check.detail }
   }
 }
 
-interface CheckRow { key: string; name: string; detail: string; tone: Tone; badge: string; icon: ReactNode }
+interface CheckRow { key: string; name: string; detail: string; tone: Tone; badge: string }
 
 function whatsappCheck(health: WhatsAppHealth | undefined, loading: boolean): CheckRow | null {
-  const base = { key: 'whatsapp', name: 'WhatsApp', icon: <MessageCircle size={15} /> }
-  if (!health) return loading ? { ...base, detail: 'Checking the connection…', tone: 'neutral', badge: 'Checking' } : null
+  const base = { key: 'whatsapp', name: 'WhatsApp' }
+  if (!health) return loading ? { ...base, detail: 'Checking the connection.', tone: 'neutral', badge: 'Checking' } : null
   switch (health.meta.state) {
-    case 'ok': return { ...base, detail: health.meta.number ? `Connected · sending as ${health.meta.number}` : 'Connected', tone: 'success', badge: 'Working' }
-    case 'token_invalid': return { ...base, detail: 'Access has expired. Create a new access token in Meta and put it in the settings file.', tone: 'critical', badge: 'Disconnected' }
+    case 'ok': return { ...base, detail: health.meta.number ? `Connected, sending as ${health.meta.number}` : 'Connected', tone: 'success', badge: 'Working' }
+    case 'token_invalid': return { ...base, detail: 'Access has expired. Create a new access token in Meta and put it in the settings file.', tone: 'critical', badge: 'Not working' }
     case 'unconfigured': return { ...base, detail: 'WhatsApp is not connected to this site yet.', tone: 'neutral', badge: 'Not set up' }
-    default: return { ...base, detail: 'WhatsApp (Meta) could not be reached just now.', tone: 'warning', badge: 'Could not check' }
+    default: return { ...base, detail: 'WhatsApp (Meta) could not be reached just now.', tone: 'warning', badge: 'Needs attention' }
   }
-}
-
-const toneBox: Record<Tone, string> = {
-  success: 'border-success/25 bg-success-soft text-success', critical: 'border-critical/25 bg-critical-soft text-critical', warning: 'border-warning/25 bg-warning-soft text-warning',
-  neutral: 'border-line bg-surface-2 text-ink-3', info: 'border-info/25 bg-info-soft text-info', gold: 'border-gold-bright/25 bg-gold-soft text-gold', violet: 'border-violet/25 bg-violet-soft text-violet',
 }
 
 function backupNameOrder(fileName: string) {
@@ -99,7 +93,7 @@ function BackupsPanel() {
     onSuccess: ({ backup }) => {
       toast.success(
         backup.uploaded ? 'Backup saved and uploaded to cloud storage' : 'Backup saved on the server',
-        `${formatBytes(backup.sizeBytes)} · ${backup.fileName}`,
+        `${formatBytes(backup.sizeBytes)}, ${backup.fileName}`,
       )
       void queryClient.invalidateQueries({ queryKey: ['system-backups'] })
       void queryClient.invalidateQueries({ queryKey: ['system'] })
@@ -135,43 +129,42 @@ function BackupsPanel() {
     <section className="surface p-4 sm:p-5">
       <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
         <div>
-          <div className="eyebrow">Backups</div>
-          <h2 className="mt-0.5 font-display text-[15px] font-semibold tracking-tight text-ink">Database backups</h2>
-          <p className="mt-1 max-w-xl text-[12px] leading-relaxed text-ink-2">
+          <h2 className="font-display text-title font-semibold text-ink">Database backups</h2>
+          <p className="mt-1 max-w-[70ch] text-ui leading-relaxed text-ink-2">
             A backup is a full copy of every record, user and history entry at that moment.
             {data?.cloudConfigured
               ? ' Each copy is kept on the server and also uploaded to cloud storage. Older copies are removed automatically.'
               : ' Copies are kept on the server only. IT can connect cloud storage so copies are also kept off-site.'}
           </p>
         </div>
-        <Button variant="primary" size="sm" icon={<CloudUpload size={13} />} onClick={() => backupMutation.mutate()} disabled={backupMutation.isPending}>
+        <Button variant="primary" icon={<CloudUpload size={15} />} onClick={() => backupMutation.mutate()} disabled={backupMutation.isPending}>
           {backupMutation.isPending ? 'Backing up…' : buttonLabel}
         </Button>
       </div>
       {data?.warning ? (
-        <div className="mb-3 rounded-xl border border-warning/30 bg-warning-soft px-3.5 py-2.5 text-[12px] font-medium text-ink-2" role="status">{data.warning}</div>
+        <div className="mb-3"><InlineAlert tone="warning">{data.warning}</InlineAlert></div>
       ) : null}
       {backupsQuery.isError && !data ? (
         <ErrorState message={(backupsQuery.error as Error)?.message ?? 'Backups could not be loaded.'} onRetry={() => { void backupsQuery.refetch() }} />
       ) : !data ? (
-        <div className="space-y-2">{[...Array(2)].map((_, index) => <Skeleton key={index} className="h-12 rounded-xl" />)}</div>
+        <div className="space-y-2">{[...Array(2)].map((_, index) => <Skeleton key={index} className="h-12" />)}</div>
       ) : rows.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-line bg-surface-2/40 px-4 py-6 text-center text-[12.5px] text-ink-2">
+        <div className="rounded-lg border border-dashed border-line-strong bg-surface-2 px-4 py-6 text-center text-ui text-ink-2">
           No backups yet. Use “{buttonLabel}” to make the first one.
         </div>
       ) : (
-        <ul className="space-y-2">
+        <ul className="divide-y divide-line-soft border-y border-line-soft">
           {rows.map((item) => {
             const when = item.modifiedAt ?? item.createdAt
             return (
-              <li key={item.fileName} className="flex flex-wrap items-center gap-2.5 rounded-xl border border-line-soft bg-surface-2/40 px-3.5 py-2.5">
-                <span className="grid size-8 shrink-0 place-items-center rounded-lg border border-line bg-surface text-ink-2"><Database size={14} /></span>
+              <li key={item.fileName} className="flex flex-wrap items-center gap-2.5 py-3">
+                <Database size={16} className="shrink-0 text-ink-3" />
                 <div className="min-w-0 flex-1">
-                  <div className="truncate text-[12.5px] font-bold text-ink">{when ? formatDateTime(when) : 'Backup'}</div>
-                  <div className="truncate text-[11px] text-ink-3" title={item.fileName}>{formatBytes(item.sizeBytes)} · {item.fileName}</div>
+                  <div className="truncate text-ui font-bold text-ink">{when ? formatDateTime(when) : 'Backup'}</div>
+                  <div className="truncate text-label text-ink-2" title={item.fileName}>{formatBytes(item.sizeBytes)}, {item.fileName}</div>
                 </div>
-                <Badge tone={item.location === 'cloud' ? 'success' : 'neutral'} dot>{item.location === 'cloud' ? 'In the cloud' : 'On the server only'}</Badge>
-                <Button variant="secondary" size="sm" icon={<Download size={12} />} onClick={() => { void handleDownload(item.fileName) }}>Download</Button>
+                <Badge tone={item.location === 'cloud' ? 'success' : 'neutral'}>{item.location === 'cloud' ? 'In the cloud' : 'On the server only'}</Badge>
+                <Button variant="secondary" icon={<Download size={15} />} onClick={() => { void handleDownload(item.fileName) }}>Download</Button>
               </li>
             )
           })}
@@ -184,8 +177,8 @@ function BackupsPanel() {
 function TechRow({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 border-b border-line-soft py-1.5 last:border-b-0">
-      <dt className="text-[11px] text-ink-3">{label}</dt>
-      <dd className="min-w-0 break-all text-right font-mono text-[11px] font-semibold text-ink-2">{children}</dd>
+      <dt className="text-label text-ink-2">{label}</dt>
+      <dd className="min-w-0 break-all text-right text-label font-semibold text-ink">{children}</dd>
     </div>
   )
 }
@@ -195,18 +188,18 @@ function TechnicalDetails({ data, health }: { data: SystemInfo; health?: WhatsAp
   const storage = data.storage
   return (
     <details className="surface group overflow-hidden">
-      <summary className="flex cursor-pointer list-none items-center gap-2.5 px-4 py-3 sm:px-5 [&::-webkit-details-marker]:hidden">
-        <span className="grid size-9 shrink-0 place-items-center rounded-xl border border-line bg-surface-2 text-ink-2"><Wrench size={15} /></span>
+      <summary className="flex min-h-10 cursor-pointer list-none items-center gap-2.5 px-4 py-3 sm:px-5 [&::-webkit-details-marker]:hidden">
+        <Wrench size={16} className="shrink-0 text-ink-3" />
         <span className="min-w-0 flex-1">
-          <span className="block text-[13px] font-bold text-ink">Technical details (for IT)</span>
-          <span className="block text-[11.5px] text-ink-3">Server, database, memory and service settings. Site staff don’t need this.</span>
+          <span className="block text-body font-bold text-ink">For your IT person</span>
+          <span className="block text-label text-ink-2">Server, database, memory and service settings. Site staff don’t need this.</span>
         </span>
         <ChevronDown size={16} className="shrink-0 text-ink-3 transition-transform group-open:rotate-180" />
       </summary>
       <div className="grid gap-4 border-t border-line-soft p-4 sm:p-5 lg:grid-cols-2">
         <div>
-          <div className="eyebrow mb-1.5">Server</div>
-          <dl className="rounded-xl border border-line-soft bg-surface-2/40 px-3 py-1">
+          <h3 className="mb-1.5 text-ui font-semibold text-ink">Server</h3>
+          <dl className="rounded-md bg-surface-2 px-3 py-1">
             <TechRow label="Version">{data.version}</TechRow>
             <TechRow label="Data set">{data.dataset}</TechRow>
             <TechRow label="Node.js">{data.node}</TechRow>
@@ -215,30 +208,30 @@ function TechnicalDetails({ data, health }: { data: SystemInfo; health?: WhatsAp
             <TechRow label="Memory (RSS / heap)">{data.memory.rssMb} MB / {data.memory.heapMb} MB</TechRow>
             <TechRow label="Signed-in account ID">{data.actorId} ({data.role})</TechRow>
           </dl>
-          <div className="eyebrow mb-1.5 mt-4">Service checks (server wording)</div>
-          <dl className="rounded-xl border border-line-soft bg-surface-2/40 px-3 py-1">
-            {data.checks.map((check) => <TechRow key={check.name} label={check.name}>{check.status} · {check.detail}</TechRow>)}
-            {health && <TechRow label="WhatsApp (Meta)">{health.meta.state}{health.meta.message ? ` · ${health.meta.message}` : ''}</TechRow>}
+          <h3 className="mb-1.5 mt-4 text-ui font-semibold text-ink">Service checks (server wording)</h3>
+          <dl className="rounded-md bg-surface-2 px-3 py-1">
+            {data.checks.map((check) => <TechRow key={check.name} label={check.name}>{check.status}, {check.detail}</TechRow>)}
+            {health && <TechRow label="WhatsApp (Meta)">{health.meta.state}{health.meta.message ? `, ${health.meta.message}` : ''}</TechRow>}
           </dl>
         </div>
         <div>
-          <div className="eyebrow mb-1.5">Database and storage</div>
-          <dl className="rounded-xl border border-line-soft bg-surface-2/40 px-3 py-1">
-            <TechRow label="Database">{data.database.engine} · {data.database.mode}</TechRow>
+          <h3 className="mb-1.5 text-ui font-semibold text-ink">Database and storage</h3>
+          <dl className="rounded-md bg-surface-2 px-3 py-1">
+            <TechRow label="Database">{data.database.engine}, {data.database.mode}</TechRow>
             <TechRow label="Database file">{formatBytes(data.database.fileSizeBytes)}</TechRow>
             {storage && <TechRow label="Storage driver">{storage.driver}</TechRow>}
-            {storage?.cloud && <TechRow label="Bucket">{storage.bucket} · {storage.endpointHost}{storage.region ? ` · ${storage.region}` : ''}</TechRow>}
+            {storage?.cloud && <TechRow label="Bucket">{storage.bucket}, {storage.endpointHost}{storage.region ? `, ${storage.region}` : ''}</TechRow>}
             {storage?.cloud && <TechRow label="Key prefix">{storage.prefix}/</TechRow>}
-            {storage && <TechRow label="Files in database (BLOB)">{storage.attachments.local.count} · {formatBytes(storage.attachments.local.bytes)}</TechRow>}
-            {storage && <TechRow label="Files in object storage">{storage.attachments.cloud.count} · {formatBytes(storage.attachments.cloud.bytes)}</TechRow>}
+            {storage && <TechRow label="Files in database (BLOB)">{storage.attachments.local.count}, {formatBytes(storage.attachments.local.bytes)}</TechRow>}
+            {storage && <TechRow label="Files in object storage">{storage.attachments.cloud.count}, {formatBytes(storage.attachments.cloud.bytes)}</TechRow>}
             {storage && <TechRow label="Backups kept">{storage.backupKeep}</TechRow>}
-            <TechRow label="Biggie AI">{data.ai ? `${data.ai.label} (${data.ai.provider}${data.ai.model ? ` · ${data.ai.model}` : ''})` : 'unknown'}</TechRow>
+            <TechRow label="Biggie AI">{data.ai ? `${data.ai.label} (${data.ai.provider}${data.ai.model ? `, ${data.ai.model}` : ''})` : 'unknown'}</TechRow>
           </dl>
-          <ul className="mt-3 list-disc space-y-1 pl-4 text-[11px] leading-relaxed text-ink-3">
+          <ul className="mt-3 list-disc space-y-1 pl-4 text-label leading-relaxed text-ink-2">
             <li>Locally the API listens on 127.0.0.1 (this computer only).</li>
             <li>Backups use SQLite VACUUM INTO, so each copy is consistent even while people are working.</li>
             {!storage?.cloud && <li>Uploaded files are stored as SQLite BLOBs. Set SENTRAVA_STORAGE_DRIVER=s3 (with a free S3/R2 bucket) to keep files and backups in the cloud.</li>}
-            {!data.ai?.configured && <li>Biggie uses the built-in engine. Set DEEPSEEK_API_KEY on the server to use DeepSeek through the server proxy; the key never reaches the browser.</li>}
+            {!data.ai?.configured && <li>Biggie uses the built-in engine. To let a model word his checked answers, set DEEPSEEK_API_KEY, or SENTRAVA_AI_BASE_URL and SENTRAVA_AI_MODEL, on the server; keys never reach the browser.</li>}
           </ul>
         </div>
       </div>
@@ -256,27 +249,26 @@ export function SystemHealthPage() {
 
   const header = (
     <PageHeader
-      eyebrow="Administration"
-      title="System Health"
+      title="System health"
       description="Is everything working? This page checks the app, its data and connected services, and refreshes every 20 seconds."
       actions={
-        data ? <Button variant="secondary" size="sm" icon={<RefreshCw size={13} className={systemQuery.isFetching ? 'animate-spin' : undefined} />} onClick={() => { void systemQuery.refetch(); void healthQuery.refetch() }} disabled={systemQuery.isFetching}>Refresh now</Button> : undefined
+        data ? <Button variant="secondary" icon={<RefreshCw size={15} className={systemQuery.isFetching ? 'animate-spin' : undefined} />} onClick={() => { void systemQuery.refetch(); void healthQuery.refetch() }} disabled={systemQuery.isFetching}>Refresh now</Button> : undefined
       }
     />
   )
 
   if (systemQuery.isLoading && !data) {
     return (
-      <div className="space-y-5">
+      <div className="space-y-6">
         {header}
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{[...Array(4)].map((_, index) => <div key={index} className="surface p-4"><Skeleton className="h-3 w-24" /><Skeleton className="mt-3 h-7 w-20" /><Skeleton className="mt-2 h-2.5 w-32" /></div>)}</div>
-        <div className="grid gap-4 lg:grid-cols-2"><div className="surface h-72 p-5"><Skeleton className="h-4 w-40" /><div className="mt-4 space-y-3">{[...Array(4)].map((_, index) => <Skeleton key={index} className="h-12 rounded-xl" />)}</div></div><div className="surface h-72 p-5"><Skeleton className="h-4 w-40" /><div className="mt-4 space-y-3">{[...Array(4)].map((_, index) => <Skeleton key={index} className="h-12 rounded-xl" />)}</div></div></div>
+        <div className="grid gap-4 lg:grid-cols-2"><div className="surface h-72 p-5"><Skeleton className="h-4 w-40" /><div className="mt-4 space-y-3">{[...Array(4)].map((_, index) => <Skeleton key={index} className="h-12" />)}</div></div><div className="surface h-72 p-5"><Skeleton className="h-4 w-40" /><div className="mt-4 space-y-3">{[...Array(4)].map((_, index) => <Skeleton key={index} className="h-12" />)}</div></div></div>
       </div>
     )
   }
   if (systemQuery.isError || !data) {
     return (
-      <div className="space-y-5">
+      <div className="space-y-6">
         {header}
         <ErrorState message={(systemQuery.error as Error)?.message ?? 'System health could not be loaded.'} onRetry={() => { void systemQuery.refetch() }} />
       </div>
@@ -298,7 +290,7 @@ export function SystemHealthPage() {
     ...data.checks.map((check) => {
       const ok = check.status === 'operational'
       const friendly = friendlyCheck(check, data)
-      return { key: check.name, name: friendly.name, detail: ok ? friendly.detail : check.detail, tone: (ok ? 'success' : 'warning') as Tone, badge: ok ? 'Working' : 'Problem', icon: ok ? <CheckCircle2 size={15} /> : <AlertTriangle size={15} /> }
+      return { key: check.name, name: friendly.name, detail: ok ? friendly.detail : check.detail, tone: (ok ? 'success' : 'critical') as Tone, badge: ok ? 'Working' : 'Not working' }
     }),
     ...(whatsapp ? [whatsapp] : []),
   ]
@@ -310,117 +302,94 @@ export function SystemHealthPage() {
     { label: 'Records', value: data.stats.records, icon: Database, hint: 'Across all registers' },
     {
       label: 'Audit trail', value: auditEntries, icon: ShieldCheck,
-      hint: data.stats.activity === undefined ? 'Record status changes' : `${data.stats.workflowEvents.toLocaleString('en-IN')} status change${data.stats.workflowEvents === 1 ? '' : 's'} · ${data.stats.activity.toLocaleString('en-IN')} other action${data.stats.activity === 1 ? '' : 's'}`,
+      hint: data.stats.activity === undefined ? 'Record status changes' : `${data.stats.workflowEvents.toLocaleString('en-IN')} status change${data.stats.workflowEvents === 1 ? '' : 's'}, ${data.stats.activity.toLocaleString('en-IN')} other action${data.stats.activity === 1 ? '' : 's'}`,
     },
-    { label: 'Gate events', value: data.stats.gateEvents, icon: Activity, hint: 'Entries, exits & refusals' },
+    { label: 'Gate events', value: data.stats.gateEvents, icon: Activity, hint: 'Entries, exits and refusals' },
     { label: 'Biggie chats', value: data.stats.conversations, icon: Sparkles, hint: 'Saved conversations' },
     { label: 'Notifications', value: data.stats.notifications, icon: CheckCircle2, hint: 'Alerts from live records' },
   ]
 
   // A real signed-in person has a name; the local test account (no sign-in) is shown by role only.
   const signedInAs = context?.user?.name ?? null
-  const whoAmI = signedInAs ? `${signedInAs} · ${roleLabel(data.role)}` : roleLabel(data.role)
+  const whoAmI = signedInAs ? `${signedInAs}, ${roleLabel(data.role)}` : `Local admin, ${roleLabel(data.role)}`
   const actorLabel = (event: AuditEvent) => {
     if (event.actorId === data.actorId || event.actorId === context?.actorId) return signedInAs ? `${signedInAs} (you)` : 'you'
     if (!event.actorId || UUID.test(event.actorId) || event.actorId === 'local-developer') {
       const role = roleLabel(event.actorRole)
       return `${/^[aeiou]/i.test(role) ? 'an' : 'a'} ${role}`
     }
-    return `${event.actorId} · ${roleLabel(event.actorRole)}`
+    return `${event.actorId}, ${roleLabel(event.actorRole)}`
   }
   const storage = data.storage
-  const glow = overall.tone === 'success' ? 'color-mix(in srgb, var(--gold-bright) 40%, transparent)' : overall.tone === 'warning' ? 'color-mix(in srgb, var(--warning) 28%, transparent)' : 'color-mix(in srgb, var(--critical) 26%, transparent)'
-
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       {header}
 
-      {/* Hero status */}
-      <section className="hero-band relative overflow-hidden rounded-[1.35rem] border border-line p-5 text-ink shadow-[var(--shadow-card)] sm:p-6" role={overall.tone === 'success' ? undefined : 'status'}>
-        <div className="pointer-events-none absolute inset-0 blueprint-grid opacity-50" />
-        <div className="pointer-events-none absolute -right-20 -top-24 size-64 rounded-full" style={{ background: `radial-gradient(circle, ${glow}, transparent 64%)` }} />
-        <div className="relative flex flex-wrap items-start gap-4">
-          <span className={cn('grid size-11 shrink-0 place-items-center rounded-2xl border sm:size-14', toneBox[overall.tone])}>
-            {overall.tone === 'success' ? <CheckCircle2 size={24} /> : overall.tone === 'warning' ? <AlertTriangle size={24} /> : <XCircle size={24} />}
-          </span>
+      {/* Overall state */}
+      <section className="surface p-4 sm:p-5" role={overall.tone === 'success' ? undefined : 'status'}>
+        <div className="flex items-start gap-3">
+          <SignMark tone={overall.tone} size={22} className="mt-1" />
           <div className="min-w-0 flex-1">
-            <div className={cn('text-[11px] font-extrabold uppercase tracking-[0.16em]', overall.tone === 'success' ? 'text-success' : overall.tone === 'warning' ? 'text-warning' : 'text-critical')}>{overall.label}</div>
-            <h2 className="mt-1 font-display text-[22px] font-semibold tracking-tight text-ink sm:text-[26px]">SENTRAVA · version {data.version}</h2>
-            <p className="mt-1 max-w-2xl text-[12.5px] leading-relaxed text-ink-2">{overall.message} Running since {formatDateTime(data.startedAt)} ({formatRelative(data.startedAt)}).</p>
-            <div className="mt-3 flex flex-wrap gap-2">
-              <span className="rounded-lg border border-line bg-surface/70 px-2.5 py-1 text-[11px] font-bold text-ink-2 backdrop-blur">Up for {formatUptime(data.uptimeSeconds)}</span>
-              <span className="rounded-lg border border-line bg-surface/70 px-2.5 py-1 text-[11px] font-bold text-ink-2 backdrop-blur">Signed in as {whoAmI}</span>
-              <span className="rounded-lg border border-gold-bright/35 bg-gold-soft px-2.5 py-1 text-[11px] font-bold text-gold backdrop-blur">Biggie · {data.ai?.configured ? 'online AI' : 'built-in answers'}</span>
-            </div>
+            <h2 className="font-display text-h3 font-semibold leading-tight text-ink">{overall.label}</h2>
+            <p className="mt-1 max-w-[70ch] text-body leading-relaxed text-ink-2">{overall.message}</p>
+            <p className="mt-2 text-label text-ink-2">SENTRAVA version {data.version}. Running since {formatDateTime(data.startedAt)} ({formatRelative(data.startedAt)}), up for {formatUptime(data.uptimeSeconds)}.</p>
           </div>
         </div>
       </section>
 
       {/* Service checks + data */}
-      <div className="grid items-start gap-4 lg:grid-cols-2">
+      <div className="grid items-start gap-6 lg:grid-cols-2">
         <section className="surface p-4 sm:p-5">
-          <div className="mb-3 flex items-center justify-between gap-2">
-            <div>
-              <div className="eyebrow">Service checks</div>
-              <h2 className="mt-0.5 font-display text-[15px] font-semibold tracking-tight text-ink">What’s running</h2>
-            </div>
-            <Badge tone={attentionCount ? 'warning' : 'success'} dot>{attentionCount ? `${attentionCount} need${attentionCount === 1 ? 's' : ''} attention` : 'All working'}</Badge>
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-display text-title font-semibold text-ink">What’s running</h2>
+            <span className="text-label text-ink-2">{attentionCount ? `${attentionCount} need${attentionCount === 1 ? 's' : ''} attention` : 'All working'}</span>
           </div>
-          <ul className="space-y-2">
+          <ul className="divide-y divide-line-soft">
             {checks.map((check) => (
-              <li key={check.key} className="flex items-center gap-3 rounded-xl border border-line-soft bg-surface-2/40 px-3.5 py-3">
-                <span className={cn('grid size-8 shrink-0 place-items-center rounded-lg border', toneBox[check.tone])}>{check.icon}</span>
+              <li key={check.key} className="flex min-h-12 items-start gap-3 py-3">
+                <SignMark tone={check.tone} size={14} className="mt-1.5" />
                 <div className="min-w-0 flex-1">
-                  <div className="text-[13px] font-bold text-ink">{check.name}</div>
-                  <div className="text-[11.5px] leading-snug text-ink-3">{check.detail}</div>
+                  <div className="text-body font-semibold text-ink">{check.name}</div>
+                  <div className="text-label leading-snug text-ink-2">{check.detail}</div>
                 </div>
-                <Badge tone={check.tone} dot>{check.badge}</Badge>
+                <span className="shrink-0 text-label font-semibold text-ink">{check.badge}</span>
               </li>
             ))}
           </ul>
         </section>
 
         <section className="surface p-4 sm:p-5">
-          <div className="eyebrow">Data</div>
-          <h2 className="mt-0.5 font-display text-[15px] font-semibold tracking-tight text-ink">Records and files</h2>
-          <div className="mt-4 space-y-3">
-            <div className="rounded-xl border border-line-soft bg-surface-2/40 p-3.5">
-              <div className="flex items-center gap-2.5">
-                <span className="grid size-8 shrink-0 place-items-center rounded-lg border border-info/25 bg-info-soft text-info"><Database size={15} /></span>
-                <div className="min-w-0 flex-1">
-                  <div className="text-[13px] font-bold text-ink">Database</div>
-                  <div className="text-[11.5px] text-ink-3">All records, users and history, saved on the server</div>
-                </div>
-                <span className="font-mono text-[12px] font-bold text-ink">{formatBytes(data.database.fileSizeBytes)}</span>
+          <h2 className="font-display text-title font-semibold text-ink">Records and files</h2>
+          <div className="mt-2 divide-y divide-line-soft">
+            <div className="flex items-start gap-2.5 py-3">
+              <div className="min-w-0 flex-1">
+                <div className="text-body font-semibold text-ink">Database</div>
+                <div className="text-label text-ink-2">All records, users and history, saved on the server</div>
               </div>
+              <span className="tabular text-ui font-semibold text-ink">{formatBytes(data.database.fileSizeBytes)}</span>
             </div>
-            <div className="rounded-xl border border-line-soft bg-surface-2/40 p-3.5">
-              <div className="flex items-start gap-2.5">
-                <span className="grid size-8 shrink-0 place-items-center rounded-lg border border-info/25 bg-info-soft text-info"><Cloud size={15} /></span>
-                <div className="min-w-0 flex-1">
-                  <div className="text-[13px] font-bold text-ink">{storage?.cloud ? 'Uploaded files · in the cloud' : 'Uploaded files · on the server'}</div>
-                  <div className="text-[11.5px] leading-relaxed text-ink-3">
-                    {storage?.cloud
-                      ? <>Photos and documents are kept in the cloud folder <span className="font-semibold text-ink-2">{storage.bucket}</span>.</>
-                      : 'Photos and documents are kept with the database on the server. IT can move them to cloud storage.'}
-                  </div>
-                  {storage ? (
-                    <div className="mt-1 text-[11.5px] font-semibold text-ink-2">
-                      {storage.attachments.local.count} file{storage.attachments.local.count === 1 ? '' : 's'} on the server ({formatBytes(storage.attachments.local.bytes)})
-                      {storage.cloud || storage.attachments.cloud.count > 0 ? ` · ${storage.attachments.cloud.count} in the cloud (${formatBytes(storage.attachments.cloud.bytes)})` : ''}
-                    </div>
-                  ) : null}
+            <div className="py-3">
+              <div className="text-body font-semibold text-ink">{storage?.cloud ? 'Uploaded files, in the cloud' : 'Uploaded files, on the server'}</div>
+              <div className="text-label leading-relaxed text-ink-2">
+                {storage?.cloud
+                  ? <>Photos and documents are kept in the cloud folder <span className="font-semibold text-ink">{storage.bucket}</span>.</>
+                  : 'Photos and documents are kept with the database on the server. IT can move them to cloud storage.'}
+              </div>
+              {storage ? (
+                <div className="mt-1 text-label font-semibold text-ink">
+                  {storage.attachments.local.count} file{storage.attachments.local.count === 1 ? '' : 's'} on the server ({formatBytes(storage.attachments.local.bytes)})
+                  {storage.cloud || storage.attachments.cloud.count > 0 ? `, ${storage.attachments.cloud.count} in the cloud (${formatBytes(storage.attachments.cloud.bytes)})` : ''}
                 </div>
-              </div>
+              ) : null}
             </div>
-            <div className="grid grid-cols-2 gap-2.5">
-              <div className="rounded-xl border border-line-soft bg-surface-2/40 px-3 py-2.5">
-                <div className="inline-flex items-center gap-1.5 text-[11px] font-bold text-ink-3"><Clock3 size={11} />Running since</div>
-                <div className="mt-1 text-[12.5px] font-semibold text-ink">{formatDateTime(data.startedAt)}</div>
+            <div className="grid gap-3 py-3 sm:grid-cols-2">
+              <div>
+                <div className="text-meta font-semibold text-ink-3">Running since</div>
+                <div className="mt-0.5 text-ui font-semibold text-ink">{formatDateTime(data.startedAt)}</div>
               </div>
-              <div className="rounded-xl border border-line-soft bg-surface-2/40 px-3 py-2.5">
-                <div className="inline-flex items-center gap-1.5 text-[11px] font-bold text-ink-3"><Users size={11} />Signed in as</div>
-                <div className="mt-1 truncate text-[12.5px] font-semibold text-ink">{whoAmI}</div>
+              <div className="min-w-0">
+                <div className="text-meta font-semibold text-ink-3">{signedInAs ? 'Signed in as' : 'Not signed in, using'}</div>
+                <div className="mt-0.5 truncate text-ui font-semibold text-ink">{whoAmI}</div>
               </div>
             </div>
           </div>
@@ -432,20 +401,11 @@ export function SystemHealthPage() {
 
       {/* Stats */}
       <section>
-        <div className="eyebrow mb-2.5">Totals</div>
+        <h2 className="mb-3 font-display text-title font-semibold text-ink">Totals</h2>
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-6">
           {statCards.map((stat) => {
             const Icon = stat.icon
-            return (
-              <div key={stat.label} className="surface p-3.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-bold text-ink-3">{stat.label}</span>
-                  <Icon size={14} className="text-gold" />
-                </div>
-                <div className="mt-1.5 font-display text-[24px] font-semibold leading-none tracking-tight text-ink">{stat.value.toLocaleString('en-IN')}</div>
-                <div className="mt-1.5 text-[11px] leading-snug text-ink-2">{stat.hint}</div>
-              </div>
-            )
+            return <KpiCard key={stat.label} label={stat.label} value={stat.value} icon={<Icon size={16} />} hint={stat.hint} />
           })}
         </div>
       </section>
@@ -453,14 +413,11 @@ export function SystemHealthPage() {
       {/* Recent events */}
       <section className="surface overflow-hidden">
         <div className="flex items-center justify-between gap-2 border-b border-line-soft px-4 py-3 sm:px-5">
-          <div>
-            <div className="eyebrow">Recent activity</div>
-            <h2 className="mt-0.5 font-display text-[15px] font-semibold tracking-tight text-ink">Latest changes</h2>
-          </div>
-          <span className="text-[11px] text-ink-3">Last {data.recentEvents.length}</span>
+          <h2 className="font-display text-title font-semibold text-ink">Latest changes</h2>
+          <span className="text-label text-ink-2">Last {data.recentEvents.length}</span>
         </div>
         {data.recentEvents.length === 0 ? (
-          <div className="px-4 py-8 text-center text-[12.5px] text-ink-2">Nothing has happened in this project yet.</div>
+          <div className="px-4 py-8 text-center text-ui text-ink-2">Nothing has happened in this project yet. Changes to records, sign-ins and messages will show here.</div>
         ) : (
           <ul className="divide-y divide-line-soft">
             {data.recentEvents.map((event) => {
@@ -470,21 +427,21 @@ export function SystemHealthPage() {
               const area = event.source === 'activity' ? moduleLabel(event.module) : null
               return (
                 <li key={event.id} className="flex items-start gap-2.5 px-4 py-3 sm:px-5">
-                  <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-lg border border-line bg-surface-2 text-ink-2"><Activity size={14} /></span>
+                  <Activity size={16} className="mt-1 shrink-0 text-ink-3" />
                   <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[12.5px]">
+                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-ui">
                       <span className="font-bold text-ink">{actionLabel(event.action)}</span>
                       {area && <Badge tone="neutral">{area}</Badge>}
-                      {code && <span className="font-mono text-[11px] font-bold text-gold">{code}</span>}
-                      {name && <span className="min-w-0 break-words text-ink-2"><span className="hidden sm:inline">· </span>{name}</span>}
+                      {code && <span className="tabular text-label font-semibold text-ink">{code}</span>}
+                      {name && <span className="min-w-0 break-words text-ink-2">{name}</span>}
                     </div>
-                    <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11.5px] text-ink-3">
-                      <span>by {actorLabel(event)}</span>
-                      {event.fromStatus && event.toStatus && <span>· {event.fromStatus} → {event.toStatus}</span>}
-                      {reason && <span className="min-w-0 break-words">· {reason}</span>}
+                    <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-label text-ink-2">
+                      <span>By {actorLabel(event)}</span>
+                      {event.fromStatus && event.toStatus && <span>{event.fromStatus} to {event.toStatus}</span>}
+                      {reason && <span className="min-w-0 break-words">{reason}</span>}
                     </div>
                   </div>
-                  <span className="shrink-0 text-[11px] text-ink-3" title={formatDateTime(event.createdAt)}>{formatRelative(event.createdAt)}</span>
+                  <span className="shrink-0 text-label text-ink-2" title={formatDateTime(event.createdAt)}>{formatRelative(event.createdAt)}</span>
                 </li>
               )
             })}
