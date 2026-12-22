@@ -110,8 +110,8 @@ Seeded on first run (password `Sentrava@2026` unless `SENTRAVA_DEMO_PASSWORD` is
 SENTRAVA can run as a single Node.js web service: `npm start` serves the built app and the API from the same address. The repository includes a [`render.yaml`](render.yaml) Blueprint for Render's free plan:
 
 1. Click **Deploy to Render** above and sign in to Render (a GitHub login works).
-2. Review the `sentrava` web service it lists and approve the deploy. The first build takes a few minutes.
-3. Open the `onrender.com` address Render shows. The sign-in page lists the demo accounts.
+2. Review the `sentrava-safety` web service it lists and approve the deploy. The first build takes a few minutes.
+3. Open the address Render shows, normally `https://sentrava-safety.onrender.com`. The sign-in page lists the demo accounts.
 
 What to expect on the free plan:
 

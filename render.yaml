@@ -5,7 +5,7 @@
 # Its disk is temporary: the sample data is created again whenever the service sleeps, restarts or redeploys.
 services:
   - type: web
-    name: sentrava
+    name: sentrava-safety
     runtime: node
     plan: free
     region: singapore
