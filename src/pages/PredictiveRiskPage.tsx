@@ -202,7 +202,7 @@ export function PredictiveRiskPage() {
           { label: 'Incidents', value: `${s.incidents} total · ${s.nearMiss} near miss · ${s.lostTime} lost time` },
           { label: 'Compliance', value: `${s.compliance}% vs ${s.complianceTarget}% target` },
           { label: 'Contractor compliance', value: `${Math.round(avgContractor)}% average` },
-          { label: 'Days since LTI', value: String(s.daysSinceLti) },
+          { label: 'Days since LTI', value: s.daysSinceLti == null ? 'Not recorded' : String(s.daysSinceLti) },
         ]} />
         <div className="mt-4 flex flex-wrap items-center gap-2 rounded-xl border border-line-soft bg-surface-2/50 px-3.5 py-2.5 text-[11px] text-ink-2">
           <ArrowUpRight size={13} className="text-gold" />

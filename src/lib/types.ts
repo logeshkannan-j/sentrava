@@ -22,6 +22,8 @@ export interface ApiContext {
   role: string
   projectId: string
   projects: ProjectSummary[]
+  /** True when the scope has monthly safety reports this role may read. */
+  hasMonthlyReports?: boolean
   user?: AuthUser | null
   authMode?: 'session' | 'dev-fallback' | 'anonymous' | string
   authRequired?: boolean
@@ -125,8 +127,82 @@ export interface GateEvent {
   createdAt: string
 }
 
+/** A this-month / cumulative pair from the monthly safety report. */
+export interface ReportFigure {
+  month: number
+  cumulative: number
+}
+
+export interface ReportTally {
+  total: number
+  closed: number
+  open: number
+}
+
+/**
+ * One month of a site's safety performance report, loaded from the workspace file.
+ * Every field is optional: a report only shows what it contains.
+ */
+export interface MonthlyReportData {
+  projectInCharge?: string
+  safetyInCharge?: string
+  averageManpower?: number
+  daysWorked?: number
+  statistics?: Partial<Record<
+    'manDays' | 'manHours' | 'safeManHours' | 'inductionSessions' | 'inductionAttendees' | 'tbtSessions' | 'tbtAttendees'
+    | 'trainingSessions' | 'trainingAttendees' | 'nearHits' | 'firstAid' | 'medicalTreatment' | 'permanentDisability' | 'fatality' | 'highPotential',
+    ReportFigure
+  >>
+  manpowerTrend?: Array<{ month: string; averageManpower: number; daysWorked?: number }>
+  trainingTrend?: Array<{ month: string; inducted?: number; tbtAttendees?: number; jobSpecific?: number }>
+  scoreTrend?: Array<{ month: string; score: number | null }>
+  scoreBands?: Array<{ label: string; min: number; max: number }>
+  negativeScores?: Array<{ label: string; count: number; weight: number; points: number }>
+  negativeScoreTotal?: number
+  firstAidCases?: Array<{ bodyPart: string; count: number }>
+  observations?: {
+    month?: ReportTally
+    tillDate?: ReportTally
+    openAgeing?: Array<{ label: string; count: number }>
+    byHazard?: Array<{ name: string; count: number }>
+    byContractor?: Array<{ name: string } & ReportTally>
+    byStaff?: Array<{ name: string; raised: number; closed: number; open: number }>
+    byCause?: Array<{ name: string; open: number; closed: number }>
+    violations?: Array<{ name: string; count: number }>
+  }
+  ncr?: {
+    month?: ReportTally
+    tillDate?: ReportTally
+    byLevel?: Array<{ label: string; count: number }>
+  }
+  unsafeConditions?: string[]
+  walkThroughs?: Array<{ label: string; date: string }>
+}
+
+export interface MonthlyReport {
+  projectId: string
+  /** YYYY-MM */
+  month: string
+  title: string
+  source: string
+  updatedAt: string
+  data: MonthlyReportData
+}
+
+export interface WorkspaceInfo {
+  id: string
+  name: string
+  appliedAt: string
+}
+
+export interface MonthlyReportsResponse {
+  reports: MonthlyReport[]
+  workspace: WorkspaceInfo | null
+}
+
 export interface DashboardData {
-  dataset: 'sample' | 'live' | 'local'
+  /** "workspace" when a workspace file replaced the sample projects. */
+  dataset: 'sample' | 'live' | 'local' | 'workspace'
   generatedAt: string
   kpis: {
     projects: number
@@ -152,7 +228,8 @@ export interface DashboardData {
     openIncidents: number
     nearMiss: number
     lostTime: number
-    daysSinceLti: number
+    /** null when lost-time injuries are not tracked (a workspace without incident records). */
+    daysSinceLti: number | null
     inspectionsTotal: number
     inspectionsCompleted: number
     inspectionRate: number
@@ -175,6 +252,9 @@ export interface DashboardData {
   upcomingInspections: RecordRow[]
   upcomingInductions: RecordRow[]
   gateSummary: { inside: number; visitorsPending: number; gatesOpen: number }
+  workspace?: WorkspaceInfo | null
+  /** Latest monthly safety report for the scope (only when it covers a single project). */
+  monthlyReport?: MonthlyReport | null
 }
 
 export interface GateStats {

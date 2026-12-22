@@ -100,7 +100,7 @@ function ReportPreview({ kind }: { kind: ReportKind }) {
     { label: 'Active permits', value: String(s.activePermits), hint: `${s.pendingPermitApprovals} awaiting approval · ${s.expiringPermits} expiring` },
     { label: 'Open observations', value: String(s.openObservations), hint: `${s.openObservationsOverdue} overdue for closure` },
     { label: 'Open NCRs', value: String(s.openNcr), hint: `${s.pendingNcr} pending · ${s.closedNcr} closed` },
-    { label: 'Incidents recorded', value: String(s.incidents), hint: `${s.nearMiss} near miss · ${s.lostTime} lost time · ${s.daysSinceLti} days since LTI` },
+    { label: 'Incidents recorded', value: String(s.incidents), hint: `${s.nearMiss} near miss · ${s.lostTime} lost time · ${s.daysSinceLti == null ? 'LTI streak not recorded' : `${s.daysSinceLti} days since LTI`}` },
     { label: 'Inspection completion', value: `${s.inspectionRate}%`, hint: `${s.inspectionsCompleted} of ${s.inspectionsTotal} completed` },
     { label: 'Pending approvals', value: String(s.pendingApprovals), hint: `${s.pendingVisitors} visitor pass approvals pending` },
   ]
@@ -383,7 +383,7 @@ function ReportPrintDialog({ open, onClose, kind }: { open: boolean; onClose: ()
               {dataset.gate && <li>• {dataset.dashboard.stats.workforceInside} of {dataset.dashboard.stats.totalWorkforce} registered workers are currently inside site; {dataset.gate.stats.entriesToday} entries and {dataset.gate.stats.exitsToday} exits were recorded today.</li>}
               <li>• {dataset.dashboard.stats.activePermits} permits are active; {dataset.dashboard.stats.pendingPermitApprovals} are awaiting approval and {dataset.dashboard.stats.expiringPermits} are expiring soon.</li>
               <li>• {dataset.dashboard.stats.openObservations} observations remain open ({dataset.dashboard.stats.openObservationsOverdue} overdue); {dataset.dashboard.stats.openNcr} NCRs are open.</li>
-              <li>• {dataset.dashboard.stats.incidents} incidents recorded ({dataset.dashboard.stats.nearMiss} near miss, {dataset.dashboard.stats.lostTime} lost time); {dataset.dashboard.stats.daysSinceLti} days since last lost-time injury.</li>
+              <li>• {dataset.dashboard.stats.incidents} incidents recorded ({dataset.dashboard.stats.nearMiss} near miss, {dataset.dashboard.stats.lostTime} lost time){dataset.dashboard.stats.daysSinceLti == null ? '.' : `; ${dataset.dashboard.stats.daysSinceLti} days since last lost-time injury.`}</li>
             </ul>
           </div>
           {(kind === 'permit' || kind === 'executive') && dataset.canPermits && (

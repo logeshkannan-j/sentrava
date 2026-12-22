@@ -194,6 +194,16 @@ export function ProjectOverviewPage() {
               className="dot-grid relative aspect-[16/10] min-h-[380px] w-full overflow-hidden rounded-2xl border border-line bg-surface-2"
               style={{ backgroundImage: 'radial-gradient(color-mix(in srgb, var(--text-3) 24%, transparent) 0.8px, transparent 0.8px), radial-gradient(ellipse at top left, color-mix(in srgb, var(--gold-bright) 8%, transparent), transparent 55%), radial-gradient(ellipse at bottom right, color-mix(in srgb, var(--info) 8%, transparent), transparent 55%)', backgroundSize: '18px 18px, 100% 100%, 100% 100%' }}
             >
+              {/* No site layout yet (a workspace project starts without one): say so instead of an empty canvas. */}
+              {!data.zones.length && (
+                <div className="absolute inset-0 z-10 grid place-items-center p-6">
+                  <div className="max-w-sm rounded-2xl border border-line bg-surface/90 px-5 py-4 text-center shadow-sm backdrop-blur">
+                    <div className="mx-auto grid size-10 place-items-center rounded-xl border border-line bg-surface-2 text-ink-3"><MapPin size={18} /></div>
+                    <div className="mt-2.5 text-[13px] font-semibold text-ink">No site layout for {projectName} yet</div>
+                    <p className="mt-1 text-[11.5px] leading-relaxed text-ink-2">Zones, gates, assembly points and fire equipment appear here once the site layout is added. Live permits, observations and incidents are listed in their registers.</p>
+                  </div>
+                </div>
+              )}
               {/* Zones geometry */}
               <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="absolute inset-0 h-full w-full" aria-hidden="true">
                 {layers.zones && data.zones.map((zone) => {

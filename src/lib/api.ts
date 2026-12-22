@@ -2,7 +2,7 @@ import type {
   AiMessage, AiStatus, ApiContext, AuditEvent, AuthMeResponse, Conversation, ConversationSummary, CreateRecordInput, CreateUserInput, DashboardData,
   DemoAccount, DepartmentCatalogEntry, DepartmentSummaryResponse, GateData, GateEvent, GateScan, IdCardControlListResponse, IdCardControlRow,
   InductionDocument, InductionDocumentsResponse, InductionReviewStatus, InductionUploadInput, LegalDocument, LegalDocumentsResponse, LegalDocumentInput,
-  LoginResponse, NotificationRow, OrgSettings, OverviewData, ProjectSummary, RecordListResponse, RecordRow, RecordUpdateInput, RoleCatalogEntry,
+  LoginResponse, MonthlyReportsResponse, NotificationRow, OrgSettings, OverviewData, ProjectSummary, RecordListResponse, RecordRow, RecordUpdateInput, RoleCatalogEntry,
   SecurityTeamInput, SecurityTeamListResponse, SecurityTeamMember, StaffInput, StaffListResponse, StaffMember, StaffMovement, SystemInfo,
   TransitionInput, UpdateUserInput, UploadFileInput, UserAccount, WhatsAppHealth, WhatsAppSendResponse, WhatsAppStatus, WorkflowEvent,
 } from './types'
@@ -10,6 +10,8 @@ import type {
 const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL ?? '/api').replace(/\/+$/, '')
 const STORAGE_KEY = 'sentrava.projectId'
 const TOKEN_KEY = 'sentrava.sessionToken'
+// No remembered project yet: the server answers for every permitted project (an empty header means "all"),
+// and the app then opens the first one. A hard-coded id would be refused once the sample projects are replaced.
 let activeProjectId = (() => {
   try { return window.localStorage.getItem(STORAGE_KEY) ?? 'PR-2026-001' } catch { return 'PR-2026-001' }
 })()
@@ -239,6 +241,7 @@ export interface StaffQuery {
   month?: string
 }
 
+export const getMonthlyReports = (signal?: AbortSignal) => request<MonthlyReportsResponse>('/monthly-reports', { signal })
 export const getStaff = (params: StaffQuery = {}, signal?: AbortSignal) =>
   request<StaffListResponse>(withQuery('/staff', { ...params }), { signal })
 

@@ -7,8 +7,8 @@ import {
   extraRecords, projectProfiles, sampleEmergencyPoints, sampleFireEquipment, sampleGateEvents,
   sampleGateLocations, sampleNotifications, sampleProjects, sampleRecords, sampleZones, trendForProject,
 } from './seed.mjs'
+import { applyWorkspaceToDatabase, readWorkspaceInfo } from './workspace.mjs'
 
-const ALL_PROJECT_IDS = sampleProjects.map(([id]) => id)
 const inClause = (items) => items.map(() => '?').join(', ')
 const parseJson = (value, fallback) => {
   try { return JSON.parse(value) } catch { return fallback }
@@ -35,14 +35,24 @@ const toRecord = (row) => ({
   updatedAt: row.updated_at ?? row.created_at,
 })
 
+const toMonthlyReport = (row) => ({
+  projectId: row.project_id, month: row.month, title: row.title ?? '', source: row.source ?? '',
+  updatedAt: row.updated_at, data: parseJson(row.data_json, {}),
+})
+
 const toProject = (row) => ({
   id: row.id, code: row.code, name: row.name, status: row.status,
   client: row.client ?? '', location: row.location ?? '', manager: row.manager ?? '',
-  progress: row.progress ?? 0, startDate: row.start_date ?? '', endDate: row.end_date ?? '',
+  // A negative value means the progress was not reported: leave it out rather than show 0%.
+  progress: row.progress < 0 ? undefined : row.progress ?? 0, startDate: row.start_date ?? '', endDate: row.end_date ?? '',
   description: row.description ?? '', accent: row.accent ?? '#8DB9F0', createdAt: row.created_at,
 })
 
-export function createStore(path = ':memory:', { seed = false } = {}) {
+/**
+ * `workspace` (from loadWorkspaceFile) replaces the sample projects with an organisation's own projects;
+ * `backupDir` receives a copy of the database before a workspace removes anything.
+ */
+export function createStore(path = ':memory:', { seed = false, workspace = null, backupDir = '' } = {}) {
   const db = new DatabaseSync(path)
   db.exec(`
     PRAGMA foreign_keys = ON;
@@ -62,6 +72,10 @@ export function createStore(path = ':memory:', { seed = false } = {}) {
     CREATE TABLE IF NOT EXISTS attendance_metrics (day_label TEXT PRIMARY KEY, attendance_count INTEGER NOT NULL, project_id TEXT NOT NULL DEFAULT 'PR-2026-001');
     CREATE TABLE IF NOT EXISTS safety_trend (project_id TEXT NOT NULL, month TEXT NOT NULL, compliance REAL NOT NULL, lost_time_incidents INTEGER NOT NULL, position INTEGER NOT NULL, PRIMARY KEY (project_id, month));
     CREATE TABLE IF NOT EXISTS attendance_trend (project_id TEXT NOT NULL, day_label TEXT NOT NULL, attendance_count INTEGER NOT NULL, position INTEGER NOT NULL, PRIMARY KEY (project_id, day_label));
+    CREATE TABLE IF NOT EXISTS monthly_reports (
+      project_id TEXT NOT NULL, month TEXT NOT NULL, title TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT '',
+      data_json TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (project_id, month)
+    );
     CREATE TABLE IF NOT EXISTS workflow_events (
       id TEXT PRIMARY KEY, project_id TEXT NOT NULL, record_id TEXT NOT NULL, actor_id TEXT NOT NULL, actor_role TEXT NOT NULL,
       action TEXT NOT NULL, from_status TEXT NOT NULL, to_status TEXT NOT NULL, reason TEXT NOT NULL,
@@ -188,14 +202,23 @@ export function createStore(path = ':memory:', { seed = false } = {}) {
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO NOTHING
   `)
+  // A workspace database never gets the sample projects back, even after its workspace file is removed.
+  const sampleData = !workspace && db.prepare("SELECT value FROM app_metadata WHERE key = 'dataset'").get()?.value !== 'workspace'
   const createdAt = nowIso()
-  for (const [id, name, status] of sampleProjects) {
-    const p = projectProfiles[id]
-    insertProjectStmt.run(id, id, name, status, createdAt, p.client, p.location, p.manager, p.progress, p.startDate, p.endDate, p.description, p.accent)
+  if (sampleData) {
+    for (const [id, name, status] of sampleProjects) {
+      const p = projectProfiles[id]
+      insertProjectStmt.run(id, id, name, status, createdAt, p.client, p.location, p.manager, p.progress, p.startDate, p.endDate, p.description, p.accent)
+    }
   }
   db.prepare("UPDATE records SET project_id = reference WHERE record_type = 'project'").run()
 
-  if (seed) {
+  // Default project scope: every project in the database (refreshed after a workspace is applied).
+  let ALL_PROJECT_IDS = []
+  const refreshProjectIds = () => { ALL_PROJECT_IDS = db.prepare('SELECT id FROM projects ORDER BY name').all().map((row) => row.id) }
+  refreshProjectIds()
+
+  if (seed && sampleData) {
     const insertRecord = db.prepare(`
       INSERT OR IGNORE INTO records
         (id, module, record_type, name, reference, owner, trade, status, due_date, project_id, version, description, location, priority, meta_json, created_at, updated_at)
@@ -272,6 +295,8 @@ export function createStore(path = ':memory:', { seed = false } = {}) {
       db.exec('ROLLBACK')
       throw error
     }
+  }
+  if (seed) {
     const findUser = db.prepare('SELECT 1 FROM users WHERE lower(username) = lower(?)')
     const insertUser = db.prepare(`INSERT INTO users (id, username, display_name, department, role, password_hash, phone, project_ids, active, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`)
     for (const demo of DEMO_USERS) {
@@ -279,7 +304,8 @@ export function createStore(path = ':memory:', { seed = false } = {}) {
       if (findUser.get(demo.username)) continue
       insertUser.run(randomUUID(), demo.username, demo.displayName, demo.department, demo.role, hashPassword(DEMO_PASSWORD), demo.phone ?? '', JSON.stringify(demo.projects), nowIso())
     }
-
+  }
+  if (seed && sampleData) {
     if (!db.prepare('SELECT 1 FROM staff_members LIMIT 1').get()) {
       const insertStaff = db.prepare(`INSERT INTO staff_members (id, project_id, staff_type, code, name, company, department, role_title, phone, email, id_number, status, joined_on, last_in_at, last_out_at, notes, active, created_by, created_by_name, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'admin', 'Logesh Kannan', ?, ?)`)
@@ -338,6 +364,16 @@ export function createStore(path = ':memory:', { seed = false } = {}) {
     }
   }
 
+  const workspaceResult = workspace
+    ? applyWorkspaceToDatabase(db, workspace, { backupDir: path === ':memory:' ? '' : backupDir })
+    : null
+  if (workspace) refreshProjectIds()
+  const isWorkspace = () => db.prepare("SELECT value FROM app_metadata WHERE key = 'dataset'").get()?.value === 'workspace'
+  // The bundled site layout belongs to the sample projects; a workspace starts without one.
+  const siteLayout = isWorkspace()
+    ? { gateLocations: [], zones: [], emergencyPoints: [], fireEquipment: [] }
+    : { gateLocations: sampleGateLocations, zones: sampleZones, emergencyPoints: sampleEmergencyPoints, fireEquipment: sampleFireEquipment }
+
   const scopeOf = (projectIds) => (projectIds?.length ? projectIds : ALL_PROJECT_IDS)
   const recordSelect = `SELECT id, module, record_type, name, reference, owner, trade, status, due_date, version, project_id, description, location, priority, meta_json, created_at, updated_at FROM records`
 
@@ -349,6 +385,21 @@ export function createStore(path = ':memory:', { seed = false } = {}) {
 
   function getProject(id, projectIds = ALL_PROJECT_IDS) {
     return listProjects(projectIds).find((project) => project.id === id) ?? null
+  }
+
+  /** The project new records fall back to when the caller does not name one. */
+  const defaultProjectId = () => ALL_PROJECT_IDS[0] ?? 'PR-2026-001'
+
+  /** Monthly safety reports for the scope, newest month first. */
+  function listMonthlyReports(projectIds = ALL_PROJECT_IDS) {
+    const ids = scopeOf(projectIds)
+    if (!ids.length) return []
+    return db.prepare(`SELECT * FROM monthly_reports WHERE project_id IN (${inClause(ids)}) ORDER BY month DESC, project_id`).all(...ids).map(toMonthlyReport)
+  }
+
+  function getWorkspaceInfo() {
+    const info = readWorkspaceInfo(db)
+    return info ? { id: info.id, name: info.name, appliedAt: info.appliedAt } : null
   }
 
   function listRecords({ module, type, types, query = '', status, priority, projectIds = ALL_PROJECT_IDS, limit = 100, offset = 0, sort = 'updated' } = {}) {
@@ -380,7 +431,7 @@ export function createStore(path = ':memory:', { seed = false } = {}) {
     return row ? toRecord(row) : null
   }
 
-  function createRecord(input, { projectId = 'PR-2026-001' } = {}) {
+  function createRecord(input, { projectId = defaultProjectId() } = {}) {
     const now = nowIso()
     let code = typeof input.code === 'string' ? input.code.trim() : ''
     if (!code) {
@@ -510,7 +561,8 @@ export function createStore(path = ':memory:', { seed = false } = {}) {
     const dataset = db.prepare("SELECT value FROM app_metadata WHERE key = 'dataset'").get()?.value ?? 'local'
     let safetyTrend = db.prepare(`SELECT month AS name, ROUND(AVG(compliance), 1) AS score, SUM(lost_time_incidents) AS lostTime FROM safety_trend WHERE ${scope} GROUP BY month ORDER BY MIN(position)`).all(...ids)
     let manpower = db.prepare(`SELECT day_label AS name, SUM(attendance_count) AS count FROM attendance_trend WHERE ${scope} GROUP BY day_label ORDER BY MIN(position)`).all(...ids)
-    if (!safetyTrend.length) {
+    const workspaceData = dataset === 'workspace'
+    if (!safetyTrend.length && !workspaceData) {
       const trend = trendForProject(ids[0])
       safetyTrend = trend.safety.map(([name, score, lostTime]) => ({ name, score, lostTime }))
       manpower = trend.attendance.map(([name, count]) => ({ name, count }))
@@ -566,7 +618,7 @@ export function createStore(path = ':memory:', { seed = false } = {}) {
         expiringPermits: count("SELECT COUNT(*) AS count FROM records WHERE record_type = 'permit' AND status = 'Expiring' AND " + scope),
         openObservations: openObs, openObservationsOverdue: count("SELECT COUNT(*) AS count FROM records WHERE record_type = 'observation' AND status != 'Closed' AND due_date < date('now') AND " + scope),
         openNcr, pendingNcr, closedNcr,
-        incidents: incidentTotal, openIncidents: incidentOpen, nearMiss, lostTime, daysSinceLti: lostTime > 0 ? 42 : 187,
+        incidents: incidentTotal, openIncidents: incidentOpen, nearMiss, lostTime, daysSinceLti: workspaceData ? null : lostTime > 0 ? 42 : 187,
         inspectionsTotal: inspectionTotal, inspectionsCompleted: inspectionDone, inspectionRate: inspectionTotal ? Math.round((inspectionDone / inspectionTotal) * 100) : 100,
         pendingApprovals: approvals.length, pendingVisitors,
         activeProjects: projects.filter((project) => project.status === 'Active').length,
@@ -576,7 +628,13 @@ export function createStore(path = ':memory:', { seed = false } = {}) {
       correctiveActions: [{ name: 'Closed', value: closedNcr }, { name: 'In progress', value: pendingNcr }, { name: 'Open', value: Math.max(0, openNcr - pendingNcr) }],
       alerts, approvals, recentRecords, projects, activityFeed,
       expiringCertificates, upcomingInspections, upcomingInductions,
-      gateSummary: { inside: gateInside, visitorsPending: pendingVisitors, gatesOpen: sampleGateLocations.length },
+      gateSummary: { inside: gateInside, visitorsPending: pendingVisitors, gatesOpen: siteLayout.gateLocations.length },
+      workspace: workspaceData ? getWorkspaceInfo() : null,
+      // Only shown when every report in scope belongs to one project, so figures are never mixed.
+      monthlyReport: (() => {
+        const reports = listMonthlyReports(ids)
+        return reports.length && new Set(reports.map((report) => report.projectId)).size === 1 ? reports[0] : null
+      })(),
     }
   }
 
@@ -626,7 +684,7 @@ export function createStore(path = ':memory:', { seed = false } = {}) {
         exitsToday: eventsToday.filter((event) => event.direction === 'OUT' && event.result === 'Granted').length,
         deniedToday: eventsToday.filter((event) => event.result === 'Denied').length,
       },
-      gateLocations: sampleGateLocations,
+      gateLocations: siteLayout.gateLocations,
       pendingList: pendingPasses.slice(0, 8),
       insideWorkerList: insideWorkers,
       insideVisitorList: insideVisitors,
@@ -797,7 +855,7 @@ export function createStore(path = ':memory:', { seed = false } = {}) {
     return { ...conversation, messages }
   }
 
-  function createConversation({ projectId = 'PR-2026-001', title = 'New conversation', language = 'en', actorId = '' } = {}) {
+  function createConversation({ projectId = defaultProjectId(), title = 'New conversation', language = 'en', actorId = '' } = {}) {
     const id = randomUUID(); const now = nowIso()
     db.prepare('INSERT INTO conversations (id, project_id, title, language, actor_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(id, projectId, title.slice(0, 80), language, String(actorId), now, now)
     return getConversation(id)
@@ -1105,7 +1163,7 @@ export function createStore(path = ':memory:', { seed = false } = {}) {
     return { staff, summary }
   }
 
-  function createStaff(input, { projectId = 'PR-2026-001', actorId = '', actorName = '' } = {}) {
+  function createStaff(input, { projectId = defaultProjectId(), actorId = '', actorName = '' } = {}) {
     const staffType = STAFF_TYPES.has(input.staffType) ? input.staffType : 'employee'
     const prefix = staffType === 'employee' ? 'EMP' : 'CON'
     const code = clean(input.code, 24).toUpperCase() || nextSequentialCode('staff_members', projectId, prefix, 4)
@@ -1221,7 +1279,7 @@ export function createStore(path = ':memory:', { seed = false } = {}) {
     return row ? toSecurityMember(row) : null
   }
 
-  function createSecurityTeamMember(input, { projectId = 'PR-2026-001', actorId = '', actorName = '' } = {}) {
+  function createSecurityTeamMember(input, { projectId = defaultProjectId(), actorId = '', actorName = '' } = {}) {
     const now = nowIso()
     const id = randomUUID()
     const code = clean(input.code, 24).toUpperCase() || nextSequentialCode('security_team_members', projectId, 'SEC', 3)
@@ -1441,7 +1499,7 @@ export function createStore(path = ':memory:', { seed = false } = {}) {
     return toLegalDocument(row, listAttachments('legal_document', [row.id]))
   }
 
-  function createLegalDocument(input, { projectId = 'PR-2026-001', actorId = '', actorName = '' } = {}) {
+  function createLegalDocument(input, { projectId = defaultProjectId(), actorId = '', actorName = '' } = {}) {
     const id = randomUUID()
     const now = nowIso()
     db.prepare(`INSERT INTO legal_documents (id, project_id, title, document_number, category, party, issue_date, expiry_date, confidentiality, status, version, tags, notes, created_by, created_by_name, created_at, updated_at)
@@ -1635,6 +1693,8 @@ export function createStore(path = ':memory:', { seed = false } = {}) {
     listAttachments, getAttachment, insertAttachment, deleteAttachment, copyAttachment,
     listInductionDocuments, getInductionDocument, listInductionWorkers, createInductionDocument, reviewInductionDocument, deleteInductionDocument,
     INDUCTION_DOCUMENT_TYPES,
-    sampleGateLocations, sampleZones, sampleEmergencyPoints, sampleFireEquipment,
+    listMonthlyReports, getWorkspaceInfo, workspaceResult,
+    sampleGateLocations: siteLayout.gateLocations, sampleZones: siteLayout.zones,
+    sampleEmergencyPoints: siteLayout.emergencyPoints, sampleFireEquipment: siteLayout.fireEquipment,
   }
 }

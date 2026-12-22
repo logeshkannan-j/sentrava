@@ -11,7 +11,7 @@ import type { ApiContext } from './types'
 
 export type NavKind = 'dashboard' | 'command-centre' | 'project-overview' | 'projects' | 'gate-dashboard' | 'gate-terminal' | 'worker-registration'
   | 'id-cards' | 'ai' | 'analytics' | 'reports' | 'predictive-risk' | 'notifications' | 'permissions' | 'audit' | 'system' | 'settings' | 'records'
-  | 'departments' | 'users' | 'whatsapp' | 'downloads'
+  | 'departments' | 'users' | 'whatsapp' | 'downloads' | 'monthly-report'
   | 'staff-directory' | 'security-team' | 'id-card-control' | 'legal-documents' | 'induction-documents'
 
 export interface NavCreateConfig {
@@ -67,6 +67,7 @@ const groupLabelById = Object.fromEntries(navGroups.map((group) => [group.id, gr
 const rawNavItems: RawNavItem[] = [
   // OVERVIEW
   { key: 'dashboard', label: 'Global Dashboard', group: 'overview', icon: LayoutDashboard, kind: 'dashboard', description: 'Executive safety, workforce and operational performance across the active scope.' },
+  { key: 'monthly-report', label: 'Monthly Safety Report', group: 'overview', icon: CalendarCheck, kind: 'monthly-report', description: 'Monthly safety performance: manpower, safe man-hours, training, observations, injuries, NCRs, walk-throughs and the site score.' },
   { key: 'departments', label: 'Department Dashboards', group: 'overview', icon: Layers, kind: 'departments', description: 'Live register status, workload and activity for every department your role can access.' },
   { key: 'command-centre', label: 'Command Centre', group: 'overview', icon: Radar, kind: 'command-centre', description: 'Live operational picture combining gates, alerts, approvals and site activity.' },
   { key: 'project-overview', label: 'Project Overview', group: 'overview', icon: Map, kind: 'project-overview', description: 'Interactive site map, zones, permits, incidents and emergency infrastructure.' },
@@ -207,7 +208,7 @@ export function navKeyForRegisterType(type: string): string | null {
   return key && navByKey[key] && navByKey[key].kind !== 'dashboard' ? key : null
 }
 
-type NavScope = Pick<ApiContext, 'allowedTypes' | 'canUseGate' | 'canManageUsers' | 'createTypes' | 'departments'
+type NavScope = Pick<ApiContext, 'allowedTypes' | 'canUseGate' | 'canManageUsers' | 'createTypes' | 'departments' | 'hasMonthlyReports'
   | 'canViewSecurityTeam' | 'canViewIdCardControl' | 'canViewLegalDocs' | 'canViewInductionDocs'>
 
 /**
@@ -228,6 +229,8 @@ export function canViewNavItem(item: NavItem, scope: NavScope | null | undefined
   if (item.kind === 'id-card-control') return Boolean(scope.canViewIdCardControl)
   if (item.kind === 'legal-documents') return Boolean(scope.canViewLegalDocs)
   if (item.kind === 'induction-documents') return Boolean(scope.canViewInductionDocs)
+  // Shown only when the server reports monthly safety reports this role may read.
+  if (item.kind === 'monthly-report') return scope.hasMonthlyReports === true
   if (item.kind === 'records') {
     if (!item.types?.length) return true
     return item.types.some(canView)

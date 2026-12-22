@@ -51,6 +51,9 @@
   --chart-violet: #c9c2f2;
   --chart-orange: #f5b69e;
   --chart-slate: #8391a8;
+  /* Closed vs open pairs in report charts: validated for colour-blind separation on this surface. */
+  --viz-closed: #4f93e0;
+  --viz-open: #e07b4c;
 }
 
 [data-theme="light"] {
@@ -101,6 +104,8 @@
   --chart-violet: #7c69c9;
   --chart-orange: #c97a55;
   --chart-slate: #7b849b;
+  --viz-closed: #2f659d;
+  --viz-open: #c97a55;
 }
 
 @theme inline {

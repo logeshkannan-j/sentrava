@@ -14,9 +14,11 @@ export function ProjectsPage() {
   const activeProject = projects.find((project) => project.id === projectId)
   const portfolio = projectId === 'all'
 
-  const averageProgress = projects.length
-    ? Math.round(projects.reduce((sum, project) => sum + (typeof project.progress === 'number' ? project.progress : 0), 0) / projects.length)
-    : 0
+  const reported = projects.filter((project) => typeof project.progress === 'number')
+  const averageProgress = reported.length
+    ? Math.round(reported.reduce((sum, project) => sum + (project.progress ?? 0), 0) / reported.length)
+    : null
+  const singleProject = projects.length === 1
   const activeCount = projects.filter((project) => /active|in progress/i.test(project.status)).length
 
   const openProject = (project: ProjectSummary, target: 'dashboard' | 'project-overview') => {
@@ -33,7 +35,7 @@ export function ProjectsPage() {
         actions={
           <>
             <Button variant="secondary" size="sm" icon={<RefreshCw size={13} className={projectsQuery.isFetching ? 'animate-spin' : undefined} />} onClick={() => { void projectsQuery.refetch() }} disabled={projectsQuery.isFetching}>Refresh</Button>
-            <Button variant={portfolio ? 'primary' : 'secondary'} size="sm" icon={<Layers size={14} />} onClick={() => setProjectId('all')} aria-pressed={portfolio}>Portfolio scope</Button>
+            {!singleProject && <Button variant={portfolio ? 'primary' : 'secondary'} size="sm" icon={<Layers size={14} />} onClick={() => setProjectId('all')} aria-pressed={portfolio}>Portfolio scope</Button>}
           </>
         }
       />
@@ -43,7 +45,7 @@ export function ProjectsPage() {
         {[
           { label: 'Authorised projects', value: String(projects.length), hint: `${activeCount} active in delivery`, icon: FolderKanban, tone: 'border-gold-bright/25 bg-gold-soft text-gold' },
           { label: 'Active scope', value: portfolio ? 'Portfolio' : activeProject?.code ?? '—', hint: portfolio ? 'All authorised projects · read-only' : activeProject?.name ?? 'Select a project', icon: Layers, tone: portfolio ? 'border-warning/25 bg-warning-soft text-warning' : 'border-info/25 bg-info-soft text-info' },
-          { label: 'Average delivery progress', value: `${averageProgress}%`, hint: 'Mean reported progress across projects', icon: CheckCircle2, tone: 'border-success/25 bg-success-soft text-success' },
+          { label: singleProject ? 'Delivery progress' : 'Average delivery progress', value: averageProgress === null ? '—' : `${averageProgress}%`, hint: averageProgress === null ? 'Progress not reported yet' : singleProject ? 'Reported progress' : 'Mean reported progress across projects', icon: CheckCircle2, tone: 'border-success/25 bg-success-soft text-success' },
           { label: 'Current role', value: projects.length ? 'Scoped access' : 'No projects', hint: 'Project access is enforced by the API for the configured role', icon: Users, tone: 'border-line bg-surface-2 text-ink-2' },
         ].map((item) => {
           const Icon = item.icon

@@ -118,6 +118,43 @@ What to expect on the free plan:
 - It sleeps after 15 minutes without visitors, and the next visit wakes it in about a minute.
 - Its disk is temporary, so the sample data is created again after every sleep, restart or redeploy. Use it as a demo, not for real records.
 - A service made from the public repository link does not redeploy when you push: click **Manual Deploy → Deploy latest commit** in the Render dashboard, or connect GitHub as below so every push to `main` redeploys it.
+### Your own projects and monthly safety reports
+
+To run SENTRAVA for your own site instead of the sample projects, put a workspace file at `data/workspace.json` (or point `SENTRAVA_WORKSPACE_FILE` at one). The file is git-ignored, so company data never reaches GitHub.
+
+On the next start the server:
+
+1. Saves a copy of the database to `data/backups/before-workspace-…sqlite` (`SENTRAVA_BACKUP_DIR` changes the folder).
+2. Removes every project that is not in the file, with all of its records, chats, staff and gate history.
+3. Adds the file's projects and monthly reports, and moves user accounts that only had removed projects onto the new ones.
+
+After that the sample data never comes back. Edit the file and restart to change a project or add a month: only the reports are replaced, and live records are kept. With one project there is no portfolio view: the dashboard leads with the latest monthly report, and **Overview → Monthly Safety Report** shows the whole report. Biggie and the WhatsApp agent answer from it too. `SENTRAVA_WORKSPACE_FILE=none` ignores the file (the tests use this).
+
+A minimal file (every report field is optional; a missing figure is left out, never shown as 0):
+
+```json
+{
+  "format": "sentrava-workspace/1",
+  "id": "harbour-point",
+  "name": "Harbour Point",
+  "settings": { "orgName": "Harbour Builders", "orgShort": "HB" },
+  "projects": [{
+    "id": "HB-PIER", "code": "HB-PIER", "name": "Harbour Point Pier", "client": "Harbour Builders", "location": "Pier Road",
+    "monthlyReports": [{
+      "month": "2026-03", "title": "Monthly Safety Report – March 2026",
+      "data": {
+        "averageManpower": 140, "daysWorked": 26,
+        "statistics": { "safeManHours": { "month": 32760, "cumulative": 189000 }, "firstAid": { "month": 2, "cumulative": 9 } },
+        "manpowerTrend": [{ "month": "2026-02", "averageManpower": 150 }, { "month": "2026-03", "averageManpower": 140 }],
+        "observations": { "month": { "total": 200, "closed": 180, "open": 20 } }
+      }
+    }]
+  }]
+}
+```
+
+The full list of report fields is the `MonthlyReportData` type in [src/lib/types.ts](src/lib/types.ts).
+
 - Biggie answers with the built-in engine; add `DEEPSEEK_API_KEY` in the Render dashboard to use DeepSeek. The local Ollama model and the WhatsApp agent stay on your own computer.
 
 To redeploy on every push, connect GitHub to Render once:

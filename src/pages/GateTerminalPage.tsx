@@ -31,7 +31,9 @@ const DEMO_CODES: Array<{ code: string; hint: string }> = [
   { code: 'UNKNOWN-8841', hint: 'Unknown credential' },
 ]
 
-const gates = ['North Gate', 'East Gate', 'Tunnel Gate', 'West Gate']
+// Gates of the bundled sample site; a workspace without a site layout uses one main gate.
+const SAMPLE_GATES = ['North Gate', 'East Gate', 'Tunnel Gate', 'West Gate']
+const WORKSPACE_GATES = ['Main Gate']
 
 function kindLabel(kind?: string): string {
   switch (kind) {
@@ -68,6 +70,11 @@ export function GateTerminalPage() {
   const gateQuery = useQuery({ queryKey: ['gate', projectId], queryFn: ({ signal }) => getGate(signal) })
   const data = gateQuery.data
   const activeProject = projects.find((project) => project.id === projectId)
+  const sampleSite = !data || data.gateLocations.length > 0
+  const gates = sampleSite ? SAMPLE_GATES : WORKSPACE_GATES
+  useEffect(() => {
+    if (!gates.includes(gate)) setGate(gates[0])
+  }, [gate, gates, setGate])
   const readOnlyScope = projectId === 'all'
   const canOperate = data?.canOperate ?? false
 
@@ -309,6 +316,7 @@ export function GateTerminalPage() {
                 onKeyDown={onKeyDown}
                 onScan={() => void runScan(code)}
                 onPick={(value) => { setCode(value); void runScan(value) }}
+                showDemoCodes={sampleSite}
               />
             )}
 
@@ -404,7 +412,7 @@ export function GateTerminalPage() {
 }
 
 function ScannerIdle({
-  code, setCode, scanning, method, disabled, manualFallback, setManualFallback, inputRef, onKeyDown, onScan, onPick,
+  code, setCode, scanning, method, disabled, manualFallback, setManualFallback, inputRef, onKeyDown, onScan, onPick, showDemoCodes,
 }: {
   code: string
   setCode: (value: string) => void
@@ -417,6 +425,8 @@ function ScannerIdle({
   onKeyDown: (event: ReactKeyboardEvent) => void
   onScan: () => void
   onPick: (value: string) => void
+  /** The sample credentials only exist in the bundled sample dataset. */
+  showDemoCodes: boolean
 }) {
   const showManual = manualFallback || method === 'Manual entry'
   return (
@@ -495,7 +505,7 @@ function ScannerIdle({
       )}
 
       {/* Demo credentials */}
-      <div className="mt-6 border-t border-white/10 pt-4">
+      {showDemoCodes && <div className="mt-6 border-t border-white/10 pt-4">
         <div className="mb-2 flex items-center justify-between gap-2">
           <span className="text-[10px] font-extrabold uppercase tracking-[0.16em] text-[#8FA0B8]">Try these credentials</span>
           <span className="text-[10px] text-[#64748B]">Click to scan instantly</span>
@@ -514,7 +524,7 @@ function ScannerIdle({
             </button>
           ))}
         </div>
-      </div>
+      </div>}
     </div>
   )
 }

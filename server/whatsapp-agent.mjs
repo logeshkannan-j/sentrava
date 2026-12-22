@@ -2,6 +2,7 @@
 // and prepares records or workflow steps. Nothing is written until the sender replies YES — that
 // confirmation is handled by the server (see executePending), never by the model.
 import { canCreateRecord } from './access.mjs'
+import { reportFacts, reportSnapshotLine } from './report-summary.mjs'
 import { detectRegisterFocus } from './ai.mjs'
 import { extractWithModel, runAgent, toWhatsAppText } from './agent.mjs'
 import { hasUnknownRecordCodes } from './deepseek.mjs'
@@ -83,6 +84,7 @@ export function snapshotText(overview, today = isoToday()) {
     line('Observations', [has(s.openObservations) && `${s.openObservations} open`, has(s.overdueObservations) && `${s.overdueObservations} overdue`]),
     line('Incidents', [has(s.incidents) && `${s.incidents} total`, has(s.openIncidents) && `${s.openIncidents} open`, has(s.nearMisses) && `${s.nearMisses} near misses`, has(s.lostTimeIncidents) && `${s.lostTimeIncidents} lost-time`]),
     line('NCRs', [has(s.openNcr) && `${s.openNcr} open`]),
+    reportSnapshotLine(overview.monthlySafetyReport),
     (overview.topAlerts ?? []).length ? `- Top alerts: ${overview.topAlerts.map(recordLine).join('; ')}` : '- Top alerts: none',
     (overview.pendingApprovals ?? []).length ? `- Waiting for approval: ${overview.pendingApprovals.map(recordLine).join('; ')}` : '- Waiting for approval: none',
   ].filter(Boolean).join('\n')
@@ -242,6 +244,8 @@ export function createAgentSession({ store, identity, projectId, permittedProjec
         },
         topAlerts: (dashboard.alerts ?? []).filter((record) => record?.type && canView(record.type)).slice(0, 6).map(brief),
         pendingApprovals: (dashboard.approvals ?? []).filter((record) => record?.type && canView(record.type)).slice(0, 6).map(brief),
+        // The latest monthly safety report, for roles that may read it (scopedDashboard decides).
+        ...(dashboard.monthlyReport ? { monthlySafetyReport: reportFacts(dashboard.monthlyReport) } : {}),
       }
     },
 

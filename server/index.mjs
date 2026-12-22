@@ -1,9 +1,10 @@
 import { createServer } from 'node:http'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, statSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { dirname, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createStore } from './store.mjs'
+import { loadWorkspaceFile } from './workspace.mjs'
 import { createStaticApp } from './static.mjs'
 import { allowedModules, allowedTypes, validateRecord } from './validation.mjs'
 import {
@@ -28,7 +29,18 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const databasePath = resolve(root, process.env.SENTRAVA_DB_PATH ?? 'data/sentrava.sqlite')
 mkdirSync(dirname(databasePath), { recursive: true })
 
-const store = createStore(databasePath, { seed: true })
+// Optional workspace file, kept out of git: replaces the sample projects with your own projects and monthly reports.
+// SENTRAVA_WORKSPACE_FILE=none keeps the sample dataset even when data/workspace.json exists (the tests use this).
+const workspaceSetting = process.env.SENTRAVA_WORKSPACE_FILE?.trim() ?? ''
+const workspace = /^(none|off|false)$/i.test(workspaceSetting) ? null : loadWorkspaceFile(resolve(root, workspaceSetting || 'data/workspace.json'))
+const store = createStore(databasePath, { seed: true, workspace, backupDir: resolve(root, process.env.SENTRAVA_BACKUP_DIR?.trim() || 'data/backups') })
+if (workspace) {
+  const applied = store.workspaceResult
+  const notes = []
+  if (applied?.removedProjects.length) notes.push(`removed ${applied.removedProjects.length} other project(s) and their data`)
+  if (applied?.backupFile) notes.push(`saved the previous database to ${relative(root, applied.backupFile)}`)
+  console.log(`SENTRAVA workspace "${workspace.name}" (${relative(root, workspace.file)}) ${applied?.changed ? 'applied' : 'is up to date'}${notes.length ? `: ${notes.join('; ')}` : ''}.`)
+}
 // `npm start` (or SENTRAVA_SERVE_APP=true) also serves the built web app, so SENTRAVA can be hosted as one service.
 const serveApp = process.argv.includes('--serve-app') || process.env.SENTRAVA_SERVE_APP === 'true'
 const staticApp = serveApp ? createStaticApp(resolve(root, 'dist')) : null
@@ -438,6 +450,12 @@ function mergedAudit(context, limit = 100) {
   return [...workflow, ...activity].sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))).slice(0, limit)
 }
 
+/** Monthly safety reports summarise observations, injuries and staff performance: safety-facing roles only. */
+function canSeeMonthlyReports(context) {
+  if (context.isAdmin || context.allowedTypes === '*') return true
+  return ['observation', 'incident', 'inspection'].some((type) => context.allowedTypes.includes(type))
+}
+
 /** Build a dashboard whose statistics only reflect the registers this role may see. */
 function scopedDashboard(dashboard, records, context) {
   if (context.isAdmin || context.allowedTypes === '*') return dashboard
@@ -451,6 +469,7 @@ function scopedDashboard(dashboard, records, context) {
   const pending = records.filter((record) => /^(pending|draft|submitted|in review|pending approval|pending verification)/i.test(record.status))
   return {
     ...dashboard,
+    monthlyReport: canSeeMonthlyReports(context) ? dashboard.monthlyReport : null,
     stats: {
       ...dashboard.stats,
       compliance: records.length ? Math.max(0, Math.min(100, Math.round(((records.length - overdue.length) / records.length) * 100))) : 100,
@@ -722,9 +741,9 @@ async function handleWhatsAppInbound(message) {
   }
 
   // Project switching: "project PR-2026-014" or "switch project PR-2026-014"
-  const switchMatch = text.match(/^(?:switch\s+)?project\s+#?(PR-\d{4}-\d{3})$/i)
+  const switchMatch = text.match(/^(?:switch\s+)?project\s+#?([A-Z0-9]+(?:-[A-Z0-9]+)+)$/i)
   if (switchMatch) {
-    const wanted = switchMatch[1].toUpperCase()
+    const wanted = permittedProjects.find((id) => id.toLowerCase() === switchMatch[1].toLowerCase()) ?? switchMatch[1].toUpperCase()
     if (!permittedProjects.includes(wanted)) {
       await respond(`Project ${wanted} is not assigned to your SENTRAVA account. Your permitted projects: ${permittedProjects.join(', ')}.`, { projectId })
       return
@@ -852,7 +871,8 @@ function buildOverview(context) {
     return 'zone-e'
   }
   const layerTypes = new Set(['permit', 'observation', 'incident', 'equipment', 'inspection', 'lifting', 'emergency'])
-  const markers = all.filter((record) => layerTypes.has(record.type) && ['Open', 'Expiring', 'Pending', 'In progress', 'Under review', 'Due inspection', 'Action required', 'Low stock', 'Pending approval', 'Active', 'Approved'].includes(record.status))
+  // Markers need a mapped zone; a workspace without a site layout has none.
+  const markers = !store.sampleZones.length ? [] : all.filter((record) => layerTypes.has(record.type) && ['Open', 'Expiring', 'Pending', 'In progress', 'Under review', 'Due inspection', 'Action required', 'Low stock', 'Pending approval', 'Active', 'Approved'].includes(record.status))
     .map((record, index) => {
       const zoneId = zoneFor(record)
       const zone = store.sampleZones.find((item) => item.id === zoneId)
@@ -1095,10 +1115,10 @@ const server = createServer(async (request, response) => {
       return
     }
     const projects = store.listProjects()
+    const pathname = url.pathname
     const context = sessionUser
       ? resolveUserContext(request, projects, sessionUser)
       : resolveRequestContext(request, projects, configuredRole)
-    const pathname = url.pathname
 
     if (request.method === 'GET' && pathname === '/api/projects') {
       send(response, 200, { projects: store.listProjects(context.permittedProjectIds) })
@@ -1108,6 +1128,7 @@ const server = createServer(async (request, response) => {
       send(response, 200, {
         actorId: context.actorId, role: context.role, projectId: context.projectId,
         projects: store.listProjects(context.permittedProjectIds),
+        hasMonthlyReports: canSeeMonthlyReports(context) && store.listMonthlyReports(context.permittedProjectIds).length > 0,
         user: sessionUser ? publicUser(sessionUser) : null,
         authMode: context.authMode, authRequired,
         name: context.name, roleLabel: context.roleLabel, department: context.department, departmentLabel: context.departmentLabel,
@@ -1224,6 +1245,14 @@ const server = createServer(async (request, response) => {
       const dashboard = store.getDashboard(context.projectIds)
       const records = store.listRecords({ projectIds: context.projectIds, limit: 1000 }).records.filter((record) => recordVisible(context, record))
       send(response, 200, scopedDashboard(dashboard, records, context))
+      return
+    }
+    if (request.method === 'GET' && pathname === '/api/monthly-reports') {
+      if (!canSeeMonthlyReports(context)) {
+        send(response, 403, { error: 'Your role does not include safety performance reports.' })
+        return
+      }
+      send(response, 200, { reports: store.listMonthlyReports(context.projectIds), workspace: store.getWorkspaceInfo() })
       return
     }
     if (request.method === 'GET' && pathname === '/api/overview') {

@@ -5,7 +5,7 @@ import {
 } from 'lucide-react'
 import { useApp, periodLabels } from '../../lib/app-context'
 import { useTheme } from '../../lib/theme'
-import { getNotifications, markNotificationsRead } from '../../lib/api'
+import { getNotifications, getSettings, markNotificationsRead } from '../../lib/api'
 import { canCreateType, canViewNavItem, navByKey, navItems, quickCreateNavItems } from '../../lib/navigation'
 import type { NotificationRow, PeriodKey } from '../../lib/types'
 import { cn, formatRelative, severityTone, statusTone } from '../../lib/utils'
@@ -61,6 +61,10 @@ export function Topbar({ onOpenSidebar }: { onOpenSidebar: () => void }) {
   const notifications = notificationsQuery.data?.notifications ?? []
   const unread = notifications.filter((item) => !item.read).length
   const visibleNotifications = notifFilter === 'unread' ? notifications.filter((item) => !item.read) : notifications
+  const settingsQuery = useQuery({ queryKey: ['settings', projectId], queryFn: ({ signal }) => getSettings(signal), staleTime: 300_000, retry: 1 })
+  const orgName = settingsQuery.data?.settings.orgName?.trim() || 'SENTRAVA Infra Projects'
+  // One project means one site to control: no portfolio scope to switch to.
+  const singleProject = projects.length === 1
 
   const switchProject = (id: string) => {
     if (id === projectId) return
@@ -99,7 +103,7 @@ export function Topbar({ onOpenSidebar }: { onOpenSidebar: () => void }) {
                 <span className="absolute -bottom-1 -right-1 grid size-3.5 place-items-center rounded-full border border-surface bg-gold-bright text-[#13213A]"><ShieldMark size={8} tone="mono" /></span>
               </span>
               <span className="hidden min-w-0 flex-col sm:flex">
-                <span className="max-w-[160px] truncate text-[9.5px] font-bold uppercase tracking-[0.12em] text-ink-3">SENTRAVA Infra Projects</span>
+                <span className="max-w-[160px] truncate text-[9.5px] font-bold uppercase tracking-[0.12em] text-ink-3">{orgName}</span>
                 <span className="flex items-center gap-1.5 text-[12.5px] font-bold leading-tight text-ink">
                   <span className="max-w-[180px] truncate">{projectId === 'all' ? 'All authorized projects' : activeProject?.name ?? 'Select project'}</span>
                   <ChevronDown size={13} className="text-ink-3 transition-transform group-data-[state=open]:rotate-180" />
@@ -116,7 +120,7 @@ export function Topbar({ onOpenSidebar }: { onOpenSidebar: () => void }) {
               <span className="grid size-9 place-items-center rounded-lg bg-gold-soft text-gold"><ShieldMark size={20} /></span>
               <div className="min-w-0">
                 <div className="truncate text-[10px] font-bold uppercase tracking-[0.12em] text-ink-3">Organization</div>
-                <div className="truncate text-[13px] font-bold text-ink">SENTRAVA Infra Projects</div>
+                <div className="truncate text-[13px] font-bold text-ink">{orgName}</div>
                 <div className="text-[10px] text-ink-3">Enterprise · India · Asia/Kolkata</div>
               </div>
             </div>
@@ -136,14 +140,14 @@ export function Topbar({ onOpenSidebar }: { onOpenSidebar: () => void }) {
                 )
               })}
             </div>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onSelect={() => switchProject('all')} className={cn('items-start py-2', projectId === 'all' && 'bg-gold-soft')}>
+            {!singleProject && <DropdownMenuSeparator />}
+            {!singleProject && <DropdownMenuItem onSelect={() => switchProject('all')} className={cn('items-start py-2', projectId === 'all' && 'bg-gold-soft')}>
               <span className={cn('mt-0.5 grid size-4 shrink-0 place-items-center rounded-full border', projectId === 'all' ? 'border-gold-bright bg-gold-bright text-[#13213A]' : 'border-line')}>{projectId === 'all' && <Check size={10} strokeWidth={3} />}</span>
               <span className="min-w-0 flex-1">
                 <span className="block font-bold text-ink">All authorized projects</span>
                 <span className="block text-[10.5px] text-ink-3">Combined portfolio view · read-only for changes</span>
               </span>
-            </DropdownMenuItem>
+            </DropdownMenuItem>}
             {context && <div className="mt-1.5 flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[10px] text-ink-3"><span className="min-w-0 truncate">Signed in as <span className="font-semibold text-ink-2">{context.name ?? context.actorId}</span>{context.departmentLabel ? ` · ${context.departmentLabel}` : ''}</span><span className="shrink-0 font-mono uppercase">{context.roleLabel ?? context.role.replace('_', ' ')}</span></div>}
           </DropdownMenuContent>
         </DropdownMenu>

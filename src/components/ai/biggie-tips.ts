@@ -97,6 +97,12 @@ export function pageTip(page: PageInfo, stats?: Stats | null): BiggieTip | null 
         text: 'This is your safety overview. Want today’s briefing, or the things that need attention first?',
         actions: [ask('Today’s safety briefing', 'Give me today’s safety briefing', Sparkles), ask('What needs attention?', 'What needs my attention right now on site?', AlertTriangle), notNow],
       }
+    case 'monthly-report':
+      return {
+        ...base, mood: 'talk',
+        text: 'This is the monthly safety report. Want a short summary, or the things to fix first next month?',
+        actions: [ask('Summarise this month', 'Summarise this month’s safety report', Sparkles), ask('What to fix next month', 'Based on the monthly safety report, what should we fix first next month?', AlertTriangle), notNow],
+      }
     case 'command-centre':
       return {
         ...base,
@@ -303,7 +309,7 @@ export function buildTips({ stats, focusLabel }: { stats?: Stats | null; focusLa
         actions: [ask('Check NCRs', 'Which open NCRs are closest to their due date?', Timer), notNow],
       })
     }
-    if (positive(stats.daysSinceLti) && stats.daysSinceLti >= 7) {
+    if (stats.daysSinceLti != null && positive(stats.daysSinceLti) && stats.daysSinceLti >= 7) {
       tips.push({
         id: 'lti-streak', priority: 45, mood: 'talk', title: 'Safety record', pages: ['dashboard', 'analytics'],
         text: `${stats.daysSinceLti} days without a lost-time injury. Shall I add the streak to today’s briefing?`,

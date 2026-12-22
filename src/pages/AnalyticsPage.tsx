@@ -51,7 +51,7 @@ export function AnalyticsPage() {
     safety: [
       { title: `Compliance is ${s.compliance}% (${s.complianceDelta >= 0 ? '+' : ''}${s.complianceDelta} pts)`, body: `Latest month ${latest?.name ?? '—'} scored ${latest?.score ?? '—'}% against the ${s.complianceTarget}% target${previous ? `, compared with ${previous.score}% in ${previous.name}` : ''}.`, tone: s.compliance >= s.complianceTarget ? 'success' : 'warning' },
       { title: `${s.openObservations} open observation${s.openObservations === 1 ? '' : 's'}`, body: `${s.openObservationsOverdue} are past due. ${s.inspectionsCompleted} of ${s.inspectionsTotal} inspections are complete (${s.inspectionRate}%).`, tone: s.openObservationsOverdue > 0 ? 'critical' : 'info' },
-      { title: `${s.daysSinceLti} days without a lost-time injury`, body: `${s.nearMiss} near miss${s.nearMiss === 1 ? '' : 'es'} reported (${nearMissRatio}% of all incidents). Near-miss reporting is a leading indicator of reporting culture.`, tone: 'success' },
+      { title: s.daysSinceLti == null ? 'Lost-time injury streak not recorded' : `${s.daysSinceLti} days without a lost-time injury`, body: `${s.nearMiss} near miss${s.nearMiss === 1 ? '' : 'es'} reported (${nearMissRatio}% of all incidents). Near-miss reporting is a leading indicator of reporting culture.`, tone: 'success' },
     ],
     workforce: [
       { title: `${s.workforceInside} of ${s.totalWorkforce} workers inside site`, body: `Peak attendance in the trend window was ${peakManpower.count} on ${peakManpower.name}.`, tone: 'info' },

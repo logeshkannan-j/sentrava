@@ -1,5 +1,6 @@
 // Local, deterministic Biggie engine. It reasons over real project records — no external model or network call.
 import { registers } from './registers.mjs'
+import { monthName, reportAnswer } from './report-summary.mjs'
 
 const TYPE_LABELS = {
   observation: ['Observations', 'Observations', 'Open'],
@@ -8,6 +9,37 @@ const TYPE_LABELS = {
   incident: ['Incidents', 'Incidents', 'Open'],
   inspection: ['Inspections', 'Inspections', 'Scheduled'],
 }
+
+// Which part of the monthly safety report a question is about. Order matters: the first match wins.
+const REPORT_SECTIONS = [
+  ['next', /\b(fix|focus|improve|priorit\w*|recommend\w*|action plan|next month)\b/i],
+  ['injuries', /first[- ]?aid|injur|near[- ]?(hit|miss)|medical treatment|fatal|disabilit|high[- ]potential|\blti\b|lost[- ]?time/i],
+  ['training', /training|toolbox|\btbt\b|induct/i],
+  ['ncr', /\bncrs?\b|non[- ]?conformance/i],
+  ['score', /\bscore|\brating\b/i],
+  ['workforce', /manpower|man[- ]?hours?|man[- ]?days?|safe man|headcount/i],
+  ['observations', /observation|hazard|unsafe|root cause|violation/i],
+]
+// Live register types that cover the same ground as each report section.
+const SECTION_TYPES = {
+  injuries: ['incident', 'near_miss'], training: ['toolbox_talk', 'training', 'induction'], ncr: ['ncr'], score: [], next: [],
+  workforce: ['worker', 'employee'], observations: ['observation', 'unsafe_act', 'unsafe_condition'],
+}
+const FOCUS_SECTION = { observation: 'observations', unsafe_act: 'observations', unsafe_condition: 'observations', incident: 'injuries', near_miss: 'injuries', ncr: 'ncr', toolbox_talk: 'training', training: 'training', induction: 'training', safety_statistics: 'all', report: 'all' }
+const ABOUT_REPORT = /\bmonth|report|performance|statistic|\bkpis?\b/i
+// Names the monthly report itself, so it wins over a register with a similar name.
+const NAMES_MONTHLY_REPORT = /\bmonth(ly)?\b|safety (performance )?report|\bmonthly\b/i
+
+function reportSectionFor(text) {
+  for (const [section, pattern] of REPORT_SECTIONS) if (pattern.test(text)) return section
+  return ABOUT_REPORT.test(text) ? 'all' : null
+}
+
+const reportActions = () => [
+  { label: 'Open monthly report', action: 'navigate', target: 'monthly-report' },
+  { label: 'Summarise this month', action: 'prompt', prompt: 'Summarise this month’s safety report' },
+  { label: 'What to fix next month', action: 'prompt', prompt: 'Based on the monthly safety report, what should we fix first next month?' },
+]
 
 function containsTamil(text) { return /[\u0B80-\u0BFF]/.test(text) }
 function detectLanguage(message, requested) {
@@ -359,6 +391,17 @@ export function generateAiReply({ message, language = 'auto', dashboard, records
     const reply = proposalReply(text, dashboard, projectName, lang)
     return { ...reply, meta: { language: lang, sources: reply.sources, proposal: reply.proposal, suggestedActions: [{ label: 'Open Permit to Work', action: 'navigate', target: 'permits' }, { label: 'Open Observations', action: 'navigate', target: 'observations' }] } }
   }
+  const report = dashboard?.monthlyReport ?? null
+  if (report && NAMES_MONTHLY_REPORT.test(text) && !/\bdaily\b|\bdlr\b/i.test(text)) {
+    const section = reportSectionFor(text) ?? 'all'
+    const content = reportAnswer(report, { projectName, lang, section, liveRecordCount: 1 })
+    if (content) return { content, meta: { language: lang, sources: [], suggestedActions: reportActions() } }
+  }
+  // A register with no live records yet: the monthly report is the best source on the topic.
+  if (focus && report && FOCUS_SECTION[focus] && !records.some((record) => record.type === focus)) {
+    const content = reportAnswer(report, { projectName, lang, section: FOCUS_SECTION[focus], liveRecordCount: 0 })
+    if (content) return { content, meta: { language: lang, sources: [], focusType: focus, suggestedActions: reportActions() } }
+  }
   if (focus) {
     const scoped = registerFocusReply(focus, { message: text, records, projectName, lang })
     if (scoped) {
@@ -377,6 +420,15 @@ export function generateAiReply({ message, language = 'auto', dashboard, records
       }
     }
   }
+  if (report) {
+    const section = reportSectionFor(text)
+    const live = section && section !== 'all' ? records.filter((record) => SECTION_TYPES[section]?.includes(record.type)).length : 0
+    // Questions about the month or the report, and topics the live registers cannot answer yet.
+    if (section && (ABOUT_REPORT.test(text) || section === 'score' || live === 0)) {
+      const content = reportAnswer(report, { projectName, lang, section, liveRecordCount: live })
+      if (content) return { content, meta: { language: lang, sources: [], suggestedActions: reportActions() } }
+    }
+  }
   let topic = 'briefing'
   if (/permit|ptw|hot work|confined space|approval/i.test(lower)) topic = 'permits'
   else if (/worker|workforce|manpower|gate|inside|attendance|visitor|contractor/i.test(lower)) topic = 'workforce'
@@ -386,7 +438,10 @@ export function generateAiReply({ message, language = 'auto', dashboard, records
   else if (/equipment|crane|certificate|inspection|certif/i.test(lower)) topic = 'equipment'
   else if (/audit|inspection/i.test(lower)) topic = 'audit'
   let reply
-  if (topic === 'briefing') reply = briefing(dashboard, records, projectName, lang)
+  if (topic === 'briefing' && report && records.length === 0) {
+    // Nothing in the live registers yet: brief from the monthly report instead of a page of zeros.
+    reply = { content: reportAnswer(report, { projectName, lang, section: 'all' }), sources: [] }
+  } else if (topic === 'briefing') reply = briefing(dashboard, records, projectName, lang)
   else reply = focusReply(topic, dashboard, records, lang)
   if (/^(hi|hello|hey|vanakkam|வணக்கம்)\b/i.test(lower) && text.length < 20) {
     reply = {
@@ -394,13 +449,15 @@ export function generateAiReply({ message, language = 'auto', dashboard, records
         ? `வணக்கம்! நான் Biggie. ${projectName} பற்றி அனுமதிகள், பணியாளர்கள், கவனிப்புகள், NCR, சம்பவங்கள் அல்லது பாதுகாப்பு இணக்கத்தைப் பற்றி கேட்கலாம். "இன்றைய சுருக்கத்தை கொடு" என்று முயற்சிக்கவும்.`
         : lang === 'tanglish'
           ? `Vanakkam! Naan Biggie. ${projectName} permits, workforce, observations, NCR, incidents, safety compliance pathi kekkalaam. "Today briefing" try pannunga.`
-          : `Hello — I'm Biggie, working from the live records of ${projectName}. Ask me about permits, workforce, observations, NCRs, incidents or compliance, or say "Give me today's briefing".`,
-      sources: [], suggestedActions: ['briefing', 'permits', 'workforce'].map((t) => ({ label: t === 'briefing' ? 'Today’s briefing' : t === 'permits' ? 'Permit status' : 'Workforce on site', action: 'prompt', prompt: t === 'briefing' ? 'Give me today’s safety briefing' : t === 'permits' ? 'Show permit status' : 'Who is on site?' })),
+          : report
+            ? `Hello — I'm Biggie, working from the live records and the ${monthName(report.month)} monthly safety report of ${projectName}. Ask me about manpower, observations, injuries, training, NCRs or the site score, or say "Summarise this month's safety report".`
+            : `Hello — I'm Biggie, working from the live records of ${projectName}. Ask me about permits, workforce, observations, NCRs, incidents or compliance, or say "Give me today's briefing".`,
+      sources: [], suggestedActions: report ? reportActions() : ['briefing', 'permits', 'workforce'].map((t) => ({ label: t === 'briefing' ? 'Today’s briefing' : t === 'permits' ? 'Permit status' : 'Workforce on site', action: 'prompt', prompt: t === 'briefing' ? 'Give me today’s safety briefing' : t === 'permits' ? 'Show permit status' : 'Who is on site?' })),
     }
   } else {
     const routeByTopic = { permits: 'permits', workforce: 'gate-dashboard', incidents: 'incidents', observations: 'observations', ppe: 'ppe', equipment: 'equipment', audit: 'audits', briefing: 'dashboard' }
     const labels = { permits: 'Open Permit to Work', workforce: 'Open Gate Dashboard', incidents: 'Open Incidents', observations: 'Open Observations', ppe: 'Open PPE', equipment: 'Open Equipment', audit: 'Open Audits', briefing: 'Open Global Dashboard' }
-    reply.suggestedActions = [
+    reply.suggestedActions = topic === 'briefing' && report ? reportActions() : [
       { label: labels[topic], action: 'navigate', target: routeByTopic[topic] },
       { label: 'Today’s briefing', action: 'prompt', prompt: 'Give me today’s safety briefing' },
       { label: 'Draft a permit', action: 'prompt', prompt: 'Draft a permit for hot work at Deck 4' },

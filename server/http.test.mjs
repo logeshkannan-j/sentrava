@@ -31,7 +31,7 @@ async function startServer(name, env = {}) {
   const child = spawn(process.execPath, [resolve(root, 'server/index.mjs')], {
     cwd: root,
     // AI and tunnel settings from the developer's shell must not leak into tests unless a test sets them.
-    env: { ...process.env, OLLAMA_MODEL: '', AGENT_PROVIDER: '', WHATSAPP_AGENT: '', WHATSAPP_WEBHOOK_PORT: '', HOST: '', SENTRAVA_SERVE_APP: '', SENTRAVA_DEMO_SIGN_IN: '', ...env, SENTRAVA_DB_PATH: join(tempDir, `${name}.sqlite`), WHATSAPP_TUNNEL_INFO: join(tempDir, `${name}-tunnel.json`), API_PORT: String(port) },
+    env: { ...process.env, OLLAMA_MODEL: '', AGENT_PROVIDER: '', WHATSAPP_AGENT: '', WHATSAPP_WEBHOOK_PORT: '', HOST: '', SENTRAVA_SERVE_APP: '', SENTRAVA_DEMO_SIGN_IN: '', SENTRAVA_WORKSPACE_FILE: 'none', ...env, SENTRAVA_DB_PATH: join(tempDir, `${name}.sqlite`), WHATSAPP_TUNNEL_INFO: join(tempDir, `${name}-tunnel.json`), API_PORT: String(port) },
     stdio: ['ignore', 'pipe', 'pipe'],
   })
   let output = ''

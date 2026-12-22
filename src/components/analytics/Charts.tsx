@@ -211,7 +211,7 @@ export function IncidentCompositionChart({ stats, height = 220 }: { stats: Dashb
             <span className="font-mono text-[11.5px] font-bold text-ink">{item.value}</span>
           </div>
         ))}
-        <div className="mt-2 flex items-center gap-1.5 rounded-lg border border-success/20 bg-success-soft px-2.5 py-1.5 text-[10.5px] font-bold text-success"><CheckCircle2 size={12} />{stats.daysSinceLti} days without lost-time injury</div>
+        {stats.daysSinceLti != null && <div className="mt-2 flex items-center gap-1.5 rounded-lg border border-success/20 bg-success-soft px-2.5 py-1.5 text-[10.5px] font-bold text-success"><CheckCircle2 size={12} />{stats.daysSinceLti} days without lost-time injury</div>}
       </div>
     </div>
   )
@@ -232,7 +232,7 @@ export function ProjectProgressChart({ projects, height = 220 }: { projects: Pro
             </div>
             <div className="flex shrink-0 items-center gap-2">
               <Badge tone={statusTone(project.status)}>{project.status}</Badge>
-              <span className="font-display text-[15px] font-semibold text-ink">{project.progress ?? 0}%</span>
+              <span className="font-display text-[15px] font-semibold text-ink">{typeof project.progress === 'number' ? `${project.progress}%` : '—'}</span>
             </div>
           </div>
           <ProgressBar value={project.progress ?? 0} tone="gold" className="mt-2" />

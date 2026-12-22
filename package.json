@@ -13,7 +13,7 @@
     "build": "tsc -b && vite build && node scripts/precompress.mjs",
     "start": "node --env-file-if-exists=.env server/index.mjs --serve-app",
     "lint": "oxlint",
-    "test:api": "node --test server/store.test.mjs server/http.test.mjs server/agent.test.mjs server/meta-webhook.test.mjs server/static.test.mjs",
+    "test:api": "node --test server/store.test.mjs server/http.test.mjs server/agent.test.mjs server/meta-webhook.test.mjs server/static.test.mjs server/workspace.test.mjs server/report-summary.test.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

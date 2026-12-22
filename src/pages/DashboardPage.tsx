@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import {
-  Activity, AlertTriangle, ArrowRight, ArrowUpRight, Bookmark, CheckCircle2, ClipboardCheck, Clock3, Eye, FileWarning, GripVertical, HardHat, History,
+  Activity, AlertTriangle, ArrowRight, ArrowUpRight, Bookmark, CalendarCheck, CheckCircle2, ClipboardCheck, Clock3, Eye, FileWarning, GripVertical, HardHat, History,
   LayoutGrid, Maximize2, Minimize2, MoveDown, MoveUp, RefreshCw, RotateCcw, Save, ScanLine, Settings2, ShieldCheck, Sparkles, Trash2, TrendingUp, Users, X,
 } from 'lucide-react'
 import { useMemo, useRef, useState, type ReactNode } from 'react'
@@ -21,8 +21,11 @@ import { useToast } from '../components/ui/toast'
 import {
   ContractorPerformanceList, CorrectiveActionsDonut, IncidentCompositionChart, ManpowerChart, PermitActivityChart, RiskDonut, SafetyTrendChart,
 } from '../components/analytics/Charts'
+import { CauseCard, HazardCard, ManpowerCard, ReportKpiRow, ScoreCard, StaffCard, TrainingCard } from '../components/analytics/MonthlyReportParts'
+import { closedPercent, formatCount, latestScore, longMonth, reportHas, reportHeadline, shortMonth } from '../components/analytics/report-format'
 
-type WidgetId = 'safety-trend' | 'manpower' | 'risk-distribution' | 'permit-activity' | 'contractor-performance' | 'corrective-actions' | 'incident-composition' | 'alerts' | 'approvals' | 'activity-feed' | 'lookahead'
+type ReportWidgetId = 'report-manpower' | 'report-score' | 'report-training' | 'report-hazards' | 'report-staff' | 'report-causes'
+type WidgetId = 'safety-trend' | 'manpower' | 'risk-distribution' | 'permit-activity' | 'contractor-performance' | 'corrective-actions' | 'incident-composition' | 'alerts' | 'approvals' | 'activity-feed' | 'lookahead' | ReportWidgetId
 type Domain = 'all' | 'safety' | 'workforce' | 'permits' | 'actions'
 interface LayoutItem { id: WidgetId; span: 1 | 2; hidden: boolean }
 interface SavedLayout { name: string; layout: LayoutItem[] }
@@ -41,6 +44,25 @@ const defaultLayout: LayoutItem[] = [
   { id: 'lookahead', span: 1, hidden: false },
 ]
 
+/** Layout when the scope has a monthly safety report: the report's charts first, then live register queues. */
+const reportLayout: LayoutItem[] = [
+  { id: 'report-manpower', span: 1, hidden: false },
+  { id: 'report-score', span: 1, hidden: false },
+  { id: 'report-hazards', span: 1, hidden: false },
+  { id: 'report-staff', span: 1, hidden: false },
+  { id: 'report-training', span: 2, hidden: false },
+  { id: 'report-causes', span: 1, hidden: false },
+  { id: 'alerts', span: 1, hidden: false },
+  { id: 'approvals', span: 1, hidden: false },
+  { id: 'activity-feed', span: 1, hidden: false },
+]
+
+const reportWidgetHas: Record<ReportWidgetId, (report: NonNullable<DashboardData['monthlyReport']>) => boolean> = {
+  'report-manpower': reportHas.manpower, 'report-score': reportHas.score, 'report-training': reportHas.training,
+  'report-hazards': reportHas.hazards, 'report-staff': reportHas.staff, 'report-causes': reportHas.causes,
+}
+const isReportWidget = (id: WidgetId): id is ReportWidgetId => id.startsWith('report-')
+
 const widgetMeta: Record<WidgetId, { title: string; domain: Domain | 'ops'; chart: boolean }> = {
   'safety-trend': { title: 'Safety score trend', domain: 'safety', chart: true },
   manpower: { title: 'Manpower attendance', domain: 'workforce', chart: true },
@@ -53,6 +75,12 @@ const widgetMeta: Record<WidgetId, { title: string; domain: Domain | 'ops'; char
   approvals: { title: 'Approvals & pending actions', domain: 'ops', chart: false },
   'activity-feed': { title: 'Recent activity', domain: 'ops', chart: false },
   lookahead: { title: 'Look-ahead', domain: 'ops', chart: false },
+  'report-manpower': { title: 'Average manpower', domain: 'workforce', chart: true },
+  'report-score': { title: 'Site safety score', domain: 'safety', chart: true },
+  'report-training': { title: 'Training and toolbox talks', domain: 'workforce', chart: true },
+  'report-hazards': { title: 'Observations by hazard', domain: 'safety', chart: true },
+  'report-staff': { title: 'Observations by staff', domain: 'actions', chart: true },
+  'report-causes': { title: 'Root causes', domain: 'actions', chart: true },
 }
 
 const domainOptions: Array<{ value: Domain; label: string }> = [
@@ -63,10 +91,10 @@ const domainOptions: Array<{ value: Domain; label: string }> = [
   { value: 'actions', label: 'Corrective actions' },
 ]
 
-function normalizeLayout(saved: LayoutItem[]): LayoutItem[] {
+function normalizeLayout(saved: LayoutItem[], defaults: LayoutItem[] = defaultLayout): LayoutItem[] {
   const known = new Map(saved.filter((item) => item && widgetMeta[item.id]).map((item) => [item.id, item]))
-  const merged = defaultLayout.map((item) => ({ ...item, ...(known.get(item.id) ?? {}) }))
-  const extras = saved.filter((item) => item && widgetMeta[item.id] && !defaultLayout.some((entry) => entry.id === item.id))
+  const merged = defaults.map((item) => ({ ...item, ...(known.get(item.id) ?? {}) }))
+  const extras = saved.filter((item) => item && widgetMeta[item.id] && !defaults.some((entry) => entry.id === item.id))
   return [...merged.filter((item) => (saved.length ? saved.some((entry) => entry.id === item.id) : true)), ...extras].sort((a, b) => {
     const ai = saved.findIndex((entry) => entry.id === a.id)
     const bi = saved.findIndex((entry) => entry.id === b.id)
@@ -81,14 +109,20 @@ export function DashboardPage() {
   const d = dashboardQuery.data
   const [domain, setDomain] = useState<Domain>('all')
   const [editMode, setEditMode] = useState(false)
-  const [storedLayout, setStoredLayout] = useLocalStorageState<LayoutItem[]>('sentrava.dashboard.layout.v2', defaultLayout)
+  const [recordLayout, setRecordLayout] = useLocalStorageState<LayoutItem[]>('sentrava.dashboard.layout.v2', defaultLayout)
+  const [monthlyLayout, setMonthlyLayout] = useLocalStorageState<LayoutItem[]>('sentrava.dashboard.report-layout.v1', reportLayout)
+  // With a monthly report the dashboard leads with the report's figures; its layout is kept separately.
+  const reportMode = Boolean(dashboardQuery.data?.monthlyReport)
+  const activeDefaults = reportMode ? reportLayout : defaultLayout
+  const storedLayout = reportMode ? monthlyLayout : recordLayout
+  const setStoredLayout = reportMode ? setMonthlyLayout : setRecordLayout
   const [savedLayouts, setSavedLayouts] = useLocalStorageState<SavedLayout[]>('sentrava.dashboard.layouts.v2', [])
   const [saveOpen, setSaveOpen] = useState(false)
   const [layoutName, setLayoutName] = useState('')
   const [dragId, setDragId] = useState<WidgetId | null>(null)
   const [overId, setOverId] = useState<WidgetId | null>(null)
   const dragRef = useRef<WidgetId | null>(null)
-  const layout = useMemo(() => normalizeLayout(storedLayout), [storedLayout])
+  const layout = useMemo(() => normalizeLayout(storedLayout, activeDefaults), [storedLayout, activeDefaults])
   const activeProject = projects.find((project) => project.id === projectId)
 
   if (dashboardQuery.isLoading) return <DashboardSkeleton />
@@ -101,24 +135,33 @@ export function DashboardPage() {
   }
 
   const s = d.stats
+  const report = d.monthlyReport ?? null
+  const reportObs = report?.data.observations?.month
+  const reportScore = report ? latestScore(report.data) : null
   const scopeLabel = projectId === 'all' ? `All authorized projects (${d.projects.length})` : activeProject?.name ?? d.projects[0]?.name ?? 'Active project'
   const sparkCounts = d.manpower.map((point) => point.count)
+  const ringValue = reportObs ? closedPercent(reportObs.closed, reportObs.total) : s.compliance
   const ppeRequestCreate = navByKey['purchase-request']?.create
   const canRaisePpeRequest = Boolean(ppeRequestCreate) && canCreateType('purchase_request', context)
 
+  // Report widgets only render when this scope's report has the data behind them.
+  const available = (id: WidgetId) => !isReportWidget(id) || Boolean(report && reportWidgetHas[id](report))
   const chartVisible = (id: WidgetId) => {
     const meta = widgetMeta[id]
     if (!meta.chart || domain === 'all') return true
     return meta.domain === domain
   }
-  const visibleItems = layout.filter((item) => !item.hidden && chartVisible(item.id))
+  const presentDomains = new Set(layout.filter((item) => available(item.id) && widgetMeta[item.id].chart).map((item) => widgetMeta[item.id].domain))
+  const shownDomainOptions = domainOptions.filter((option) => option.value === 'all' || presentDomains.has(option.value))
+  const liveViews = layout.filter((item) => !item.hidden && available(item.id) && widgetMeta[item.id].chart).length
+  const visibleItems = layout.filter((item) => !item.hidden && available(item.id) && chartVisible(item.id))
   const hiddenItems = layout.filter((item) => item.hidden)
   const filteredOutItems = layout.filter((item) => !item.hidden && !chartVisible(item.id))
 
-  const updateLayout = (updater: (current: LayoutItem[]) => LayoutItem[]) => setStoredLayout((current) => updater(normalizeLayout(current)))
+  const updateLayout = (updater: (current: LayoutItem[]) => LayoutItem[]) => setStoredLayout((current) => updater(normalizeLayout(current, activeDefaults)))
   const moveWidget = (id: WidgetId, direction: -1 | 1) => {
     updateLayout((current) => {
-      const list = normalizeLayout(current)
+      const list = normalizeLayout(current, activeDefaults)
       const visible = list.filter((item) => !item.hidden)
       const visibleIndex = visible.findIndex((item) => item.id === id)
       const target = visible[visibleIndex + direction]
@@ -133,7 +176,7 @@ export function DashboardPage() {
   const reorderBefore = (source: WidgetId, target: WidgetId) => {
     if (source === target) return
     updateLayout((current) => {
-      const list = [...normalizeLayout(current)]
+      const list = [...normalizeLayout(current, activeDefaults)]
       const from = list.findIndex((item) => item.id === source)
       const to = list.findIndex((item) => item.id === target)
       if (from < 0 || to < 0) return current
@@ -198,7 +241,7 @@ export function DashboardPage() {
         )
       case 'incident-composition':
         return (
-          <ChartCard title="Incident composition" subtitle="Near miss, lost-time and other incident categories" action={<Badge tone={s.lostTime > 0 ? 'critical' : 'success'}>{s.daysSinceLti} days no LTI</Badge>} bodyClassName="pt-3">
+          <ChartCard title="Incident composition" subtitle="Near miss, lost-time and other incident categories" action={<Badge tone={s.lostTime > 0 ? 'critical' : 'success'}>{s.daysSinceLti == null ? `${s.incidents} recorded` : `${s.daysSinceLti} days no LTI`}</Badge>} bodyClassName="pt-3">
             <IncidentCompositionChart stats={s} height={228} />
           </ChartCard>
         )
@@ -278,6 +321,18 @@ export function DashboardPage() {
         )
       case 'lookahead':
         return <LookaheadWidget d={d} onOpen={(record) => openRecord({ id: record.id, type: record.type, module: record.module })} />
+      case 'report-manpower':
+        return report ? <ManpowerCard report={report} /> : null
+      case 'report-score':
+        return report ? <ScoreCard report={report} /> : null
+      case 'report-training':
+        return report ? <TrainingCard report={report} /> : null
+      case 'report-hazards':
+        return report ? <HazardCard report={report} limit={8} /> : null
+      case 'report-staff':
+        return report ? <StaffCard report={report} /> : null
+      case 'report-causes':
+        return report ? <CauseCard report={report} /> : null
       default:
         return null
     }
@@ -294,11 +349,13 @@ export function DashboardPage() {
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2 text-[10px] font-extrabold uppercase tracking-[0.2em] text-gold">
               <span className="h-px w-6 bg-gold-bright/70" />{new Intl.DateTimeFormat('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(new Date())}
-              <span className="rounded-full border border-line bg-surface/70 px-2 py-0.5 tracking-[0.12em] text-ink-2 backdrop-blur">{d.dataset === 'sample' ? 'Seeded workspace dataset' : 'Live workspace'}</span>
+              <span className="rounded-full border border-line bg-surface/70 px-2 py-0.5 tracking-[0.12em] text-ink-2 backdrop-blur">{report ? `Monthly safety report · ${longMonth(report.month)}` : d.dataset === 'sample' ? 'Seeded workspace dataset' : 'Live workspace'}</span>
             </div>
             <h1 className="mt-3 font-display text-[28px] font-semibold leading-[1.08] tracking-[-0.035em] text-ink sm:text-[36px]">{greetingFor()}, {context?.authMode === 'session' ? (context.name?.trim().split(/\s+/)[0] || 'there') : 'there'}.</h1>
             <p className="mt-2.5 max-w-2xl text-[12.5px] leading-relaxed text-ink-2 sm:text-[13.5px]">
-              {scopeLabel} is at <span className="font-bold text-gold">{s.compliance}% safety compliance</span> against a {s.complianceTarget}% target, with {s.workforceInside} of {s.totalWorkforce} workers inside, {s.activePermits} active permits and {d.alerts.length} item{d.alerts.length === 1 ? '' : 's'} needing attention.
+              {report ? reportHeadline(report, scopeLabel) : (
+                <>{scopeLabel} is at <span className="font-bold text-gold">{s.compliance}% safety compliance</span> against a {s.complianceTarget}% target, with {s.workforceInside} of {s.totalWorkforce} workers inside, {s.activePermits} active permits and {d.alerts.length} item{d.alerts.length === 1 ? '' : 's'} needing attention.</>
+              )}
             </p>
             <div className="mt-5 flex flex-wrap items-center gap-2">
               <Button variant="primary" size="sm" icon={<Sparkles size={14} />} onClick={() => openAI('Give me today’s safety briefing')}>Ask Biggie for today’s briefing</Button>
@@ -306,27 +363,36 @@ export function DashboardPage() {
                 <Button variant="secondary" size="sm" icon={<HardHat size={14} className="text-gold" />} onClick={() => openQuickCreate(ppeRequestCreate)}>Raise PPE / material request</Button>
               )}
               {context?.canUseGate && <button type="button" onClick={() => navigate('worker-entry')} className="inline-flex h-8 items-center gap-2 rounded-[0.6rem] border border-line bg-surface/70 px-3 text-[12px] font-semibold text-ink backdrop-blur transition-colors hover:border-gold-bright/50 hover:bg-surface"><ScanLine size={14} className="text-gold" />Open gate terminal</button>}
-              <button type="button" onClick={() => navigate('project-overview')} className="inline-flex h-8 items-center gap-2 rounded-[0.6rem] border border-line bg-surface/70 px-3 text-[12px] font-semibold text-ink backdrop-blur transition-colors hover:border-gold-bright/50 hover:bg-surface"><LayoutGrid size={14} className="text-gold" />Site map</button>
+              {report && <button type="button" onClick={() => navigate('monthly-report')} className="inline-flex h-8 items-center gap-2 rounded-[0.6rem] border border-line bg-surface/70 px-3 text-[12px] font-semibold text-ink backdrop-blur transition-colors hover:border-gold-bright/50 hover:bg-surface"><CalendarCheck size={14} className="text-gold" />Open monthly report</button>}
+              {!d.workspace && <button type="button" onClick={() => navigate('project-overview')} className="inline-flex h-8 items-center gap-2 rounded-[0.6rem] border border-line bg-surface/70 px-3 text-[12px] font-semibold text-ink backdrop-blur transition-colors hover:border-gold-bright/50 hover:bg-surface"><LayoutGrid size={14} className="text-gold" />Site map</button>}
             </div>
           </div>
           <div className="flex shrink-0 flex-wrap items-center gap-4 sm:gap-6">
             <div className="relative grid size-[132px] shrink-0 place-items-center rounded-full bg-surface/60 shadow-[var(--shadow-card)] backdrop-blur">
               <svg viewBox="0 0 128 128" className="absolute inset-0 size-full -rotate-90" aria-hidden="true">
                 <circle cx="64" cy="64" r="52" fill="none" stroke="var(--border)" strokeWidth="10" />
-                <circle cx="64" cy="64" r="52" fill="none" stroke="var(--gold-bright)" strokeWidth="10" strokeLinecap="round" strokeDasharray={2 * Math.PI * 52} strokeDashoffset={2 * Math.PI * 52 * (1 - Math.min(100, s.compliance) / 100)} />
+                <circle cx="64" cy="64" r="52" fill="none" stroke="var(--gold-bright)" strokeWidth="10" strokeLinecap="round" strokeDasharray={2 * Math.PI * 52} strokeDashoffset={2 * Math.PI * 52 * (1 - Math.min(100, ringValue) / 100)} />
               </svg>
               <div className="text-center">
-                <div className="font-display text-[30px] font-semibold leading-none tracking-tight text-ink">{s.compliance}%</div>
-                <div className="mt-1 text-[9px] font-extrabold uppercase tracking-[0.16em] text-ink-3">Compliance</div>
-                <div className={cn('mt-1.5 inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[9.5px] font-extrabold', s.complianceDelta >= 0 ? 'bg-success-soft text-success' : 'bg-critical-soft text-critical')}>{s.complianceDelta >= 0 ? '▲' : '▼'} {Math.abs(s.complianceDelta)} pts</div>
+                <div className="font-display text-[30px] font-semibold leading-none tracking-tight text-ink">{ringValue}%</div>
+                <div className="mt-1 text-[9px] font-extrabold uppercase tracking-[0.16em] text-ink-3">{reportObs ? 'Closed' : 'Compliance'}</div>
+                {reportObs ? (
+                  reportScore && <div className="mt-1.5 inline-flex items-center gap-0.5 rounded-md bg-surface-3 px-1.5 py-0.5 text-[9.5px] font-extrabold text-ink-2">Score {reportScore.score} · {shortMonth(reportScore.month)}</div>
+                ) : (
+                  <div className={cn('mt-1.5 inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[9.5px] font-extrabold', s.complianceDelta >= 0 ? 'bg-success-soft text-success' : 'bg-critical-soft text-critical')}>{s.complianceDelta >= 0 ? '▲' : '▼'} {Math.abs(s.complianceDelta)} pts</div>
+                )}
               </div>
             </div>
             <div className="grid min-w-[170px] gap-2.5">
-              {[
+              {(report ? [
+                { label: 'Average manpower', value: formatCount(report.data.averageManpower), icon: Users, tone: 'text-info' },
+                { label: 'Open observations', value: formatCount(reportObs?.open), icon: Eye, tone: 'text-warning' },
+                { label: 'Safe man-hours', value: formatCount(report.data.statistics?.safeManHours?.month), icon: ShieldCheck, tone: 'text-success' },
+              ] : [
                 { label: 'Inside site now', value: `${d.gateSummary.inside} / ${s.totalWorkforce}`, icon: Users, tone: 'text-info' },
                 { label: 'Alerts flagged', value: String(d.alerts.length), icon: AlertTriangle, tone: 'text-warning' },
                 { label: 'Approval queue', value: String(d.approvals.length), icon: ClipboardCheck, tone: 'text-success' },
-              ].map((item) => {
+              ]).map((item) => {
                 const Icon = item.icon
                 return (
                   <div key={item.label} className="flex items-center gap-3 rounded-xl border border-line bg-surface/70 px-3 py-2 backdrop-blur">
@@ -340,24 +406,26 @@ export function DashboardPage() {
         </div>
       </section>
 
-      {/* 8 KPI cards */}
+      {/* 8 KPI cards: the report's figures when there is a monthly report */}
+      {report ? <ReportKpiRow report={report} /> : (
       <section aria-label="Key performance indicators" className="grid gap-3.5 sm:grid-cols-2 xl:grid-cols-4">
         <KpiCard label="Safety compliance" value={s.compliance} decimals={1} suffix="%" icon={<ShieldCheck size={17} />} tone="gold" progress={s.compliance} progressTone={s.compliance >= s.complianceTarget ? 'success' : 'gold'} trend={{ value: s.complianceDelta, label: 'pts' }} hint={`Target ${s.complianceTarget}%`} />
         <KpiCard label="Workforce inside site" value={s.workforceInside} suffix={`/ ${s.totalWorkforce}`} icon={<Users size={17} />} tone="info" progress={s.totalWorkforce ? Math.round((s.workforceInside / s.totalWorkforce) * 100) : 0} hint="Inside site now" sparkline={sparkCounts} />
         <KpiCard label="Active permits" value={s.activePermits} icon={<ShieldCheck size={17} />} tone="success" hint={`${s.pendingPermitApprovals} pending · ${s.expiringPermits} expiring`} />
         <KpiCard label="Open observations" value={s.openObservations} icon={<Eye size={17} />} tone="warning" hint={`${s.openObservationsOverdue} overdue for closure`} />
         <KpiCard label="Open NCRs" value={s.openNcr} icon={<FileWarning size={17} />} tone="critical" hint={`${s.pendingNcr} in progress · ${s.closedNcr} closed`} />
-        <KpiCard label="Incidents recorded" value={s.incidents} icon={<AlertTriangle size={17} />} tone="violet" hint={`${s.nearMiss} near miss · ${s.daysSinceLti} days no LTI`} />
+        <KpiCard label="Incidents recorded" value={s.incidents} icon={<AlertTriangle size={17} />} tone="violet" hint={s.daysSinceLti == null ? `${s.nearMiss} near miss` : `${s.nearMiss} near miss · ${s.daysSinceLti} days no LTI`} />
         <KpiCard label="Inspection completion" value={s.inspectionRate} suffix="%" icon={<ClipboardCheck size={17} />} tone="info" progress={s.inspectionRate} progressTone={s.inspectionRate >= 80 ? 'success' : 'warning'} hint={`${s.inspectionsCompleted} of ${s.inspectionsTotal} completed`} />
         <KpiCard label="Pending approvals" value={s.pendingApprovals} icon={<Clock3 size={17} />} tone="warning" hint={`${s.pendingVisitors} visitor passes pending`} />
       </section>
+      )}
 
       {/* Dashboard toolbar */}
       <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
         <div className="flex flex-wrap items-center gap-2">
           <span className="hidden text-[10px] font-extrabold uppercase tracking-[0.15em] text-ink-3 sm:inline">Analytics views</span>
-          <SegmentedControl options={domainOptions} value={domain} onChange={setDomain} className="flex-wrap" />
-          <span className="rounded-full border border-line bg-surface-2 px-2.5 py-1 text-[10.5px] font-semibold text-ink-2">7 live views</span>
+          <SegmentedControl options={shownDomainOptions} value={domain} onChange={setDomain} className="flex-wrap" />
+          <span className="rounded-full border border-line bg-surface-2 px-2.5 py-1 text-[10.5px] font-semibold text-ink-2">{liveViews} {report ? 'report' : 'live'} view{liveViews === 1 ? '' : 's'}</span>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
           <DropdownMenu>
@@ -369,13 +437,13 @@ export function DashboardPage() {
               {savedLayouts.length === 0 && <div className="px-2.5 py-2 text-[11px] leading-relaxed text-ink-3">No saved layouts yet. Rearrange widgets in Customize mode and save the arrangement here.</div>}
               {savedLayouts.map((entry, index) => (
                 <div key={entry.name} className="flex items-center gap-1 pr-1">
-                  <DropdownMenuItem onSelect={() => applyLayout(normalizeLayout(entry.layout))} className="flex-1"><LayoutGrid size={13} className="text-gold" /><span className="truncate">{entry.name}</span></DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => applyLayout(normalizeLayout(entry.layout, activeDefaults))} className="flex-1"><LayoutGrid size={13} className="text-gold" /><span className="truncate">{entry.name}</span></DropdownMenuItem>
                   <button type="button" onClick={() => { setSavedLayouts((current) => current.filter((_, i) => i !== index)); toast.toast({ title: `Layout “${entry.name}” deleted`, variant: 'info' }) }} className="grid size-7 shrink-0 place-items-center rounded-md text-ink-3 hover:bg-critical-soft hover:text-critical" aria-label={`Delete layout ${entry.name}`}><Trash2 size={12} /></button>
                 </div>
               ))}
               <DropdownMenuSeparator />
               <DropdownMenuItem onSelect={() => { setLayoutName(''); setSaveOpen(true) }}><Save size={13} />Save current layout as…</DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => { applyLayout(defaultLayout, true); toast.toast({ title: 'Dashboard reset to default layout', variant: 'info' }) }}><RotateCcw size={13} />Reset to default</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => { applyLayout(activeDefaults, true); toast.toast({ title: 'Dashboard reset to default layout', variant: 'info' }) }}><RotateCcw size={13} />Reset to default</DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
           <IconButton label="Refresh dashboard" onClick={() => { void dashboardQuery.refetch() }} className="border border-line bg-surface"><RefreshCw size={14} className={cn(dashboardQuery.isFetching && 'animate-spin')} /></IconButton>
@@ -393,7 +461,7 @@ export function DashboardPage() {
 
       {/* Widget grid */}
       {visibleItems.length === 0 && filteredOutItems.length === 0 && hiddenItems.length === 0 ? (
-        <div className="surface p-8"><EmptyState icon={<LayoutGrid size={22} />} title="All widgets are hidden" description="Turn on Customize dashboard and restore the widgets you want to see." action={<Button variant="primary" size="sm" icon={<RotateCcw size={13} />} onClick={() => applyLayout(defaultLayout)}>Reset layout</Button>} /></div>
+        <div className="surface p-8"><EmptyState icon={<LayoutGrid size={22} />} title="All widgets are hidden" description="Turn on Customize dashboard and restore the widgets you want to see." action={<Button variant="primary" size="sm" icon={<RotateCcw size={13} />} onClick={() => applyLayout(activeDefaults)}>Reset layout</Button>} /></div>
       ) : (
         <section aria-label="Dashboard widgets" className="grid grid-cols-1 gap-4 xl:grid-cols-2">
           {visibleItems.map((item) => {

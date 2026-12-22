@@ -15,6 +15,7 @@ dist-ssr
 data/*.sqlite
 data/*.sqlite-shm
 data/*.sqlite-wal
+data/backups/
 
 # Editor directories and files
 .vscode/*
@@ -29,3 +30,6 @@ data/*.sqlite-wal
 
 # Runtime file written while the WhatsApp tunnel is running
 data/whatsapp-tunnel.json
+
+# Workspace files hold company projects and safety reports: never commit them
+data/workspace*.json

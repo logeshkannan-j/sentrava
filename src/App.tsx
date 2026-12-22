@@ -2,7 +2,7 @@ import { Component, useCallback, useEffect, useMemo, useRef, useState, type Erro
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, RefreshCw } from 'lucide-react'
 import { AppContext, type AppContextValue, type PendingPrompt } from './lib/app-context'
-import { authLogout, authMe, getActiveProjectId, getContext, setActiveProjectId, setSessionToken, setUnauthorizedHandler } from './lib/api'
+import { ApiError, authLogout, authMe, getActiveProjectId, getContext, setActiveProjectId, setSessionToken, setUnauthorizedHandler } from './lib/api'
 import { useLocalStorageState } from './lib/hooks'
 import { canCreateType, canViewNavItem, getNav, navByKey, quickCreateNavItems, type NavCreateConfig, type NavItem } from './lib/navigation'
 import { registerDefinition } from './lib/registers'
@@ -47,6 +47,7 @@ import { SecurityTeamPage } from './pages/SecurityTeamPage'
 import { IdCardControlPage } from './pages/IdCardControlPage'
 import { LegalDocumentsPage } from './pages/LegalDocumentsPage'
 import { InductionDocumentsPage } from './pages/InductionDocumentsPage'
+import { MonthlyReportPage } from './pages/MonthlyReportPage'
 import { downloadSectionForNavKey } from './lib/downloads'
 import { LoginPage } from './pages/LoginPage'
 
@@ -132,7 +133,17 @@ export default function App({ onReady }: { onReady?: () => void }) {
 
   const contextQuery = useQuery({
     queryKey: ['context'],
-    queryFn: ({ signal }) => getContext(signal),
+    queryFn: async ({ signal }) => {
+      try {
+        return await getContext(signal)
+      } catch (error) {
+        // The remembered project may no longer exist (for example after a workspace replaced the sample
+        // projects). Ask again for every permitted project; the effect below then picks a valid one.
+        if (!(error instanceof ApiError) || error.status !== 403 || getActiveProjectId() === 'all') throw error
+        setActiveProjectId('all')
+        return getContext(signal)
+      }
+    },
     enabled: Boolean(auth) && !needsLogin,
     staleTime: 60000,
     retry: 1,
@@ -173,10 +184,11 @@ export default function App({ onReady }: { onReady?: () => void }) {
   }, [authMeQuery.isLoading, auth, showLogin, contextQuery.isLoading, onReady])
 
   // Make sure the stored project scope is still authorised; fall back to the first project.
+  // With a single project there is no portfolio view: that project is always the active one.
   useEffect(() => {
     if (!context) return
     const ids = context.projects.map((project) => project.id)
-    if (projectId === 'all' || ids.includes(projectId)) return
+    if (ids.includes(projectId) || (projectId === 'all' && ids.length !== 1)) return
     const fallback = ids[0] ?? 'all'
     setActiveProjectId(fallback)
     setProjectIdState(fallback)
@@ -392,6 +404,7 @@ export default function App({ onReady }: { onReady?: () => void }) {
   const page = (() => {
     switch (activeItem.kind) {
       case 'dashboard': return <DashboardPage />
+      case 'monthly-report': return <MonthlyReportPage />
       case 'departments': return <DepartmentsPage />
       case 'command-centre': return <CommandCentrePage />
       case 'project-overview': return <ProjectOverviewPage />
