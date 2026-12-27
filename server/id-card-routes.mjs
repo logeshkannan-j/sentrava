@@ -9,7 +9,7 @@ import {
 } from './id-cards.mjs'
 
 const ADMIN_ROLES = new Set(['org_admin', 'project_admin'])
-const DEFAULT_ORG_NAME = 'SENTRAVA Infra Projects'
+const DEFAULT_ORG_NAME = 'SANTRA Infra Projects'
 const isDateOnly = (value) => /^\d{4}-\d{2}-\d{2}$/.test(String(value ?? '')) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`))
 const decodeId = (value) => { try { return decodeURIComponent(value) } catch { return value } }
 

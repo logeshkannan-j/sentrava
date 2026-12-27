@@ -2,7 +2,7 @@ import type { LucideIcon } from 'lucide-react'
 import {
   Activity, AlertTriangle, ArrowUpFromLine, BadgeCheck, BarChart3, Bell, BookOpen, Building2, CalendarCheck, Car, Contact,
   ClipboardCheck, ClipboardList, DoorOpen, Eye, FileBarChart, FileSearch, FileText, FileUp, FileWarning, FlaskConical, FolderKanban, FolderLock, Glasses, GraduationCap,
-  HardHat, HeartPulse, IdCard, KeyRound, Layers, LayoutDashboard, Leaf, LifeBuoy, ListChecks, Mail, Map, MessageCircle, PackageCheck, Plug, Radar, ScanLine, ScrollText,
+  HardHat, HeartPulse, House, IdCard, KeyRound, Layers, LayoutDashboard, Leaf, LifeBuoy, ListChecks, Mail, Map, MessageCircle, PackageCheck, Plug, Radar, ScanLine, ScrollText,
   SearchCheck, Server, Settings, ShieldAlert, ShieldCheck, Siren, Sparkles, TrendingUp, UserCheck, UserCog, UserPlus, Users, Wrench,
 } from 'lucide-react'
 import type { LucideProps } from 'lucide-react'
@@ -144,7 +144,7 @@ const rawNavItems: RawNavItem[] = [
   { key: 'document-intelligence', label: 'Document intelligence', group: 'intelligence', icon: FileSearch, kind: 'records', types: ['document'], create: create('document', 'Document Intelligence', 'Draft', 'DOC', 'Add document', 'Review date') },
 
   // COMMUNICATION
-  { key: 'whatsapp', label: 'WhatsApp centre', short: 'WhatsApp', module: 'WhatsApp Centre', group: 'communication', icon: MessageCircle, kind: 'whatsapp', description: 'Send WhatsApp messages about records, and let your team ask SENTRAVA questions on WhatsApp.' },
+  { key: 'whatsapp', label: 'WhatsApp centre', short: 'WhatsApp', module: 'WhatsApp Centre', group: 'communication', icon: MessageCircle, kind: 'whatsapp', description: 'Send WhatsApp messages about records, and let your team ask SANTRA questions on WhatsApp.' },
   { key: 'email', label: 'Email centre', group: 'communication', icon: Mail, kind: 'records', module: 'Email Centre', recordsModule: 'Email Centre', types: ['message'], create: create('message', 'Email Centre', 'Scheduled', 'MSG', 'New email', 'Send date') },
   { key: 'notifications', label: 'Notifications', keywords: 'alerts approvals', group: 'communication', icon: Bell, kind: 'notifications', description: 'Alerts and approvals waiting for you on this project.' },
   { key: 'support-tickets', label: 'Support tickets', keywords: 'help', group: 'communication', icon: LifeBuoy, kind: 'records', types: ['ticket'], create: create('ticket', 'Support Tickets', 'Open', 'TKT', 'Raise support ticket', 'Target date') },
@@ -156,7 +156,7 @@ const rawNavItems: RawNavItem[] = [
   { key: 'integrations', label: 'Integrations', group: 'administration', icon: Plug, kind: 'records', types: ['integration'], create: create('integration', 'Integrations', 'Not configured', 'INT', 'Add integration', 'Review date') },
   { key: 'legal-documents', label: 'Legal document vault', module: 'Legal Document Vault', keywords: 'licences statutory policies', group: 'administration', icon: FolderLock, kind: 'legal-documents', description: 'Licences, policies and legal papers, with copies, earlier versions and expiry dates.' },
   { key: 'audit-logs', label: 'Audit logs', module: 'Audit Logs', keywords: 'history who changed', group: 'administration', icon: ScrollText, kind: 'audit', description: 'A permanent record of approvals, gate actions and changes to records.' },
-  { key: 'system-health', label: 'System health', module: 'System Health', group: 'administration', icon: Server, kind: 'system', description: 'Whether SENTRAVA’s server, database and connected services are working.' },
+  { key: 'system-health', label: 'System health', module: 'System Health', group: 'administration', icon: Server, kind: 'system', description: 'Whether SANTRA’s server, database and connected services are working.' },
 
   // DOWNLOADS — exact sections in the listed order (1 → 6). Files are served from /downloads/<folder>/.
   { key: 'downloads-work-permits', label: 'Work permits', module: 'Work Permits', keywords: 'blank forms soft copy', group: 'downloads', icon: ShieldCheck, kind: 'downloads', description: 'Blank work permit forms to download: general, lifting, height, excavation, electrical, night and confined space.' },
@@ -252,8 +252,8 @@ const registerDescriptions: Record<string, string> = {
   attendance: 'The daily head count: how many workers were present, absent or on leave.',
   'document-intelligence': 'Project documents, each with the date it must be reviewed.',
   email: 'Write and schedule emails about records.',
-  'support-tickets': 'Ask for help with SENTRAVA and follow the request until it is solved.',
-  integrations: 'Links between SENTRAVA and the other systems your organization uses.',
+  'support-tickets': 'Ask for help with SANTRA and follow the request until it is solved.',
+  integrations: 'Links between SANTRA and the other systems your organization uses.',
   'toolbox-talk': 'Daily toolbox talks: topic, presenter, attendees and actions agreed.',
   'near-miss': 'Events that could have caused injury or damage, and what was done about them.',
   'unsafe-act': 'Unsafe behaviour seen on site and how it was corrected.',
@@ -309,6 +309,186 @@ export const navItems: NavItem[] = [...rawNavItems, ...catalogNavItems].map((ite
     ? `${item.label} records for the selected project.`
     : `${item.label}, in ${groupLabelById[item.group] ?? 'the workspace'}.`),
 }))
+
+/*
+ * WORKSPACES: how the side menu is organised.
+ *
+ * The rail on the far left shows a handful of workspaces; the list beside it shows the pages of the chosen workspace
+ * under short section headings. Every page appears in exactly one workspace. Pages are placed by key below; any page
+ * not placed (for example a register added to shared/registers.json later) falls into its group's workspace, under
+ * "More", so nothing is ever missing from the menu.
+ */
+export interface NavWorkspaceSection {
+  id: string
+  label: string
+  keys: string[]
+}
+
+export interface NavWorkspace {
+  id: string
+  /** One short word for the rail, shown under the icon (about 11 letters fit). */
+  label: string
+  icon: LucideIcon
+  /** One plain line: what the workspace holds. Shown as a tooltip and in the phone menu. */
+  description: string
+  sections: NavWorkspaceSection[]
+}
+
+export const navWorkspaces: NavWorkspace[] = [
+  {
+    id: 'home', label: 'Home', icon: House, description: 'The site at a glance: dashboard, monthly report and what is happening now.',
+    sections: [
+      { id: 'overview', label: 'Overview', keys: ['dashboard', 'monthly-report', 'command-centre', 'project-overview', 'departments'] },
+      { id: 'project', label: 'Project', keys: ['projects', 'site-activities', 'dpr'] },
+    ],
+  },
+  {
+    id: 'safety', label: 'Safety', icon: ShieldCheck, description: 'Permits, observations, incidents, inspections and the safety registers.',
+    sections: [
+      { id: 'permits', label: 'Permits and planning', keys: ['permits', 'permit-checklists', 'risk-assessments', 'jsa', 'lifting'] },
+      { id: 'report', label: 'Report and investigate', keys: ['observations', 'unsafe-act', 'unsafe-condition', 'near-miss', 'incidents', 'ncr'] },
+      { id: 'inspect', label: 'Inspections and meetings', keys: ['inspections', 'audits', 'toolbox-talk', 'safety-committee', 'mock-drill', 'safety-statistics'] },
+      { id: 'plant', label: 'Equipment and lifting gear', keys: ['equipment', 'scaffolding', 'lifting-tools', 'tpi'] },
+      { id: 'fire', label: 'Fire, emergency and environment', keys: ['emergency', 'fire-extinguisher', 'fire-equipment', 'environment'] },
+      { id: 'ppe', label: 'PPE', keys: ['ppe', 'purchase-request'] },
+    ],
+  },
+  {
+    id: 'people', label: 'People', icon: HardHat, description: 'Workers, contractors, ID cards, induction, training and staff records.',
+    sections: [
+      { id: 'workers', label: 'Workers', keys: ['worker-registration', 'workforce', 'contractors', 'identity-verification', 'attendance'] },
+      { id: 'cards', label: 'ID cards', keys: ['id-cards', 'id-card-control'] },
+      { id: 'training', label: 'Induction and training', keys: ['induction', 'induction-documents', 'training'] },
+      { id: 'health', label: 'Health and welfare', keys: ['medical-fitness', 'labour-welfare'] },
+      { id: 'staff', label: 'Staff', keys: ['staff-directory', 'employee', 'deployment', 'labour-document', 'leave'] },
+    ],
+  },
+  {
+    id: 'gate', label: 'Gate', icon: DoorOpen, description: 'The site gate: entry and exit, visitors, vehicles, materials and security.',
+    sections: [
+      { id: 'gate', label: 'Entry and exit', keys: ['gate-dashboard', 'worker-entry', 'access-control'] },
+      { id: 'visitors', label: 'Visitors and vehicles', keys: ['visitors', 'vehicles', 'materials'] },
+      { id: 'security', label: 'Security', keys: ['security-team', 'security-incident'] },
+    ],
+  },
+  {
+    id: 'departments', label: 'Departments', icon: Building2, description: 'Engineering, electrical, quality, facilities and procurement registers.',
+    sections: [
+      { id: 'engineering', label: 'Engineering', keys: ['tower-crane', 'hoist', 'maintenance', 'preventive-maintenance', 'equipment-inspection', 'calibration', 'material-register'] },
+      { id: 'mep', label: 'Electrical (MEP)', keys: ['electrical-inspection', 'earthing', 'loto', 'electrical-equipment', 'generator-inspection', 'cable-inspection'] },
+      { id: 'quality', label: 'Quality', keys: ['quality-inspection', 'material-testing', 'quality-audit', 'corrective-action', 'capa'] },
+      { id: 'facilities', label: 'Facilities', keys: ['facility', 'accommodation', 'transport', 'welfare-facility', 'asset'] },
+      { id: 'procurement', label: 'Procurement', keys: ['vendor', 'material-procurement', 'supplier-document'] },
+    ],
+  },
+  {
+    id: 'insights', label: 'Insights', icon: BarChart3, description: 'Biggie, analytics, reports, predictive risk and forms to download.',
+    sections: [
+      { id: 'analysis', label: 'Analysis', keys: ['analytics', 'predictive-risk', 'reports'] },
+      // Two one-page sections read as clutter; Biggie also answers from the project's documents.
+      { id: 'assistant', label: 'Biggie and documents', keys: ['ai', 'document-intelligence'] },
+      { id: 'downloads', label: 'Forms to download', keys: ['downloads-work-permits', 'downloads-checklists', 'downloads-audits', 'downloads-worker-fitness', 'downloads-coshh', 'downloads-monthly'] },
+    ],
+  },
+  {
+    id: 'messages', label: 'Messages', icon: MessageCircle, description: 'WhatsApp, email, notifications and help requests.',
+    sections: [
+      { id: 'messages', label: 'Messages', keys: ['whatsapp', 'email', 'notifications', 'support-tickets'] },
+    ],
+  },
+  {
+    id: 'admin', label: 'Admin', icon: Settings, description: 'Users and access, organization settings, legal documents and system health.',
+    sections: [
+      { id: 'access', label: 'Access', keys: ['users', 'user-permissions'] },
+      { id: 'organization', label: 'Organization', keys: ['org-settings', 'integrations', 'legal-documents'] },
+      { id: 'system', label: 'System', keys: ['audit-logs', 'system-health'] },
+    ],
+  },
+]
+
+/** The workspace a menu group falls into when one of its pages is not placed by key above. */
+const groupWorkspace: Record<string, string> = {
+  overview: 'home', operations: 'home', safety: 'safety', engineering: 'departments', mep: 'departments', quality: 'departments',
+  procurement: 'departments', security: 'gate', workforce: 'people', intelligence: 'insights', communication: 'messages',
+  administration: 'admin', downloads: 'insights',
+}
+
+const workspaceByKey: Record<string, string> = Object.fromEntries(
+  navWorkspaces.flatMap((workspace) => workspace.sections.flatMap((section) => section.keys.map((key) => [key, workspace.id]))),
+)
+
+export const navWorkspaceById: Record<string, NavWorkspace> = Object.fromEntries(navWorkspaces.map((workspace) => [workspace.id, workspace]))
+
+/** The workspace that holds a page (by its key, or an older key that now opens it). */
+export function workspaceIdForNavKey(key: string): string {
+  const resolved = navAliases[key] ?? key
+  if (workspaceByKey[resolved]) return workspaceByKey[resolved]
+  const item = navByKey[resolved]
+  return (item && groupWorkspace[item.group]) || 'home'
+}
+
+export interface WorkspaceSectionView {
+  id: string
+  label: string
+  items: NavItem[]
+}
+
+export interface WorkspaceView {
+  id: string
+  label: string
+  icon: LucideIcon
+  description: string
+  sections: WorkspaceSectionView[]
+  /** How many pages the role can open in this workspace. */
+  count: number
+}
+
+/**
+ * The workspaces and their sections with only the pages the role may open. Empty sections and workspaces are left out.
+ * Pages not placed by key are added to their group's workspace under "More".
+ */
+export function workspaceViews(scope: NavScope | null | undefined): WorkspaceView[] {
+  const visible = visibleNavItems(scope)
+  const visibleKeys = new Set(visible.map((item) => item.key))
+  const placed = new Set(Object.keys(workspaceByKey))
+  const extras: Record<string, NavItem[]> = {}
+  for (const item of visible) {
+    if (placed.has(item.key)) continue
+    const workspaceId = groupWorkspace[item.group] ?? 'home'
+    ;(extras[workspaceId] ??= []).push(item)
+  }
+  return navWorkspaces.map((workspace) => {
+    const sections: WorkspaceSectionView[] = workspace.sections
+      .map((section) => ({ id: section.id, label: section.label, items: section.keys.filter((key) => visibleKeys.has(key)).map((key) => navByKey[key]) }))
+      .filter((section) => section.items.length > 0)
+    if (extras[workspace.id]?.length) sections.push({ id: 'more', label: 'More', items: extras[workspace.id] })
+    return { id: workspace.id, label: workspace.label, icon: workspace.icon, description: workspace.description, sections, count: sections.reduce((sum, section) => sum + section.items.length, 0) }
+  }).filter((workspace) => workspace.count > 0)
+}
+
+export interface NavLocation {
+  workspaceId: string
+  /** The workspace's short name, as on the rail ("Safety"). */
+  workspaceLabel: string
+  /** The heading the page is listed under in its workspace ("Permits and planning"), or "More". */
+  sectionLabel: string
+}
+
+/** Where a page sits in the menu: its workspace and section. Used for the breadcrumb and the search results. */
+export function navLocation(key: string): NavLocation {
+  const resolved = resolveNavKey(key)
+  const workspaceId = workspaceIdForNavKey(resolved)
+  const workspace = navWorkspaceById[workspaceId] ?? navWorkspaces[0]
+  const section = workspace.sections.find((candidate) => candidate.keys.includes(resolved))
+  return { workspaceId: workspace.id, workspaceLabel: workspace.label, sectionLabel: section?.label ?? 'More' }
+}
+
+/** A page key that exists, for a key that may be old or unknown (null when nothing matches). */
+export function knownNavKey(key: string | null | undefined): string | null {
+  if (!key) return null
+  const resolved = resolveNavKey(key)
+  return navByKey[resolved] ? resolved : null
+}
 
 /** Old page addresses that now open another page (kept so saved links and favourites keep working). */
 const navAliases: Record<string, string> = { dlr: 'dpr' }

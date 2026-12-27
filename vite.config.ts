@@ -6,6 +6,8 @@ import { defineConfig } from 'vite'
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   server: {
+    // Tool folders (worktrees of the same project) are not part of the app: changes there must not reload the page.
+    watch: { ignored: ['**/.claude/**'] },
     proxy: {
       '/api': process.env.API_PROXY_TARGET ?? 'http://127.0.0.1:3001',
     },

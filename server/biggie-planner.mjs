@@ -13,6 +13,8 @@ import {
 import { bestTopic, hasTamil, permitTypeIn, permitTypeNames, processFor, roleLabel as labelForRole, searchKnowledge, stepVerbIn, topicById } from './biggie-knowledge.mjs'
 import { detectLanguage } from './biggie-language.mjs'
 import { areasIn, isoDay, labelOf, navKeyFor, pageType, periodIn, pickSources, registerInText } from './biggie-records.mjs'
+import { documentFollowUp, planDocumentQuestion } from './biggie-documents.mjs'
+import { toolboxTalkFor } from './biggie-intel.mjs'
 
 const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 const wordCount = (text) => String(text).split(/\s+/).filter(Boolean).length
@@ -359,7 +361,7 @@ function previousContext(history) {
   return null
 }
 
-function buildContext({ message, language, dashboard, records, projectName, focusType, ownerName, page, history, now, role, roleLabel, personName, canView, canCreate }) {
+function buildContext({ message, language, dashboard, records, documents, projectName, focusType, ownerName, page, history, now, role, roleLabel, personName, canView, canCreate }) {
   const text = String(message ?? '').trim()
   const when = now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date(now ?? Date.now())
   const view = typeof canView === 'function' ? canView : () => true
@@ -371,6 +373,7 @@ function buildContext({ message, language, dashboard, records, projectName, focu
     now: when,
     today: isoDay(when),
     records: visible,
+    documents: (Array.isArray(documents) ? documents : []).filter((doc) => doc && doc.id),
     dashboard: dashboard ?? null,
     stats: dashboard?.stats ?? null,
     report: dashboard?.monthlyReport ?? null,
@@ -442,6 +445,8 @@ function workWords(text) {
 }
 
 function followUp(ctx, previous, named) {
+  const document = documentFollowUp(ctx, previous, { guidance: GUIDANCE_CUE.test(ctx.text) })
+  if (document) return document
   const { text } = ctx
   const short = wordCount(text) <= 8
   const codes = Array.isArray(previous.codes) ? previous.codes : []
@@ -560,6 +565,10 @@ function plan(ctx) {
     if (answer) return answer
   }
 
+  // 5b. Uploaded Downloads documents: search by topic or section, answer from their text, or hand over a reference.
+  const documentAnswer = planDocumentQuestion(ctx, { guidance: GUIDANCE_CUE.test(text) })
+  if (documentAnswer) return documentAnswer
+
   // 6. A record named by its reference.
   const references = codesIn(text)
   if (references.length) {
@@ -650,6 +659,13 @@ function plan(ctx) {
     dataType = ctx.focusType ?? (followsRecords ? previous.type : null) ?? ctx.pageFocus
   }
   if (dataType) {
+    // "What should a toolbox talk on hot work cover?" asks for guidance on the job, not the monthly training
+    // figures, even though "toolbox talk" also names a register.
+    if (named === 'toolbox_talk' && !FOCUS_DATA.test(text)) {
+      const talk = toolboxTalkFor(text)
+      const topic = talk?.topicId ? topicById(talk.topicId) : null
+      if (topic) return guidanceAnswer(ctx, topic)
+    }
     if (named && (GUIDANCE_CUE.test(text) || ['permit', 'ppe', 'stop'].includes(aspectIn(text))) && !STRONG_DATA.test(text)) {
       const answer = guidanceFor(ctx, text, { register: named, permitType: permitTypeIn(text) })
       if (answer) return answer
@@ -686,7 +702,7 @@ function plan(ctx) {
     return registerAnswer(ctx, 'worker', `${text} inside`, { wantsCount: true })
   }
 
-  // 18. Errands outside SENTRAVA ("can you book me a taxi?"): say so plainly rather than answer from a stray word.
+  // 18. Errands outside SANTRA ("can you book me a taxi?"): say so plainly rather than answer from a stray word.
   if (ERRAND.test(text) && !named) return unknownAnswer(ctx, [], { request: true })
 
   // 19. Safety guidance. Biggie holds no forecasts, so a forecast question gets the bad-weather checks instead.
@@ -715,9 +731,9 @@ function plan(ctx) {
  * steps?, references?, ask?, engine: 'rules' and context (what the next message can follow up on).
  */
 export function generateAiReply({
-  message, language = 'auto', dashboard = null, records = [], projectName = 'the selected project', focusType = null, ownerName = '',
+  message, language = 'auto', dashboard = null, records = [], documents = [], projectName = 'the selected project', focusType = null, ownerName = '',
   page = null, history = [], now = new Date(), role = null, roleLabel = '', personName = '', canView = null, canCreate = null,
 } = {}) {
-  const ctx = buildContext({ message, language, dashboard, records, projectName, focusType, ownerName, page, history, now, role, roleLabel, personName, canView, canCreate })
+  const ctx = buildContext({ message, language, dashboard, records, documents, projectName, focusType, ownerName, page, history, now, role, roleLabel, personName, canView, canCreate })
   return finish(ctx, plan(ctx))
 }

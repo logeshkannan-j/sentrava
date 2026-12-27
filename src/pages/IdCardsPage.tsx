@@ -1,29 +1,35 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
-import {
-  AlertTriangle, BadgeCheck, Building2, CalendarClock, CheckCircle2, Copy, Droplet, ExternalLink, History, IdCard as IdCardIcon, Lock,
-  Printer, QrCode, RefreshCw, Search, Settings, ShieldAlert, ShieldCheck, UserPlus, X,
-} from 'lucide-react'
-import { useMemo, useState, type ReactNode } from 'react'
+import { CalendarClock, Camera, Copy, ExternalLink, IdCard as IdCardIcon, Lock, Printer, RefreshCw, ShieldAlert, ShieldCheck, UserPlus } from 'lucide-react'
+import { useMemo, useRef, useState, type ReactNode } from 'react'
 import { useApp } from '../lib/app-context'
 import { getRecords } from '../lib/api'
 import {
   canChangeWorkerPhotos, getCardHistory, legacyWorkerCode, loadPhoto, parseScannedCardCode, photoPath, reissueIdCard, useIdCards,
-  usePersonPhoto, usePhotoIndex, useRefreshIdCardData, type IdCardInfo,
+  usePersonPhoto, usePhotoIndex, useRefreshIdCardData, type IdCardInfo, type PhotoIndex,
 } from '../lib/id-cards'
 import type { RecordRow } from '../lib/types'
+import { useMediaQuery } from '../lib/hooks'
 import { cn, formatDate, formatDateTime, shortPlace, statusTone, todayISO } from '../lib/utils'
 import { IdCardBack, IdCardFront, type IdCardData, type IdCardState, type IdCardTone } from '../components/brand/IdCard'
 import { IdCardPrint, type PrintCard, type PrintLayout } from '../components/idcards/IdCardPrint'
 import { PersonPhoto, PersonPhotoPanel } from '../components/idcards/PersonPhoto'
-import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog'
-import { Badge, Button, PageHeader, SignMark } from '../components/ui/primitives'
+import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog'
+import { KpiStrip, type KpiItem } from '../components/ui/kpi'
+import { DropdownMenuItem, MoreMenu } from '../components/ui/menu'
+import { Badge, Button, PageHeader, RefreshButton, SignMark } from '../components/ui/primitives'
 import { EmptyState, ErrorState, InlineAlert, Skeleton } from '../components/ui/states'
+import { DetailGrid, SegmentedControl } from '../components/ui/tabs'
 import { useToast } from '../components/ui/toast'
+import { CodeTag, ProjectScopeNotice, SearchField } from '../components/workforce/list'
 
 /** Cards issued before sign-in existed carry the local account id; show it as the name the app now uses. */
 const issuerName = (name: string) => (name === 'local-developer' ? 'Local admin' : name)
 
-type StatusFilter = 'all' | 'active' | 'pending' | 'other'
+/** What the figures above the list filter by: the card's state, or what the card still needs. */
+type CardFilter = 'all' | IdCardState | 'expiring' | 'no-photo'
+
+/** Figures and the search box appear once there are enough workers to need them. */
+const MANY_WORKERS = 6
 
 function textMeta(record: RecordRow, key: string): string | undefined {
   const value = record.meta?.[key]
@@ -35,15 +41,32 @@ function textMeta(record: RecordRow, key: string): string | undefined {
 const VALID_CREDENTIAL_STATUSES = new Set(['Active', 'Inside', 'Outside'])
 const isActiveStatus = (status: string) => VALID_CREDENTIAL_STATUSES.has(status)
 
-function statusCategory(status: string): Exclude<StatusFilter, 'all'> {
-  if (isActiveStatus(status)) return 'active'
-  if (/pending|draft|verified/i.test(status)) return 'pending'
-  return 'other'
-}
-
 function cardStateFor(worker: RecordRow, card?: IdCardInfo): IdCardState {
   if (card?.blocked || card?.expired || /suspended|rejected/i.test(worker.status)) return 'blocked'
   return isActiveStatus(worker.status) ? 'valid' : 'provisional'
+}
+
+/** A cleared card whose valid-until date falls in the next 30 days. */
+function expiresSoon(card: IdCardInfo | undefined, state: IdCardState): boolean {
+  return state === 'valid' && Boolean(card?.validUntil) && !card?.expired && (card?.validUntil ?? '') <= todayISO(30)
+}
+
+function matchesFilter(worker: RecordRow, filter: CardFilter, cards: Record<string, IdCardInfo> | undefined, photoIndex: PhotoIndex | undefined): boolean {
+  if (filter === 'all') return true
+  const card = cards?.[worker.id]
+  const state = cardStateFor(worker, card)
+  if (filter === 'expiring') return expiresSoon(card, state)
+  if (filter === 'no-photo') return Boolean(photoIndex) && !photoIndex?.worker?.[worker.id]
+  return state === filter
+}
+
+/** The one badge that says where a card stands: blocked and expired cards say so, every other card shows the worker's status. */
+function stateBadge(worker: RecordRow, card: IdCardInfo | undefined, state: IdCardState): { tone: ReturnType<typeof statusTone>; label: string } {
+  if (state === 'blocked' && card?.blocked) return { tone: 'critical', label: 'Blocked' }
+  if (state === 'blocked' && card?.expired) return { tone: 'critical', label: 'Expired' }
+  if (state === 'blocked') return { tone: 'critical', label: worker.status }
+  if (state === 'valid') return { tone: 'success', label: worker.status }
+  return { tone: statusTone(worker.status) === 'success' ? 'warning' : statusTone(worker.status), label: worker.status }
 }
 
 function toCardData(worker: RecordRow, projectName: string, projectPlace: string | undefined, card: IdCardInfo | undefined, photoUrl: string | undefined): IdCardData {
@@ -65,29 +88,16 @@ function toCardData(worker: RecordRow, projectName: string, projectPlace: string
   }
 }
 
-function statusGuidance(worker: RecordRow, card?: IdCardInfo): { tone: 'success' | 'warning' | 'critical'; title: string; body: string; icon: typeof CheckCircle2 } {
-  if (card?.blocked) {
-    return { tone: 'critical', title: 'Card blocked in ID card control', body: 'The gate refuses this card and the card check shows “Card blocked”. Do not issue it until ID card control resets the decision.', icon: ShieldAlert }
-  }
-  if (card?.expired) {
-    return { tone: 'critical', title: `Card expired on ${formatDate(card.validUntil)}`, body: 'The gate refuses this card. Issue a new card with a new valid-until date.', icon: CalendarClock }
-  }
-  if (isActiveStatus(worker.status)) {
-    return { tone: 'success', title: `${worker.status}, cleared for site`, body: 'The QR works at the gate and opens the live card check on any phone. Print at 100% (actual size) and laminate before issue.', icon: CheckCircle2 }
-  }
-  if (/suspended|rejected/i.test(worker.status)) {
-    return { tone: 'critical', title: `${worker.status}, access blocked`, body: 'The gate refuses this worker. Do not print or issue a card until the worker is reinstated.', icon: ShieldAlert }
-  }
-  return { tone: 'warning', title: `${worker.status}, not cleared yet`, body: 'The worker has not finished verification and induction. A printout is a preview only and is marked “Not valid for site access”.', icon: Lock }
-}
-
 export function IdCardsPage() {
-  const { projectId, projects, openRecord, navigate, context } = useApp()
+  const { projectId, projects, setProjectId, openRecord, navigate, context } = useApp()
   const toast = useToast()
+  const isDesktop = useMediaQuery('(min-width: 1024px)')
+  const workspaceRef = useRef<HTMLElement>(null)
   const activeProject = projects.find((project) => project.id === projectId)
   const [search, setSearch] = useState('')
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
+  const [cardFilter, setCardFilter] = useState<CardFilter>('all')
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [face, setFace] = useState<'front' | 'back'>('front')
   const [printOpen, setPrintOpen] = useState(false)
   const [reissueOpen, setReissueOpen] = useState(false)
   const [printJob, setPrintJob] = useState<{ cards: PrintCard[]; layout: PrintLayout; tone: IdCardTone } | null>(null)
@@ -103,50 +113,77 @@ export function IdCardsPage() {
   const cards = cardsQuery.data?.cards
   const photoIndex = photosQuery.data
   const canEditPhotos = canChangeWorkerPhotos(context)
+  const many = workers.length >= MANY_WORKERS
+
+  const counts = useMemo(() => {
+    const result = { valid: 0, provisional: 0, blocked: 0, expiring: 0, noPhoto: 0 }
+    for (const worker of workers) {
+      const card = cards?.[worker.id]
+      const state = cardStateFor(worker, card)
+      result[state] += 1
+      if (expiresSoon(card, state)) result.expiring += 1
+      if (photoIndex && !photoIndex.worker?.[worker.id]) result.noPhoto += 1
+    }
+    return result
+  }, [workers, cards, photoIndex])
+
+  const toggleFilter = (value: CardFilter) => setCardFilter((current) => (current === value ? 'all' : value))
+  const figure = (id: Exclude<CardFilter, 'all'>, label: string, value: number, tone: KpiItem['tone'], icon: KpiItem['icon'], hint?: string): KpiItem => ({
+    id, label, value, tone, icon, hint, onClick: () => toggleFilter(id), active: cardFilter === id, actionLabel: `${label}, ${value}. Show only these workers`,
+  })
+  // At most four figures: the two every site has, then whatever needs attention.
+  const figures: KpiItem[] = many ? [
+    figure('valid', 'Cleared for site', counts.valid, 'success', ShieldCheck, `of ${workers.length} workers`),
+    figure('provisional', 'Not cleared yet', counts.provisional, 'warning', Lock),
+    ...(counts.blocked ? [figure('blocked', 'Blocked or expired', counts.blocked, 'critical', ShieldAlert)] : []),
+    ...(counts.expiring ? [figure('expiring', 'Ending within 30 days', counts.expiring, 'warning', CalendarClock)] : []),
+    ...(counts.noPhoto ? [figure('no-photo', 'No photo yet', counts.noPhoto, 'warning', Camera)] : []),
+  ].slice(0, 4) : []
+  // A figure that is no longer shown cannot stay applied as a filter.
+  const activeFilter: CardFilter = figures.some((item) => item.id === cardFilter) ? cardFilter : 'all'
+  const query = many ? search : ''
 
   // A scanned card (QR address or card code) or an older card's QR finds its worker.
   const scannedWorkerId = useMemo(() => {
-    const code = parseScannedCardCode(search)
+    const code = parseScannedCardCode(query)
     if (!code || !cards) return null
     return Object.values(cards).find((card) => card.code === code)?.workerId ?? 'none'
-  }, [search, cards])
+  }, [query, cards])
 
   const filtered = useMemo(() => {
     if (scannedWorkerId) return workers.filter((worker) => worker.id === scannedWorkerId)
-    const legacy = legacyWorkerCode(search).toLowerCase()
-    const query = legacy || search.trim().toLowerCase()
+    const legacy = legacyWorkerCode(query).toLowerCase()
+    const text = legacy || query.trim().toLowerCase()
     return workers.filter((worker) => {
-      if (statusFilter !== 'all' && statusCategory(worker.status) !== statusFilter) return false
-      if (query && !`${worker.name} ${worker.code} ${worker.owner} ${worker.trade ?? ''}`.toLowerCase().includes(query)) return false
+      if (!matchesFilter(worker, activeFilter, cards, photoIndex)) return false
+      if (text && !`${worker.name} ${worker.code} ${worker.owner} ${worker.trade ?? ''}`.toLowerCase().includes(text)) return false
       return true
     })
-  }, [workers, search, statusFilter, scannedWorkerId])
+  }, [workers, query, activeFilter, scannedWorkerId, cards, photoIndex])
 
+  // The card on show is always one of the listed workers: the one picked, else the first cleared one.
   const selected = useMemo<RecordRow | null>(() => (
     filtered.find((worker) => worker.id === selectedId)
-      ?? (scannedWorkerId ? filtered[0] : undefined)
-      ?? workers.find((worker) => worker.id === selectedId)
       ?? filtered.find((worker) => isActiveStatus(worker.status))
       ?? filtered[0]
+      ?? workers.find((worker) => worker.id === selectedId)
       ?? workers[0]
       ?? null
-  ), [filtered, workers, selectedId, scannedWorkerId])
+  ), [filtered, workers, selectedId])
 
-  const counts = useMemo(() => ({
-    all: workers.length,
-    active: workers.filter((worker) => statusCategory(worker.status) === 'active').length,
-    pending: workers.filter((worker) => statusCategory(worker.status) === 'pending').length,
-    other: workers.filter((worker) => statusCategory(worker.status) === 'other').length,
-  }), [workers])
-
-  const projectName = activeProject?.name ?? (projectId === 'all' ? 'All projects' : 'Project')
-  const projectPlace = shortPlace(activeProject?.location)
+  // The card names the worker's own project, also while every project is on screen at once.
+  const projectOf = (worker: RecordRow) => projects.find((project) => project.id === worker.projectId) ?? activeProject
+  const cardDataFor = (worker: RecordRow, card: IdCardInfo | undefined, photoUrl: string | undefined) => {
+    const project = projectOf(worker)
+    return toCardData(worker, project?.name ?? 'Project', shortPlace(project?.location), card, photoUrl)
+  }
+  const scopeName = activeProject?.name ?? (projectId === 'all' ? 'All projects' : 'Project')
   const selectedCard = selected ? cards?.[selected.id] : undefined
   const selectedPhoto = usePersonPhoto('worker', selected?.id, photoIndex)
   const cardState = selected ? cardStateFor(selected, selectedCard) : 'valid'
-  const cardData = selected ? toCardData(selected, projectName, projectPlace, selectedCard, selectedPhoto) : null
-  const guidance = selected ? statusGuidance(selected, selectedCard) : null
+  const cardData = selected ? cardDataFor(selected, selectedCard, selectedPhoto) : null
   const printableAll = filtered.filter((worker) => cards?.[worker.id] && cardStateFor(worker, cards[worker.id]) === 'valid')
+  const refreshing = workersQuery.isFetching || cardsQuery.isFetching
 
   const startPrint = async (which: 'one' | 'all', layout: PrintLayout, tone: IdCardTone) => {
     const list = which === 'one' && selected ? [selected] : printableAll
@@ -154,7 +191,7 @@ export function IdCardsPage() {
       const card = cards?.[worker.id]
       const url = photoPath('worker', worker.id, photoIndex?.worker[worker.id])
       const photo = url ? await loadPhoto(url) : null
-      return { key: worker.id, data: toCardData(worker, projectName, projectPlace, card, photo ?? undefined), state: cardStateFor(worker, card) }
+      return { key: worker.id, data: cardDataFor(worker, card, photo ?? undefined), state: cardStateFor(worker, card) }
     }))
     setPrintOpen(false)
     setPrintJob({ cards: prepared, layout, tone })
@@ -163,187 +200,129 @@ export function IdCardsPage() {
   const copyLink = async (card: IdCardInfo) => {
     try {
       await navigator.clipboard.writeText(card.verifyUrl)
-      toast.success('Check link copied', card.verifyUrl)
+      toast.success('Link copied')
     } catch {
-      toast.error('Could not copy', card.verifyUrl)
+      toast.error('The link was not copied', card.verifyUrl)
     }
   }
 
+  const pick = (workerId: string) => {
+    setSelectedId(workerId)
+    // On a phone the card is below the list: bring it into view.
+    if (!isDesktop) {
+      const smooth = !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      window.requestAnimationFrame(() => workspaceRef.current?.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' }))
+    }
+  }
+  const showAll = () => { setSearch(''); setCardFilter('all') }
+  const refresh = () => { void workersQuery.refetch(); void cardsQuery.refetch(); void photosQuery.refetch() }
+
+  const loading = workersQuery.isLoading && workers.length === 0
+  const failed = workersQuery.isError && workers.length === 0
+  const blank = !loading && !failed && workers.length === 0
+  const withList = workers.length > 1
+
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       <PageHeader
         title="ID cards"
-        description="Print each worker’s ID card with its QR code. A phone camera or the gate scanner can check the card. Only workers cleared for site get a valid card."
-        actions={
+        actions={blank ? undefined : (
           <>
-            <Button variant="secondary" size="md" icon={<RefreshCw size={14} className={workersQuery.isFetching || cardsQuery.isFetching ? 'animate-spin' : undefined} />} onClick={() => { void workersQuery.refetch(); void cardsQuery.refetch(); void photosQuery.refetch() }} disabled={workersQuery.isFetching}>Refresh</Button>
-            <Button variant="primary" size="md" icon={<UserPlus size={14} />} onClick={() => navigate('worker-registration')}>Register worker</Button>
+            <RefreshButton onClick={refresh} busy={refreshing} />
+            <Button variant="secondary" icon={<UserPlus size={15} />} onClick={() => navigate('worker-registration')}>Register worker</Button>
           </>
-        }
+        )}
       />
 
-      {!activeProject && projectId !== 'all' && (
-        <div className="rounded-lg bg-warning-soft px-3.5 py-2.5 text-label text-ink">Choose a project in the top bar to see its workers.</div>
-      )}
-
-      {cardsQuery.data?.isLocal && (
-        <div className="flex flex-wrap items-center gap-3 rounded-lg bg-warning-soft px-3.5 py-3" role="note">
-          <SignMark tone="warning" size={16} />
-          <p className="min-w-0 flex-1 text-ui font-semibold text-ink">Phones can’t open this address. Set the ID card scan address in Organization settings.</p>
-          {context?.isAdmin && <Button size="md" variant="secondary" icon={<Settings size={14} />} onClick={() => navigate('org-settings')}>Open settings</Button>}
+      {!activeProject && projectId !== 'all' && <ProjectScopeNotice title="Choose a project to see its workers" projects={projects} onPick={setProjectId} />}
+      {cardsQuery.data?.isLocal && !blank && (
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 rounded-xl bg-tile-warning px-3.5 py-2.5 text-ui" role="status">
+          <SignMark tone="warning" size={12} />
+          <span className="min-w-0 flex-1 basis-56 font-medium text-ink">Phones can’t open this card check address.</span>
+          {context?.isAdmin && <button type="button" onClick={() => navigate('org-settings')} className="-my-2 inline-flex min-h-10 items-center rounded-md font-semibold text-action underline-offset-2 hover:underline">Open settings</button>}
         </div>
       )}
       {cardsQuery.isError && <InlineAlert tone="warning" title="QR codes could not be loaded">{(cardsQuery.error as Error).message}</InlineAlert>}
 
-      {workersQuery.isLoading && workers.length === 0 ? (
-        <div className="grid gap-4 lg:grid-cols-12">
-          <div className="surface space-y-2 p-4 lg:col-span-4">{[...Array(5)].map((_, index) => <Skeleton key={index} className="h-16" />)}</div>
-          <div className="surface p-5 lg:col-span-8"><Skeleton className="h-6 w-56" /><Skeleton className="mx-auto mt-6 aspect-[85.6/54] w-full max-w-[520px] rounded-xl" /><Skeleton className="mx-auto mt-4 aspect-[85.6/54] w-full max-w-[520px] rounded-xl" /></div>
-        </div>
-      ) : workersQuery.isError && workers.length === 0 ? (
+      <KpiStrip items={figures} hideWhenEmpty label="ID card figures. Press a figure to show only those workers." />
+
+      {loading ? (
+        <div className="surface p-5"><Skeleton className="h-7 w-56" /><Skeleton className="mx-auto mt-6 aspect-[85.6/54] w-full max-w-[520px] rounded-xl" /></div>
+      ) : failed ? (
         <ErrorState message={(workersQuery.error as Error).message} onRetry={() => { void workersQuery.refetch() }} />
-      ) : workers.length === 0 ? (
+      ) : blank ? (
         <div className="surface">
           <EmptyState
-            icon={<IdCardIcon size={22} />}
-            title="No workers registered yet"
-            description={`${projectId === 'all' ? 'No workers exist in any of your projects' : `${projectName} has no workers`}. Register a worker to create their ID card.`}
-            action={<Button variant="primary" size="md" icon={<UserPlus size={14} />} onClick={() => navigate('worker-registration')}>Register worker</Button>}
+            icon={<IdCardIcon size={22} strokeWidth={1.7} />}
+            title="No workers yet"
+            description="Register a worker to make their ID card."
+            action={<Button variant="primary" icon={<UserPlus size={15} />} onClick={() => navigate('worker-registration')}>Register worker</Button>}
           />
         </div>
       ) : (
-        <div className="grid gap-4 lg:grid-cols-12">
-          {/* Worker selector */}
-          <section className="surface flex min-h-0 flex-col overflow-hidden lg:col-span-4" aria-label="Workers">
-            <div className="border-b border-line-soft p-3.5">
-              <div className="mb-2.5 flex items-center justify-between gap-2">
-                <div>
-                  <h2 className="mt-0.5 font-display text-sub font-semibold text-ink">Select a worker</h2>
+        <div className={cn('grid grid-cols-1 items-start gap-5', withList && 'lg:grid-cols-[20rem_minmax(0,1fr)]')}>
+          {/* Worker list: only when there is more than one worker to choose from */}
+          {withList && (
+            <section className="surface flex min-h-0 flex-col overflow-hidden lg:sticky lg:top-7" aria-label="Workers">
+              {many && (
+                <div className="border-b border-line-soft p-3">
+                  <SearchField value={search} onChange={setSearch} label="Search workers by name, worker ID, company or trade, or scan a card" placeholder="Search or scan a card" />
+                  {scannedWorkerId === 'none' && <p className="mt-2 text-label font-medium leading-snug text-ink" role="status">Not a current card of this project. It may have been replaced.</p>}
                 </div>
-                <span className="tabular text-meta font-semibold text-ink-3">{filtered.length} of {workers.length}</span>
-              </div>
-              <div className="relative">
-                <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-3" />
-                <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search or scan a card…" aria-label="Search workers by name, worker ID, company or trade, or scan a card" className="field h-10 pl-9 pr-10" />
-                {search && <button type="button" onClick={() => setSearch('')} className="absolute right-1 top-1/2 grid size-8 -translate-y-1/2 place-items-center rounded-md text-ink-3 hover:bg-surface-3 hover:text-ink" aria-label="Clear search"><X size={14} /></button>}
-              </div>
-              {scannedWorkerId === 'none' && <p className="mt-2 text-label font-semibold text-ink">This card is not a current card in this project. It may have been replaced.</p>}
-              <div className="mt-2.5 flex flex-wrap gap-1.5">
-                {([
-                  { id: 'all', label: 'All', count: counts.all },
-                  { id: 'active', label: 'Cleared', count: counts.active },
-                  { id: 'pending', label: 'Not cleared yet', count: counts.pending },
-                  ...(counts.other > 0 ? [{ id: 'other' as const, label: 'Other', count: counts.other }] : []),
-                ] as Array<{ id: StatusFilter; label: string; count: number }>).map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => setStatusFilter(item.id)}
-                    aria-pressed={statusFilter === item.id}
-                    className={cn('inline-flex h-10 items-center gap-1.5 rounded-lg border px-3 text-label font-semibold transition-colors', statusFilter === item.id ? 'border-action bg-info-soft text-ink' : 'border-line-strong bg-surface text-ink-2 hover:bg-surface-3')}
-                  >
-                    {item.label}
-                    <span className="font-mono text-meta opacity-80">{item.count}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-            {filtered.length === 0 ? (
-              <EmptyState icon={<Search size={20} />} title="No workers match" description="Try a different search or filter." action={<Button variant="secondary" size="md" onClick={() => { setSearch(''); setStatusFilter('all') }}>Clear filters</Button>} className="py-8" />
-            ) : (
-              <ul className="max-h-[620px] divide-y divide-line-soft overflow-y-auto muted-scroll">
-                {filtered.map((worker) => {
-                  const active = selected?.id === worker.id
-                  const state = cardStateFor(worker, cards?.[worker.id])
-                  return (
-                    <li key={worker.id}>
-                      <button
-                        type="button"
-                        onClick={() => setSelectedId(worker.id)}
-                        aria-pressed={active}
-                        className={cn('flex w-full items-center gap-3 px-3.5 py-3 text-left transition-colors', active ? 'bg-info-soft' : 'hover:bg-surface-2')}
-                      >
-                        <PersonPhoto type="worker" id={worker.id} name={worker.name} code={worker.code} index={photoIndex} className={cn('aspect-[4/5] w-10 shrink-0 border', active ? 'border-action' : 'border-line')} rounded="lg" />
-                        <span className="min-w-0 flex-1">
-                          <span className="flex items-center gap-1.5">
-                            <span className="truncate text-ui font-bold text-ink">{worker.name}</span>
-                            {active && <BadgeCheck size={14} className="shrink-0 text-action" />}
+              )}
+              {filtered.length === 0 ? (
+                <EmptyState title="No workers match" action={<Button variant="secondary" onClick={showAll}>Show all workers</Button>} className="py-8" />
+              ) : (
+                <ul className="max-h-[22rem] divide-y divide-line-soft overflow-y-auto muted-scroll lg:max-h-[calc(100dvh-9.5rem)]">
+                  {filtered.map((worker) => {
+                    const active = selected?.id === worker.id
+                    const card = cards?.[worker.id]
+                    const badge = stateBadge(worker, card, cardStateFor(worker, card))
+                    return (
+                      <li key={worker.id}>
+                        <button
+                          type="button"
+                          onClick={() => pick(worker.id)}
+                          aria-pressed={active}
+                          className={cn('relative flex min-h-16 w-full items-center gap-3 px-3 py-2.5 text-left transition-colors sm:px-4', active ? 'bg-surface-2' : 'hover:bg-surface-2')}
+                        >
+                          {active && <span className="absolute inset-y-0 left-0 w-[3px] bg-action" aria-hidden="true" />}
+                          <PersonPhoto type="worker" id={worker.id} name={worker.name} code={worker.code} index={photoIndex} className="aspect-[4/5] w-10 shrink-0 border border-line" rounded="lg" />
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-ui font-semibold text-ink">{worker.name}</span>
+                            <span className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                              <span className="font-mono text-meta font-semibold text-ink-2">{worker.code}</span>
+                              <Badge tone={badge.tone} dot>{badge.label}</Badge>
+                            </span>
+                            <span className="mt-1 block truncate text-meta text-ink-3">{worker.trade || 'General worker'}, {worker.owner}</span>
                           </span>
-                          <span className="mt-0.5 block truncate font-mono text-meta font-bold text-ink">{worker.code}</span>
-                          <span className="mt-0.5 block truncate text-meta text-ink-3">{worker.trade || 'General worker'}, {worker.owner}</span>
-                        </span>
-                        <span className="flex shrink-0 flex-col items-end gap-1">
-                          <Badge tone={state === 'valid' ? 'success' : state === 'blocked' ? 'critical' : statusTone(worker.status)} dot>{state === 'blocked' && cards?.[worker.id]?.blocked ? 'Blocked' : state === 'blocked' && cards?.[worker.id]?.expired ? 'Expired' : worker.status}</Badge>
-                          {state === 'provisional' && <span className="text-meta font-semibold text-ink-2">Preview only</span>}
-                        </span>
-                      </button>
-                    </li>
-                  )
-                })}
-              </ul>
-            )}
-            <div className="border-t border-line-soft px-3.5 py-2.5 text-meta leading-snug text-ink-3">
-              Tip: scan a card into the search box to find its worker.
-            </div>
-          </section>
+                        </button>
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
+            </section>
+          )}
 
-          {/* Preview */}
-          <section className="min-w-0 lg:col-span-8" aria-label="ID card">
-            {selected && cardData && guidance && (
-              <div className="space-y-4">
-                <div className="surface p-4 sm:p-5">
-                  <div className="flex flex-wrap items-start gap-4">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-mono text-label font-bold text-ink-2">{selected.code}</span>
-                        <Badge tone={cardState === 'valid' ? 'success' : cardState === 'blocked' ? 'critical' : 'warning'} dot>{selected.status}</Badge>
-                        {selectedCard && <Badge tone="neutral" icon={<QrCode size={14} />}>Card {selectedCard.issueNo}</Badge>}
-                      </div>
-                      <h2 className="mt-1 font-display text-h3 font-semibold leading-tight text-ink">{selected.name}</h2>
-                      <p className="mt-0.5 text-ui text-ink-2">{selected.trade || 'General worker'}, {selected.owner}, {projectName}</p>
-                    </div>
-                    <div className="flex w-full flex-wrap gap-2 sm:w-auto">
-                      <Button variant="primary" size="md" icon={<Printer size={14} />} onClick={() => setPrintOpen(true)} disabled={!selectedCard}>{cardState === 'valid' ? 'Print card' : 'Print preview'}</Button>
-                      {cardsQuery.data?.canReissue && selectedCard && <Button variant="secondary" size="md" icon={<RefreshCw size={14} />} onClick={() => setReissueOpen(true)}>New card</Button>}
-                      <Button variant="ghost" size="md" icon={<IdCardIcon size={14} />} onClick={() => openRecord({ id: selected.id, type: 'worker', module: selected.module })}>Worker record</Button>
-                  </div>
-                  <div className="mt-4"><InlineAlert tone={guidance.tone} title={guidance.title}>{guidance.body}</InlineAlert></div>
-                  </div>
-                  <div className="mt-4 border-t border-line-soft pt-4">
-                    <PersonPhotoPanel type="worker" id={selected.id} name={selected.name} code={selected.code} index={photoIndex} canEdit={canEditPhotos} projectId={selected.projectId} />
-                  </div>
-                </div>
-
-                <div className="surface p-4 sm:p-6">
-                  <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <h3 className="font-display text-sub font-semibold text-ink">Front and back, 85.6 by 54 mm</h3>
-                    </div>
-                    {selectedCard && (
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <Button size="md" variant="secondary" icon={<ExternalLink size={14} />} onClick={() => window.open(selectedCard.verifyUrl, '_blank', 'noopener,noreferrer')}>Open card check</Button>
-                        <Button size="md" variant="ghost" icon={<Copy size={14} />} onClick={() => { void copyLink(selectedCard) }}>Copy link</Button>
-                      </div>
-                    )}
-                  </div>
-                  <div className="mx-auto max-w-[540px] space-y-4">
-                    <IdCardFront data={cardData} state={cardState} />
-                    <IdCardBack data={cardData} state={cardState} />
-                  </div>
-                  <dl className="mt-6 grid gap-x-5 gap-y-3 border-t border-line-soft pt-4 sm:grid-cols-2 lg:grid-cols-3">
-                    <Fact icon={<QrCode size={14} />} label="QR code opens" value={selectedCard ? selectedCard.verifyUrl.replace(/^https?:\/\//, '') : 'Loading…'} mono />
-                    <Fact icon={<ShieldCheck size={14} />} label="Valid until" value={selectedCard?.validUntil ? formatDate(selectedCard.validUntil) : 'Until project exit'} />
-                    <Fact icon={<History size={14} />} label="Card issued" value={selectedCard ? `${formatDateTime(selectedCard.issuedAt)}${selectedCard.issuedByName ? `, by ${issuerName(selectedCard.issuedByName)}` : ''}` : '—'} />
-                    <Fact icon={<Building2 size={14} />} label="Company" value={selected.owner} />
-                    <Fact icon={<Droplet size={14} />} label="Blood group" value={textMeta(selected, 'bloodGroup') ?? 'Not recorded'} />
-                    <Fact icon={<AlertTriangle size={14} />} label="Emergency contact (back)" value={textMeta(selected, 'emergencyContact') ?? 'Site control room'} />
-                  </dl>
-                  <p className="mt-4 text-meta leading-relaxed text-ink-3">
-                    The QR holds only a random card code and the details printed on the card. Phone numbers and ID numbers are never printed or shown in the card check. Issuing a new card stops the old QR at once.
-                  </p>
-                  {cardsQuery.data?.canReissue && selectedCard && <CardHistory workerId={selected.id} issueNo={selectedCard.issueNo} />}
-                </div>
-              </div>
+          {/* The selected worker's card */}
+          <section ref={workspaceRef} className="min-w-0 scroll-mt-[4.5rem] lg:scroll-mt-7" aria-label="ID card">
+            {selected && cardData && (
+              <SelectedCard
+                worker={selected}
+                card={selectedCard}
+                state={cardState}
+                data={cardData}
+                face={face}
+                onFace={setFace}
+                projectName={projectId === 'all' ? projectOf(selected)?.name : undefined}
+                photo={<PersonPhotoPanel type="worker" id={selected.id} name={selected.name} code={selected.code} index={photoIndex} canEdit={canEditPhotos} projectId={selected.projectId} layout="row" className="self-start md:w-60" />}
+                canReissue={Boolean(cardsQuery.data?.canReissue)}
+                onPrint={() => setPrintOpen(true)}
+                onReissue={() => setReissueOpen(true)}
+                onOpenRecord={() => openRecord({ id: selected.id, type: 'worker', module: selected.module })}
+                onCopyLink={(card) => { void copyLink(card) }}
+              />
             )}
           </section>
         </div>
@@ -353,25 +332,79 @@ export function IdCardsPage() {
         <PrintOptionsDialog
           open={printOpen}
           onOpenChange={setPrintOpen}
-          workerName={selected.name}
-          selectedValid={cardState === 'valid'}
           allCount={printableAll.length}
-          onPrint={(which, layout, tone) => { void startPrint(which, layout, tone) }}
+          onPrint={(which, layout, tone) => startPrint(which, layout, tone)}
         />
       )}
       {selected && selectedCard && (
-        <ReissueDialog open={reissueOpen} onOpenChange={setReissueOpen} worker={selected} card={selectedCard} />
+        <ReissueDialog key={`${selected.id}:${selectedCard.issueNo}`} open={reissueOpen} onOpenChange={setReissueOpen} worker={selected} card={selectedCard} />
       )}
-      {printJob && <IdCardPrint cards={printJob.cards} layout={printJob.layout} tone={printJob.tone} projectName={projectName} onDone={() => setPrintJob(null)} />}
+      {printJob && <IdCardPrint cards={printJob.cards} layout={printJob.layout} tone={printJob.tone} projectName={scopeName} onDone={() => setPrintJob(null)} />}
     </div>
   )
 }
 
-function Fact({ icon, label, value, mono }: { icon: ReactNode; label: string; value: string; mono?: boolean }) {
+/** One worker's card: who it is and what can be done, the card itself, then the facts behind it. */
+function SelectedCard({ worker, card, state, data, face, onFace, projectName, photo, canReissue, onPrint, onReissue, onOpenRecord, onCopyLink }: {
+  worker: RecordRow; card: IdCardInfo | undefined; state: IdCardState; data: IdCardData; face: 'front' | 'back'; onFace: (face: 'front' | 'back') => void
+  projectName?: string; photo: ReactNode; canReissue: boolean; onPrint: () => void; onReissue: () => void; onOpenRecord: () => void; onCopyLink: (card: IdCardInfo) => void
+}) {
+  const badge = stateBadge(worker, card, state)
+  // Why a card is refused is worth one line; "pending" and "valid" are already on the badge and on the card.
+  const refusal = card?.blocked ? 'Blocked in ID card control. The gate refuses this card.' : card?.expired ? `Expired on ${formatDate(card.validUntil)}. Issue a new card to renew it.` : null
   return (
-    <div className="flex items-start gap-2.5">
-      <span className="mt-0.5 shrink-0 text-ink-3">{icon}</span>
-      <div className="min-w-0"><dt className="text-meta font-semibold text-ink-3">{label}</dt><dd className={cn('break-all text-ui font-semibold text-ink', mono && 'font-mono text-label')}>{value}</dd></div>
+    <div className="surface overflow-hidden">
+      <div className="flex flex-wrap items-start gap-x-4 gap-y-3 p-4 sm:p-5">
+        <div className="min-w-0 flex-1 basis-64">
+          <h2 className="break-words font-display text-h3 font-bold leading-tight text-ink">{worker.name}</h2>
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+            <CodeTag>{worker.code}</CodeTag>
+            <Badge tone={badge.tone} dot>{badge.label}</Badge>
+            {card && card.issueNo > 1 && <Badge tone="neutral">Card {card.issueNo}</Badge>}
+            <span className="text-ui text-ink-2">{worker.trade || 'General worker'}{projectName ? `, ${projectName}` : ''}</span>
+          </div>
+        </div>
+        <div className="flex w-full items-center gap-2 sm:w-auto">
+          <Button variant="primary" className="max-sm:h-12 max-sm:flex-1" icon={<Printer size={15} />} onClick={onPrint} disabled={!card}>Print</Button>
+          {canReissue && card && <Button variant="secondary" className="max-sm:h-12 max-sm:flex-1" icon={<RefreshCw size={15} />} onClick={onReissue}>New card</Button>}
+          <MoreMenu label={`More for ${worker.name}`} className="max-sm:size-12">
+            <DropdownMenuItem onSelect={onOpenRecord}><IdCardIcon size={16} className="text-ink-3" />Worker record</DropdownMenuItem>
+            {card && <DropdownMenuItem onSelect={() => window.open(card.verifyUrl, '_blank', 'noopener,noreferrer')}><ExternalLink size={16} className="text-ink-3" />Open card check</DropdownMenuItem>}
+            {card && <DropdownMenuItem onSelect={() => onCopyLink(card)}><Copy size={16} className="text-ink-3" />Copy link</DropdownMenuItem>}
+          </MoreMenu>
+        </div>
+        {refusal && (
+          <div className="flex w-full items-start gap-2.5 rounded-xl bg-tile-critical px-3.5 py-2.5 text-ui font-medium leading-snug text-ink" role="status">
+            <SignMark tone="critical" size={12} className="mt-1" />
+            {refusal}
+          </div>
+        )}
+      </div>
+
+      {/* The card, exactly as it prints */}
+      <div className="border-y border-line-soft bg-surface-2 px-4 py-4 sm:px-6 sm:py-5">
+        <div className="mx-auto max-w-[540px]">
+          <SegmentedControl className="mb-3" options={[{ value: 'front', label: 'Front' }, { value: 'back', label: 'Back' }]} value={face} onChange={onFace} />
+          {face === 'front' ? <IdCardFront data={data} state={state} /> : <IdCardBack data={data} state={state} />}
+        </div>
+      </div>
+
+      {/* The photo and the facts behind the card */}
+      <div className="grid grid-cols-1 gap-x-8 gap-y-5 p-4 sm:p-5 md:grid-cols-[auto_minmax(0,1fr)]">
+        {photo}
+        <DetailGrid
+          className="content-start gap-y-3"
+          items={[
+            { label: 'Valid until', value: card?.validUntil ? formatDate(card.validUntil) : 'Until project exit' },
+            { label: 'Issued', value: card ? `${formatDateTime(card.issuedAt)}${card.issuedByName ? `, by ${issuerName(card.issuedByName)}` : ''}` : formatDate(worker.date) },
+            { label: 'Company', value: worker.owner },
+            { label: 'Blood group', value: textMeta(worker, 'bloodGroup') ?? 'Not recorded' },
+            { label: 'Emergency contact', value: textMeta(worker, 'emergencyContact') ?? 'Site control room', wide: true },
+            ...(card ? [{ label: 'QR code opens', value: <span className="break-all font-mono text-label">{card.verifyUrl.replace(/^https?:\/\//, '')}</span>, wide: true }] : []),
+          ]}
+        />
+      </div>
+      {canReissue && card && <CardHistory workerId={worker.id} issueNo={card.issueNo} />}
     </div>
   )
 }
@@ -380,16 +413,15 @@ function CardHistory({ workerId, issueNo }: { workerId: string; issueNo: number 
   const query = useQuery({ queryKey: ['id-card-history', workerId, issueNo], queryFn: ({ signal }) => getCardHistory(workerId, signal), enabled: issueNo > 1 })
   if (issueNo <= 1 || !query.data?.history.length) return null
   return (
-    <div className="mt-4 border-t border-line-soft pt-4">
-      <div className="mb-2 flex items-center gap-1.5 text-label font-semibold text-ink-2"><History size={14} />Earlier cards</div>
-      <ul className="space-y-1.5">
+    <div className="border-t border-line-soft px-4 py-3.5 sm:px-5">
+      <h3 className="text-label font-semibold text-ink-2">Earlier cards</h3>
+      <ul className="mt-1.5 divide-y divide-line-soft">
         {query.data.history.map((entry) => (
-          <li key={entry.id} className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-label text-ink-2">
-            <span className="font-bold text-ink">Card {entry.issueNo}</span>
+          <li key={entry.id} className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 py-1.5 text-label text-ink-2">
+            <span className="font-semibold text-ink">Card {entry.issueNo}</span>
             <Badge tone={entry.status === 'active' ? 'success' : 'neutral'}>{entry.status === 'active' ? 'In use' : 'Stopped'}</Badge>
             <span>Issued {formatDate(entry.issuedAt.slice(0, 10))}{entry.issuedByName ? ` by ${issuerName(entry.issuedByName)}` : ''}</span>
             {entry.reason && <span className="text-ink-3">{entry.reason}</span>}
-            <span className="font-mono text-ink-3">ends …{entry.codeEnd}</span>
           </li>
         ))}
       </ul>
@@ -397,58 +429,54 @@ function CardHistory({ workerId, issueNo }: { workerId: string; issueNo: number 
   )
 }
 
-function PrintOptionsDialog({ open, onOpenChange, workerName, selectedValid, allCount, onPrint }: {
-  open: boolean; onOpenChange: (open: boolean) => void; workerName: string; selectedValid: boolean; allCount: number
-  onPrint: (which: 'one' | 'all', layout: PrintLayout, tone: IdCardTone) => void
+/** A label over a row of choices. */
+function Choice({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div role="group" aria-label={label}>
+      <div className="label">{label}</div>
+      {children}
+    </div>
+  )
+}
+
+const choiceRow = 'flex w-full [&>button]:flex-1 [&>button]:justify-center'
+
+function PrintOptionsDialog({ open, onOpenChange, allCount, onPrint }: {
+  open: boolean; onOpenChange: (open: boolean) => void; allCount: number
+  onPrint: (which: 'one' | 'all', layout: PrintLayout, tone: IdCardTone) => Promise<void>
 }) {
   const [which, setWhich] = useState<'one' | 'all'>('one')
   const [layout, setLayout] = useState<PrintLayout>('sheet')
   const [tone, setTone] = useState<IdCardTone>('dark')
-  const option = (active: boolean) => cn('flex w-full items-start gap-3 rounded-lg border px-3.5 py-3 text-left transition-colors focus-visible:outline-2 focus-visible:outline-focus', active ? 'border-action bg-info-soft' : 'border-line bg-surface-2 hover:border-ink-3/50')
-  const radio = (active: boolean) => cn('mt-0.5 grid size-4 shrink-0 place-items-center rounded-full border-2', active ? 'border-action bg-action' : 'border-ink-3')
+  const [busy, setBusy] = useState(false)
+  const all = which === 'all' && allCount > 1
+  const print = async () => {
+    setBusy(true)
+    try { await onPrint(all ? 'all' : 'one', layout, tone) } finally { setBusy(false) }
+  }
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent variant="center">
+      <DialogContent className="max-w-md" aria-describedby={undefined}>
         <DialogHeader>
-          <DialogTitle>Print ID cards</DialogTitle>
-          <DialogDescription>Cards print at real size, 85.6 × 54 mm. In the print window choose “Actual size” or 100% scale.</DialogDescription>
+          <DialogTitle>Print ID card</DialogTitle>
         </DialogHeader>
         <DialogBody className="space-y-4">
-          <fieldset className="space-y-2">
-            <legend className="label mb-1.5">Which cards</legend>
-            <button type="button" role="radio" aria-checked={which === 'one'} onClick={() => setWhich('one')} className={option(which === 'one')}>
-              <span className={radio(which === 'one')} /><span><span className="block text-body font-bold text-ink">{workerName}</span><span className="text-label text-ink-2">{selectedValid ? 'This worker’s card' : 'Preview only, marked “Not valid for site access”'}</span></span>
-            </button>
-            <button type="button" role="radio" aria-checked={which === 'all'} disabled={allCount === 0} onClick={() => setWhich('all')} className={cn(option(which === 'all'), allCount === 0 && 'opacity-50')}>
-              <span className={radio(which === 'all')} /><span><span className="block text-body font-bold text-ink">All cleared workers in the list ({allCount})</span><span className="text-label text-ink-2">Four cards on each A4 sheet</span></span>
-            </button>
-          </fieldset>
-          <fieldset className="space-y-2">
-            <legend className="label mb-1.5">Printer</legend>
-            <div className="grid gap-2 sm:grid-cols-2">
-              <button type="button" role="radio" aria-checked={layout === 'sheet'} onClick={() => setLayout('sheet')} className={option(layout === 'sheet')}>
-                <span className={radio(layout === 'sheet')} /><span><span className="block text-body font-bold text-ink">Office printer</span><span className="text-label text-ink-2">A4 sheet with cut marks</span></span>
-              </button>
-              <button type="button" role="radio" aria-checked={layout === 'card'} onClick={() => setLayout('card')} className={option(layout === 'card')}>
-                <span className={radio(layout === 'card')} /><span><span className="block text-body font-bold text-ink">Card printer</span><span className="text-label text-ink-2">One 85.6 × 54 mm page per side</span></span>
-              </button>
-            </div>
-          </fieldset>
-          <fieldset className="space-y-2">
-            <legend className="label mb-1.5">Card colour</legend>
-            <div className="grid gap-2 sm:grid-cols-2">
-              <button type="button" role="radio" aria-checked={tone === 'dark'} onClick={() => setTone('dark')} className={option(tone === 'dark')}>
-                <span className={radio(tone === 'dark')} /><span><span className="block text-body font-bold text-ink">Dark</span><span className="text-label text-ink-2">Same as on screen</span></span>
-              </button>
-              <button type="button" role="radio" aria-checked={tone === 'light'} onClick={() => setTone('light')} className={option(tone === 'light')}>
-                <span className={radio(tone === 'light')} /><span><span className="block text-body font-bold text-ink">White</span><span className="text-label text-ink-2">Uses less ink</span></span>
-              </button>
-            </div>
-          </fieldset>
+          {allCount > 1 && (
+            <Choice label="Cards">
+              <SegmentedControl size="lg" className={choiceRow} options={[{ value: 'one', label: 'This card' }, { value: 'all', label: `All cleared (${allCount})` }]} value={which} onChange={setWhich} />
+            </Choice>
+          )}
+          <Choice label="Paper">
+            <SegmentedControl size="lg" className={choiceRow} options={[{ value: 'sheet', label: 'A4 sheet' }, { value: 'card', label: 'Card printer' }]} value={layout} onChange={setLayout} />
+          </Choice>
+          <Choice label="Card colour">
+            <SegmentedControl size="lg" className={choiceRow} options={[{ value: 'dark', label: 'Dark' }, { value: 'light', label: 'White' }]} value={tone} onChange={setTone} />
+          </Choice>
+          <p className="text-label leading-snug text-ink-3">In the print window, choose “Actual size” (100%).</p>
         </DialogBody>
         <DialogFooter>
-          <Button variant="ghost" size="md" onClick={() => onOpenChange(false)}>Cancel</Button>
-          <Button variant="primary" size="md" icon={<Printer size={15} />} onClick={() => onPrint(which, layout, tone)}>Print</Button>
+          <Button variant="ghost" onClick={() => onOpenChange(false)}>Cancel</Button>
+          <Button variant="primary" icon={<Printer size={15} />} loading={busy} onClick={() => { void print() }}>{all ? `Print ${allCount} cards` : 'Print'}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -469,41 +497,40 @@ function ReissueDialog({ open, onOpenChange, worker, card }: { open: boolean; on
     onSuccess: (data) => {
       refresh()
       onOpenChange(false)
-      toast.success(`New card issued for ${worker.name}`, `Card ${data.card.issueNo} is ready to print. The old card no longer works.`)
+      toast.success(`New card issued for ${worker.name}`, `Card ${data.card.issueNo} is ready to print.`)
     },
   })
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent variant="center">
+      <DialogContent className="max-w-md" aria-describedby={undefined}>
         <DialogHeader>
-          <DialogTitle>Issue a new card</DialogTitle>
-          <DialogDescription>{worker.name}, {worker.code}, now card {card.issueNo}</DialogDescription>
+          <DialogTitle>New card for {worker.name}</DialogTitle>
         </DialogHeader>
         <form onSubmit={(event) => { event.preventDefault(); mutation.mutate() }}>
           <DialogBody className="space-y-4">
-            <InlineAlert tone="warning" title="The old card stops working at once">The gate refuses it and its QR shows “Old card — not valid”. Print and hand over the new card.</InlineAlert>
+            <InlineAlert tone="warning">The old card stops working at once.</InlineAlert>
             <div>
               <label htmlFor="reissue-reason" className="label">Reason</label>
-              <select id="reissue-reason" className="field h-10" value={reason} onChange={(event) => setReason(event.target.value)}>
+              <select id="reissue-reason" className="field" value={reason} onChange={(event) => setReason(event.target.value)}>
                 {[...REISSUE_REASONS, 'Other'].map((item) => <option key={item} value={item}>{item}</option>)}
               </select>
             </div>
             {reason === 'Other' && (
               <div>
                 <label htmlFor="reissue-other" className="label">Describe the reason</label>
-                <input id="reissue-other" className="field h-10" value={otherReason} maxLength={200} onChange={(event) => setOtherReason(event.target.value)} required minLength={3} />
+                <input id="reissue-other" className="field" value={otherReason} maxLength={200} onChange={(event) => setOtherReason(event.target.value)} required minLength={3} />
               </div>
             )}
             <div>
-              <label htmlFor="reissue-valid" className="label">Valid until</label>
-              <input id="reissue-valid" type="date" className="field h-10" value={validUntil} min={todayISO()} onChange={(event) => setValidUntil(event.target.value)} aria-describedby="reissue-valid-hint" />
-              <p id="reissue-valid-hint" className="mt-1 text-label text-ink-3">Leave empty if the card is valid until the worker leaves the project.</p>
+              <label htmlFor="reissue-valid" className="label">Valid until (optional)</label>
+              <input id="reissue-valid" type="date" className="field" value={validUntil} min={todayISO()} onChange={(event) => setValidUntil(event.target.value)} aria-describedby="reissue-valid-hint" />
+              <p id="reissue-valid-hint" className="mt-1 text-label leading-snug text-ink-3">Empty means until the worker leaves the project.</p>
             </div>
             {mutation.isError && <InlineAlert tone="critical">{(mutation.error as Error).message}</InlineAlert>}
           </DialogBody>
           <DialogFooter>
-            <Button variant="ghost" size="md" onClick={() => onOpenChange(false)}>Cancel</Button>
-            <Button type="submit" variant="primary" icon={<RefreshCw size={14} />} loading={mutation.isPending} disabled={finalReason.length < 3}>Issue new card</Button>
+            <Button variant="ghost" onClick={() => onOpenChange(false)}>Cancel</Button>
+            <Button type="submit" variant="primary" loading={mutation.isPending} disabled={finalReason.length < 3}>Issue new card</Button>
           </DialogFooter>
         </form>
       </DialogContent>

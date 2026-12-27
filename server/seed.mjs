@@ -1,4 +1,4 @@
-// SENTRAVA sample dataset. Local development data only — not a real organization.
+// SANTRA sample dataset. Local development data only — not a real organization.
 
 export const sampleProjects = [
   ['PR-2026-001', 'Metro Rail Depot', 'Active'],
@@ -185,7 +185,7 @@ export const extraRecords = [
   ['Integrations', 'integration', 'WhatsApp Business Cloud API', 'INT-002', 'IT Administrator', 'Connected', '2026-12-31', P1, '', 'Medium', 'Cloud', 'Template messages for approvals and alerts.', { provider: 'Meta', status: 'Connected' }],
   ['Integrations', 'integration', 'Access control — turnstile controller', 'INT-003', 'IT Administrator', 'Needs attention', '2026-12-20', P1, '', 'High', 'North Gate', 'Controller firmware v2.4.1 certificate expiring.', { provider: 'HID', status: 'Error' }],
   ['Integrations', 'integration', 'Tally ERP material reconciliation', 'INT-004', 'IT Administrator', 'Not configured', '2026-12-31', P3, '', 'Low', 'Cloud', 'Planned integration for material gate passes.', { provider: 'Tally', status: 'Planned' }],
-  ['Organization Settings', 'setting', 'Organization profile', 'SET-ORG-01', 'Org Admin', 'Active', '2026-12-31', P1, '', 'Low', 'Organization', 'SENTRAVA Infra Projects Pvt Ltd — 6 projects, 482 users.', { orgName: 'SENTRAVA Infra Projects' }],
+  ['Organization Settings', 'setting', 'Organization profile', 'SET-ORG-01', 'Org Admin', 'Active', '2026-12-31', P1, '', 'Low', 'Organization', 'SANTRA Infra Projects Pvt Ltd — 6 projects, 482 users.', { orgName: 'SANTRA Infra Projects' }],
   ['Organization Settings', 'setting', 'Data retention policy', 'SET-SEC-04', 'Org Admin', 'Active', '2026-12-31', P1, '', 'Low', 'Organization', 'Audit events retained 7 years; records 10 years.', { retention: '7 years' }],
   ['Organization Settings', 'setting', 'Regional formats', 'SET-LOC-02', 'Org Admin', 'Active', '2026-12-31', P1, '', 'Low', 'Organization', 'Asia/Kolkata · DD MMM YYYY · IST · English / தமிழ்.', { timezone: 'Asia/Kolkata' }],
   ['System Health', 'system', 'SQLite local node', 'SYS-01', 'Platform', 'Operational', '2026-12-31', P1, '', 'Low', 'Local node', 'Embedded API and database running on the local workstation.', { uptime: '99.98%' }],

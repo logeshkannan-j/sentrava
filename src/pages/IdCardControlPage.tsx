@@ -1,22 +1,26 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import {
-  BadgeCheck, IdCard, RefreshCw, RotateCcw, Search, ShieldAlert, ShieldCheck, ShieldX, UserCheck,
-} from 'lucide-react'
+import { BadgeCheck, Hourglass, IdCard, RotateCcw, ShieldCheck, ShieldX, UserPlus } from 'lucide-react'
 import { useMemo, useState, type FormEvent } from 'react'
 import { useApp } from '../lib/app-context'
 import { ApiError, getIdCardControl, setIdCardControl } from '../lib/api'
-import type { IdCardControlRow, IdCardState } from '../lib/types'
-import { cn, formatDateTime, statusTone, type Tone } from '../lib/utils'
-import { PersonPhoto } from '../components/idcards/PersonPhoto'
 import { usePhotoIndex, type PhotoIndex } from '../lib/id-cards'
-import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog'
-import { KpiCard } from '../components/ui/kpi-card'
-import { Badge, Button, PageHeader, SignMark } from '../components/ui/primitives'
-import { EmptyState, ErrorState, InlineAlert, Skeleton } from '../components/ui/states'
+import type { IdCardControlRow } from '../lib/types'
+import { cn, formatDate, formatDateTime, type Tone } from '../lib/utils'
+import { PersonPhoto } from '../components/idcards/PersonPhoto'
+import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog'
+import { KpiStrip, type KpiItem } from '../components/ui/kpi'
+import { DropdownMenuItem } from '../components/ui/menu'
+import { Badge, Button, PageHeader, RefreshButton } from '../components/ui/primitives'
+import { EmptyState, ErrorState } from '../components/ui/states'
 import { useToast } from '../components/ui/toast'
-import { ErrorList, FilterChip, TextAreaField, formInputClass, formLabelClass, useDebouncedValue } from '../components/workforce/shared'
+import { ErrorList, TextAreaField } from '../components/workforce/shared'
+import { CodeTag, ProjectScopeNotice, RegisterPanel, RowMenu, RowsSkeleton, SearchField } from '../components/workforce/list'
 
-type StateFilter = 'all' | IdCardState
+/** What the figures filter by: cards that work at the gate, cards waiting on the worker, cards the safety team stopped. */
+type Group = 'all' | 'cleared' | 'pending' | 'rejected'
+
+/** Figures and the search box appear once there are enough cards to need them. */
+const MANY_CARDS = 6
 
 const REJECTION_PRESETS = [
   'Identity documents could not be verified',
@@ -26,15 +30,17 @@ const REJECTION_PRESETS = [
   'Duplicate or forged credential suspected',
 ]
 
-function cardStateMeta(state: IdCardState): { tone: Tone; label: string } {
-  if (state === 'Rejected') return { tone: 'critical', label: 'Rejected, gate blocked' }
-  if (state === 'Approved') return { tone: 'gold', label: 'Approved' }
-  if (state === 'Pending') return { tone: 'warning', label: 'Pending onboarding' }
-  return { tone: 'success', label: 'Active, cleared automatically' }
-}
+const groupOf = (card: IdCardControlRow): Exclude<Group, 'all'> => (card.cardState === 'Rejected' ? 'rejected' : card.cardState === 'Pending' ? 'pending' : 'cleared')
 
-function workerStatusTone(status: string): Tone {
-  return status === 'Inside' ? 'success' : status === 'Active' || status === 'Outside' ? 'info' : statusTone(status)
+/** A worker whose own status lets a card work at the gate. Only such a card can be approved by hand. */
+const workerCleared = (card: IdCardControlRow) => card.workerStatus === 'Active' || card.workerStatus === 'Inside' || card.workerStatus === 'Outside'
+
+/** The one badge of a card. A card that waits on its worker shows what the worker is waiting for. */
+function cardBadge(card: IdCardControlRow): { tone: Tone; label: string } {
+  if (card.cardState === 'Rejected') return { tone: 'critical', label: 'Rejected' }
+  if (card.cardState === 'Approved') return { tone: 'success', label: 'Approved' }
+  if (card.cardState === 'Pending') return { tone: 'warning', label: card.workerStatus }
+  return { tone: 'success', label: 'Cleared' }
 }
 
 function RejectDialog({ card, onClose, onDone }: { card: IdCardControlRow; onClose: () => void; onDone: (card: IdCardControlRow) => void }) {
@@ -45,7 +51,7 @@ function RejectDialog({ card, onClose, onDone }: { card: IdCardControlRow; onClo
   const submit = async (event: FormEvent) => {
     event.preventDefault()
     if (saving) return
-    if (reason.trim().length < 3) { setIssues(['Add a rejection reason of at least 3 characters so the gate operator and the worker know why access is blocked.']); return }
+    if (reason.trim().length < 3) { setIssues(['Give a reason of at least 3 characters.']); return }
     setSaving(true)
     setIssues([])
     try {
@@ -59,31 +65,22 @@ function RejectDialog({ card, onClose, onDone }: { card: IdCardControlRow; onClo
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !saving) onClose() }}>
-      <DialogContent>
+      <DialogContent className="max-w-md" aria-describedby={undefined}>
         <form onSubmit={submit} noValidate>
           <DialogHeader>
             <DialogTitle>Reject ID card for {card.name}</DialogTitle>
-            <DialogDescription>
-              {card.code}, {card.trade || 'General operative'}, {card.contractor || 'Contractor not recorded'}. Rejecting takes effect at once. The gate will refuse this card and show the reason to the gate operator.
-            </DialogDescription>
           </DialogHeader>
           <DialogBody className="space-y-3">
-            <TextAreaField label="Rejection reason" value={reason} onChange={setReason} rows={3} maxLength={300} required placeholder="Say why this ID card is being rejected" hint={`${reason.trim().length}/300 characters, shown to the gate operator and recorded in the audit trail.`} />
-            <div>
-              <span className={formLabelClass}>Common reasons, press one to use it</span>
-              <div className="flex flex-wrap gap-1.5">
-                {REJECTION_PRESETS.map((preset) => (
-                  <button key={preset} type="button" onClick={() => setReason(preset)} className={cn('min-h-10 rounded-lg border px-3 py-1.5 text-label font-semibold transition-colors', reason === preset ? 'border-action bg-info-soft text-ink' : 'border-line bg-surface-2 text-ink-2 hover:bg-surface-3 hover:text-ink')}>
-                    {preset}
-                  </button>
-                ))}
-              </div>
-            </div>
+            <TextAreaField label="Reason" value={reason} onChange={setReason} rows={3} maxLength={300} hint="The gate operator sees this when the card is scanned." />
+            <select className="field h-10 min-h-0 cursor-pointer py-0 text-ui" value="" onChange={(event) => { if (event.target.value) setReason(event.target.value) }} aria-label="Use a common reason">
+              <option value="">Use a common reason</option>
+              {REJECTION_PRESETS.map((preset) => <option key={preset} value={preset}>{preset}</option>)}
+            </select>
             <ErrorList issues={issues} />
           </DialogBody>
           <DialogFooter>
-            <Button variant="ghost" size="md" onClick={onClose} disabled={saving}>Cancel</Button>
-            <Button type="submit" variant="danger" size="md" loading={saving} icon={<ShieldX size={14} />}>Reject card and block the gate</Button>
+            <Button variant="ghost" onClick={onClose} disabled={saving}>Cancel</Button>
+            <Button type="submit" variant="danger" loading={saving}>Reject card</Button>
           </DialogFooter>
         </form>
       </DialogContent>
@@ -91,84 +88,77 @@ function RejectDialog({ card, onClose, onDone }: { card: IdCardControlRow; onClo
   )
 }
 
-function CardControlItem({ card, canControl, canDecide, busy, onApprove, onReject, onReset, photoIndex }: {
+function CardControlRow({ card, photoIndex, canDecide, busy, waiting, onOpen, onApprove, onReject, onReset }: {
   card: IdCardControlRow
   photoIndex: PhotoIndex | undefined
-  canControl: boolean
+  /** This person may change cards, and one project is chosen. */
   canDecide: boolean
+  /** This card's decision is being saved. */
   busy: boolean
+  /** Another card's decision is being saved. */
+  waiting: boolean
+  /** Opens the worker's record; left out for people who may not open worker records. */
+  onOpen?: () => void
   onApprove: () => void
   onReject: () => void
   onReset: () => void
 }) {
-  const stateMeta = cardStateMeta(card.cardState)
-  const pendingOnboarding = card.workerStatus !== 'Active' && card.workerStatus !== 'Inside' && card.workerStatus !== 'Outside'
-  const disabled = !canDecide || busy
+  const badge = cardBadge(card)
+  const rejected = card.decision === 'rejected'
+  const decidedBy = card.decidedByName || card.decidedBy
+  const stamp = card.decision === 'auto' ? '' : [decidedBy, card.decidedAt ? formatDateTime(card.decidedAt) : ''].filter(Boolean).join(', ')
+  const canApprove = card.decision !== 'approved' && workerCleared(card)
+  const canResetFromMenu = card.decision === 'approved'
+  const disabled = busy || waiting
+  const nameClass = 'text-left text-ui font-semibold leading-snug text-ink'
   return (
-    <article className={cn('surface flex flex-col p-4', card.cardState === 'Rejected' && 'border-critical')} aria-label={`${card.name}, ${card.code}`}>
-      <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
-        <PersonPhoto type="worker" id={card.workerId} name={card.name} code={card.code} index={photoIndex} className="aspect-[4/5] w-12 shrink-0 border border-line" rounded="lg" />
-        <div className="min-w-0 flex-1 basis-[180px]">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <h3 className="text-body font-bold leading-tight text-ink">{card.name}</h3>
-            <span className="rounded-sm bg-surface-3 px-1.5 py-0.5 font-mono text-meta font-bold text-ink-2">{card.code}</span>
-          </div>
-          <p className="mt-0.5 text-label text-ink-2">{card.trade || 'General operative'}, {card.contractor || 'Contractor not recorded'}</p>
-          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-            <Badge tone={workerStatusTone(card.workerStatus)}>Worker is {card.workerStatus.toLowerCase()}</Badge>
-            {card.dueDate && <span className="text-meta text-ink-3">Induction date {card.dueDate}</span>}
-          </div>
+    <li
+      aria-label={`${card.name}, ${card.code}`}
+      className={cn(
+        'relative grid grid-cols-[2.5rem_minmax(0,1fr)] items-start gap-x-3 gap-y-2 px-4 py-3.5 sm:px-5 lg:items-center lg:gap-x-5',
+        canDecide ? 'lg:grid-cols-[2.5rem_minmax(0,1.3fr)_minmax(0,1.7fr)_9.5rem]' : 'lg:grid-cols-[2.5rem_minmax(0,1.3fr)_minmax(0,1.7fr)]',
+        onOpen && 'transition-colors hover:bg-surface-2',
+      )}
+    >
+      {card.cardState === 'Rejected' && <span className="hazard-stripe absolute inset-y-0 left-0 w-1" aria-hidden="true" />}
+      <PersonPhoto type="worker" id={card.workerId} name={card.name} code={card.code} index={photoIndex} className="aspect-[4/5] w-10 shrink-0 border border-line" rounded="lg" />
+
+      <div className="min-w-0">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          {onOpen
+            ? <button type="button" onClick={onOpen} className={cn(nameClass, 'rounded-sm after:absolute after:inset-0')}>{card.name}</button>
+            : <span className={nameClass}>{card.name}</span>}
+          <CodeTag>{card.code}</CodeTag>
         </div>
-        <Badge tone={stateMeta.tone} dot className="ml-auto">{stateMeta.label}</Badge>
+        <p className="mt-0.5 truncate text-label text-ink-2">{[card.trade || 'General operative', card.contractor].filter(Boolean).join(', ')}</p>
       </div>
 
-      <div className={cn('mt-3 rounded-lg px-3 py-2.5 text-label leading-relaxed',
-        card.decision === 'rejected' ? 'bg-critical-soft' : card.decision === 'approved' ? 'bg-info-soft' : 'bg-surface-2')}>
-        {card.decision === 'rejected' ? (
-          <>
-            <div className="flex items-start gap-1.5 font-bold text-ink"><SignMark tone="critical" size={14} className="mt-1" />ID card rejected. The gate is blocked.</div>
-            <p className="mt-1 text-ui font-semibold text-ink">Reason: {card.reason || 'No reason recorded'}</p>
-            <p className="mt-1 text-meta text-ink-3">Rejected by {card.decidedByName || card.decidedBy || 'Safety team'}, {card.decidedAt ? formatDateTime(card.decidedAt) : 'time not recorded'}</p>
-          </>
-        ) : card.decision === 'approved' ? (
-          <>
-            <div className="flex items-start gap-1.5 font-bold text-ink"><SignMark tone="success" size={14} className="mt-1" />Approved by hand</div>
-            <p className="mt-1 text-meta text-ink-3">Approved by {card.decidedByName || card.decidedBy || 'Safety team'}, {card.decidedAt ? formatDateTime(card.decidedAt) : 'time not recorded'}. Gate clearance follows the worker status ({card.workerStatus}).</p>
-          </>
-        ) : (
-          <>
-            <div className="flex items-start gap-1.5 font-bold text-ink"><ShieldCheck size={14} className="mt-0.5 shrink-0 text-ink-3" />Automatic clearance</div>
-            <p className="mt-1 text-meta text-ink-3">
-              {card.cardState === 'Pending'
-                ? `No manual decision. The worker is still “${card.workerStatus}”, so the card cannot be approved or used at the gate until onboarding and induction clearance are complete.`
-                : 'No manual decision. An active worker card works at the gate unless safety rejects it here.'}
-            </p>
-          </>
-        )}
+      <div className="col-start-2 min-w-0 lg:col-start-auto">
+        <Badge tone={badge.tone} dot>{badge.label}</Badge>
+        {rejected && card.reason && <p className="mt-1 text-ui leading-snug text-ink">{card.reason}</p>}
+        {stamp && <p className="mt-0.5 text-meta text-ink-3">{rejected ? 'Rejected' : 'Approved'} by {stamp}</p>}
+        {card.cardState === 'Pending' && card.dueDate && <p className="mt-0.5 text-meta text-ink-3">Induction {formatDate(card.dueDate)}</p>}
       </div>
 
-      {canControl && (
-        <div className="mt-3 flex flex-wrap items-center gap-1.5">
-          <Button variant="success" size="md" icon={<BadgeCheck size={14} />} disabled={disabled || card.decision === 'approved' || pendingOnboarding}
-            title={pendingOnboarding ? 'Worker has not completed onboarding and induction clearance yet.' : card.decision === 'approved' ? 'Card is already approved.' : !canDecide ? 'Choose a project to control ID cards.' : undefined}
-            onClick={onApprove}>Approve card</Button>
-          <Button variant="danger" size="md" icon={<ShieldX size={14} />} disabled={disabled || card.decision === 'rejected'}
-            title={card.decision === 'rejected' ? 'Card is already rejected. Use “Reset to automatic” first if you need to change the decision.' : !canDecide ? 'Choose a project to control ID cards.' : undefined}
-            onClick={onReject}>Reject card</Button>
-          {card.decision !== 'auto' && (
-            <Button variant="secondary" size="md" icon={<RotateCcw size={14} />} disabled={disabled} title={!canDecide ? 'Choose a project to control ID cards.' : undefined} onClick={onReset}>Reset to automatic</Button>
-          )}
-          {pendingOnboarding && card.decision !== 'rejected' && (
-            <span className="w-full text-meta leading-relaxed text-ink-3">Approval unlocks once the worker is Active, Inside or Outside. You can still reject a pending card to stop it being used.</span>
-          )}
+      {canDecide && (
+        <div className="relative z-[1] col-start-2 flex items-center gap-1 lg:col-start-auto lg:justify-end">
+          {rejected
+            ? <Button variant="secondary" size="sm" className="h-10 lg:h-9" icon={<RotateCcw size={15} />} loading={busy} disabled={disabled} onClick={onReset} aria-label={`Reset the decision for ${card.name}`}>Reset</Button>
+            : <Button variant="secondary" size="sm" className="h-10 lg:h-9" disabled={disabled} onClick={onReject} aria-label={`Reject the card of ${card.name}`}>Reject</Button>}
+          {canApprove || canResetFromMenu ? (
+            <RowMenu label={`More for ${card.name}`}>
+              {canApprove && <DropdownMenuItem disabled={disabled} onSelect={onApprove}><BadgeCheck size={16} className="text-ink-3" />Approve</DropdownMenuItem>}
+              {canResetFromMenu && <DropdownMenuItem disabled={disabled} onSelect={onReset}><RotateCcw size={16} className="text-ink-3" />Reset</DropdownMenuItem>}
+            </RowMenu>
+          ) : <span className="size-10 shrink-0" aria-hidden="true" />}
         </div>
       )}
-    </article>
+    </li>
   )
 }
 
 export function IdCardControlPage() {
-  const { context, projectId, projects, setProjectId, navigate } = useApp()
+  const { context, projectId, projects, setProjectId, navigate, openRecord } = useApp()
   const queryClient = useQueryClient()
   const { data: photoIndex } = usePhotoIndex()
   const toast = useToast()
@@ -177,25 +167,35 @@ export function IdCardControlPage() {
   const needsProject = projectId === 'all'
   const canDecide = canControl && !needsProject
   const allowedTypes = context?.allowedTypes
-  const canOpenIdCards = allowedTypes === '*' || (Array.isArray(allowedTypes) && allowedTypes.includes('worker'))
+  const canOpenWorkers = allowedTypes === '*' || (Array.isArray(allowedTypes) && allowedTypes.includes('worker'))
+  const createTypes = context?.createTypes
+  const canRegister = createTypes === '*' || (Array.isArray(createTypes) && createTypes.includes('worker'))
 
   const [search, setSearch] = useState('')
-  const [stateFilter, setStateFilter] = useState<StateFilter>('all')
+  const [group, setGroup] = useState<Group>('all')
   const [rejecting, setRejecting] = useState<IdCardControlRow | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
-  const debouncedSearch = useDebouncedValue(search.trim(), 250)
 
+  // One request for every card of the project; the figures and the search narrow it in the browser.
   const cardsQuery = useQuery({
-    queryKey: ['id-card-control', projectId, debouncedSearch, stateFilter],
-    queryFn: ({ signal }) => getIdCardControl({ q: debouncedSearch || undefined, status: stateFilter === 'all' ? undefined : stateFilter }, signal),
+    queryKey: ['id-card-control', projectId],
+    queryFn: ({ signal }) => getIdCardControl({}, signal),
     enabled: canView,
     placeholderData: (previous) => previous,
   })
 
   const cards = useMemo(() => cardsQuery.data?.cards ?? [], [cardsQuery.data])
   const summary = cardsQuery.data?.summary ?? { total: 0, active: 0, approved: 0, pending: 0, rejected: 0 }
-  const eligible = summary.active + summary.approved
-  const hasFilters = Boolean(search.trim()) || stateFilter !== 'all'
+  const many = summary.total >= MANY_CARDS
+  const activeGroup: Group = many ? group : 'all'
+  const text = many ? search.trim().toLowerCase() : ''
+  const shown = useMemo(() => cards.filter((card) => {
+    if (activeGroup !== 'all' && groupOf(card) !== activeGroup) return false
+    if (text && !`${card.name} ${card.code} ${card.trade} ${card.contractor} ${card.workerStatus}`.toLowerCase().includes(text)) return false
+    return true
+  }), [cards, activeGroup, text])
+  const showAll = () => { setSearch(''); setGroup('all') }
+  const toggleGroup = (value: Exclude<Group, 'all'>) => setGroup((current) => (current === value ? 'all' : value))
 
   const invalidate = () => {
     void queryClient.invalidateQueries({ queryKey: ['id-card-control'] })
@@ -210,13 +210,9 @@ export function IdCardControlPage() {
     try {
       const result = await setIdCardControl(card.workerId, { decision })
       invalidate()
-      if (decision === 'approve') {
-        toast.success(`${result.card.name}'s ID card approved`, `${result.card.code}, gate clearance now follows the worker status (${result.card.workerStatus}).`)
-      } else {
-        toast.success(`${result.card.name}'s card reset to automatic clearance`, `${result.card.code}, ${result.card.cardState === 'Rejected' ? 'still rejected while the worker record is ' + result.card.workerStatus : 'the manual decision was removed'}.`)
-      }
+      toast.success(decision === 'approve' ? `${result.card.name}’s card approved` : `Decision removed for ${result.card.name}`)
     } catch (error) {
-      toast.error(decision === 'approve' ? 'Could not approve the ID card' : 'Could not reset the ID card', (error as Error).message)
+      toast.error(decision === 'approve' ? 'The card was not approved' : 'The card was not reset', (error as Error).message)
     } finally {
       setBusyId(null)
     }
@@ -225,118 +221,80 @@ export function IdCardControlPage() {
   const onRejected = (card: IdCardControlRow) => {
     setRejecting(null)
     invalidate()
-    toast.toast({ title: `${card.name}'s ID card rejected`, description: `The gate will refuse ${card.code}. Reason: ${card.reason}`, variant: 'warning' })
+    toast.toast({ title: `${card.name}’s card rejected`, description: `The gate now refuses ${card.code}.`, variant: 'warning' })
   }
 
   if (!canView) {
     return (
-      <div className="space-y-5">
-        <PageHeader title="ID card control" description="Approve, reject or reset worker ID cards. The gate follows your decision." />
+      <div className="space-y-6">
+        <PageHeader title="ID card control" />
         <div className="surface">
-          <EmptyState icon={<ShieldAlert size={22} />} title="You cannot open ID card control" description="Your role does not include access to the ID card control register. Administrators, the safety team, the HR / workforce manager and gate operators can view it." action={<Button variant="secondary" size="md" onClick={() => navigate('dashboard')}>Back to dashboard</Button>} />
+          <EmptyState icon={<IdCard size={22} strokeWidth={1.7} />} title="You can’t open ID card control" description="Ask an administrator for access." />
         </div>
       </div>
     )
   }
 
+  const loading = cardsQuery.isLoading && !cardsQuery.data
+  const failed = cardsQuery.isError && !cardsQuery.data
+  const blank = !loading && !failed && summary.total === 0
+
+  const figure = (id: Exclude<Group, 'all'>, label: string, value: number, tone: Tone, icon: KpiItem['icon'], hint?: string): KpiItem => ({
+    id, label, value, tone, icon, hint, onClick: () => toggleGroup(id), active: activeGroup === id, actionLabel: `${label}, ${value}. Show only these cards`,
+  })
+  const figures: KpiItem[] = many ? [
+    figure('cleared', 'Cleared for site', summary.active + summary.approved, 'success', ShieldCheck, `of ${summary.total} cards`),
+    figure('pending', 'Not cleared yet', summary.pending, 'warning', Hourglass),
+    figure('rejected', 'Rejected', summary.rejected, 'critical', ShieldX),
+  ] : []
+
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="ID card control"
-        description="Approve, reject or reset worker ID cards. A rejected card is refused at the gate at once, and the guard sees your reason."
-        actions={
-          <>
-            {canOpenIdCards && <Button variant="secondary" size="md" icon={<IdCard size={14} />} onClick={() => navigate('id-cards')}>ID cards</Button>}
-            {context?.canUseGate && <Button variant="secondary" size="md" icon={<ShieldCheck size={14} />} onClick={() => navigate('gate-terminal')}>Gate terminal</Button>}
-            <Button variant="secondary" size="md" icon={<RefreshCw size={14} className={cardsQuery.isFetching ? 'animate-spin' : ''} />} onClick={() => { void cardsQuery.refetch() }}>Refresh</Button>
-          </>
-        }
-      />
+    <div className="space-y-6">
+      <PageHeader title="ID card control" actions={blank ? undefined : <RefreshButton onClick={() => { void cardsQuery.refetch() }} busy={cardsQuery.isFetching} />} />
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <KpiCard label="ID cards" value={summary.total} icon={<IdCard size={16} />} tone="gold" hint={`${summary.active} auto-active, ${summary.approved} approved`} loading={cardsQuery.isLoading && !cardsQuery.data} />
-        <KpiCard label="Eligible at gate" value={eligible} icon={<UserCheck size={16} />} tone="success" hint="Active or approved for their worker status" loading={cardsQuery.isLoading && !cardsQuery.data} />
-        <KpiCard label="Waiting for onboarding" value={summary.pending} icon={<ShieldCheck size={16} />} tone="warning" hint="Not yet cleared for a card" loading={cardsQuery.isLoading && !cardsQuery.data} />
-        <KpiCard label="Rejected" value={summary.rejected} icon={<ShieldX size={16} />} tone="critical" hint="Refused at the gate" loading={cardsQuery.isLoading && !cardsQuery.data} />
-      </div>
+      {canControl && needsProject && !blank && <ProjectScopeNotice title="Choose a project to approve or reject cards" projects={projects} onPick={setProjectId} />}
 
-      {canControl && needsProject && (
-        <InlineAlert tone="warning" title="Choose a project first">
-          Pick a project to approve, reject or reset ID cards.
-          <div className="mt-2 flex flex-wrap gap-2">
-            {projects.slice(0, 4).map((project) => (
-              <Button key={project.id} size="md" variant="secondary" onClick={() => setProjectId(project.id)}>{project.name}</Button>
-            ))}
-          </div>
-        </InlineAlert>
-      )}
-      {!canControl && (
-        <InlineAlert tone="info" title="You can view cards but not change them">
-          Your role can see each card's state and why a card was rejected. Only administrators and the safety team (Safety Manager, Safety Officer) can approve, reject or reset ID cards. The gate refuses a rejected card as soon as the rejection is saved.
-        </InlineAlert>
-      )}
-      {canControl && !needsProject && (
-        <InlineAlert tone="info" title="How your decisions work at the gate">
-          Rejecting a card stops the worker at every gate and records your reason, your name and the time. Approving a card records your approval, but the worker still needs an Active, Inside or Outside status to pass the gate. Resetting a card removes your decision, so the card follows the worker's status again.
-        </InlineAlert>
-      )}
+      <KpiStrip items={figures} columns={3} hideWhenEmpty label="ID card figures. Press a figure to show only those cards." />
 
-      <div className="surface space-y-3 p-4">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <FilterChip active={stateFilter === 'all'} onClick={() => setStateFilter('all')} count={summary.total}>All cards</FilterChip>
-          <FilterChip active={stateFilter === 'Rejected'} onClick={() => setStateFilter('Rejected')} count={summary.rejected}>Rejected</FilterChip>
-          <FilterChip active={stateFilter === 'Pending'} onClick={() => setStateFilter('Pending')} count={summary.pending}>Pending onboarding</FilterChip>
-          <FilterChip active={stateFilter === 'Active'} onClick={() => setStateFilter('Active')} count={summary.active}>Auto-active</FilterChip>
-          <FilterChip active={stateFilter === 'Approved'} onClick={() => setStateFilter('Approved')} count={summary.approved}>Approved</FilterChip>
-        </div>
-        <div className="flex flex-wrap items-center gap-2.5">
-          <label className="relative block min-w-0 flex-1 basis-64">
-            <span className={cn(formLabelClass, 'sr-only')}>Search ID card register</span>
-            <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-3" aria-hidden="true" />
-            <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search a worker or scan their card" className={cn(formInputClass, 'h-10 w-full py-0 pl-9 pr-16')} aria-label="Search ID card register" />
-            {search && <button type="button" onClick={() => setSearch('')} className="absolute right-1.5 top-1/2 h-8 -translate-y-1/2 rounded-md px-2 text-label font-semibold text-ink-3 hover:bg-surface-3 hover:text-ink" aria-label="Clear search">Clear</button>}
-          </label>
-          <Button variant="secondary" size="md" disabled={!hasFilters} onClick={() => { setSearch(''); setStateFilter('all') }}>Clear filters</Button>
-        </div>
-        <div className="text-label text-ink-3">Showing <span className="font-bold text-ink-2">{cards.length}</span> of <span className="font-bold text-ink-2">{summary.total}</span> worker ID cards</div>
-      </div>
-
-      {cardsQuery.isLoading && !cardsQuery.data ? (
-        <div className="grid gap-3 lg:grid-cols-2">
-          {[0, 1, 2, 3].map((index) => (
-            <div key={index} className="surface p-4">
-              <div className="flex gap-3"><Skeleton className="size-14" /><div className="flex-1 space-y-2"><Skeleton className="h-4 w-40" /><Skeleton className="h-3 w-52" /><Skeleton className="h-3 w-32" /></div></div>
-              <Skeleton className="mt-4 h-16 w-full" />
-            </div>
-          ))}
-        </div>
-      ) : cardsQuery.isError && !cardsQuery.data ? (
-        <div className="surface"><ErrorState message={(cardsQuery.error as Error).message} onRetry={() => { void cardsQuery.refetch() }} /></div>
-      ) : cards.length === 0 ? (
+      {loading ? (
+        <RegisterPanel label="ID card register"><RowsSkeleton rows={4} photo /></RegisterPanel>
+      ) : failed ? (
+        <ErrorState message={(cardsQuery.error as Error).message} onRetry={() => { void cardsQuery.refetch() }} />
+      ) : blank ? (
         <div className="surface">
           <EmptyState
-            icon={<IdCard size={22} />}
-            title="No worker ID cards match these filters"
-            description={hasFilters ? 'Try a different status filter or search term.' : 'Worker records registered for this project will appear here for ID card control.'}
-            action={hasFilters ? <Button variant="secondary" size="md" onClick={() => { setSearch(''); setStateFilter('all') }}>Clear filters</Button> : undefined}
+            icon={<IdCard size={22} strokeWidth={1.7} />}
+            title="No worker ID cards yet"
+            description="Every registered worker gets a card to control here."
+            action={canRegister ? <Button variant="primary" icon={<UserPlus size={15} />} onClick={() => navigate('worker-registration')}>Register worker</Button> : undefined}
           />
         </div>
       ) : (
-        <div className="grid items-start gap-3 lg:grid-cols-2">
-          {cards.map((card) => (
-            <CardControlItem
-              key={card.workerId}
-              card={card}
-              photoIndex={photoIndex}
-              canControl={canControl}
-              canDecide={canDecide && busyId !== card.workerId}
-              busy={busyId === card.workerId}
-              onApprove={() => { void decide(card, 'approve') }}
-              onReject={() => setRejecting(card)}
-              onReset={() => { void decide(card, 'reset') }}
-            />
-          ))}
-        </div>
+        <RegisterPanel
+          label="ID card register"
+          toolbar={many ? <SearchField value={search} onChange={setSearch} label="Search ID cards by worker, worker ID, company or trade" placeholder="Search workers" className="w-full md:max-w-sm" /> : undefined}
+        >
+          {shown.length === 0 ? (
+            <EmptyState title="No cards match" action={<Button variant="secondary" onClick={showAll}>Show all cards</Button>} className="py-10" />
+          ) : (
+            <ul className="divide-y divide-line-soft">
+              {shown.map((card) => (
+                <CardControlRow
+                  key={card.workerId}
+                  card={card}
+                  photoIndex={photoIndex}
+                  canDecide={canDecide}
+                  busy={busyId === card.workerId}
+                  waiting={busyId !== null && busyId !== card.workerId}
+                  onOpen={canOpenWorkers ? () => openRecord({ id: card.workerId, type: 'worker', module: 'Workforce' }) : undefined}
+                  onApprove={() => { void decide(card, 'approve') }}
+                  onReject={() => setRejecting(card)}
+                  onReset={() => { void decide(card, 'reset') }}
+                />
+              ))}
+            </ul>
+          )}
+        </RegisterPanel>
       )}
 
       {rejecting && <RejectDialog card={rejecting} onClose={() => setRejecting(null)} onDone={onRejected} />}

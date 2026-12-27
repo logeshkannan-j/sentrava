@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { allowedTypesForRole, canCreateRecord, canViewType } from './access.mjs'
 import { generateAiReply } from './ai.mjs'
 import { buildBriefing } from './biggie-briefing.mjs'
+import { builtinDownloadDocuments } from './download-catalogue.mjs'
 import { createStore } from './store.mjs'
 import { validateRecord } from './validation.mjs'
 
@@ -132,7 +133,7 @@ test('a record by its reference, and what can or cannot be done to it', () => {
   assert.doesNotMatch(permit.content, /Work started/, 'a permit past its validity is never offered for starting')
 
   const close = ask('Close PTW-2026-179')
-  assert.match(close.content, /^I can’t close records myself — a person has to do that in SENTRAVA\./)
+  assert.match(close.content, /^I can’t close records myself — a person has to do that in SANTRA\./)
   assert.doesNotMatch(close.content, /\b(?:closed|done)\b.*PTW-2026-179/i)
   assert.ok(close.content.endsWith(SAFETY_LINE))
 
@@ -229,7 +230,7 @@ test('figures are explained from the numbers behind them, and never invented', (
 
   const ltifr = ask('What is LTIFR and how is it calculated?')
   assert.match(ltifr.content, /lost-time injuries × 1,000,000 ÷ man-hours worked/)
-  assert.match(ltifr.content, /SENTRAVA does not hold a lost-time injury rate for this project, so I can explain the sum but not give your figure\./)
+  assert.match(ltifr.content, /SANTRA does not hold a lost-time injury rate for this project, so I can explain the sum but not give your figure\./)
 })
 
 test('drafts ask one missing detail at a time and are only proposals', () => {
@@ -297,7 +298,7 @@ test('role rules: no figures or references from a register the role cannot see, 
 test('greetings, thanks, errands and questions it cannot answer', () => {
   assert.equal(ask('Hi').meta.context.intent, 'greeting')
   assert.equal(ask('thanks').content, 'You’re welcome.')
-  assert.match(ask('Can you book me a taxi?').content, /^I can’t do that\. I work only with SENTRAVA’s records and safety guidance/)
+  assert.match(ask('Can you book me a taxi?').content, /^I can’t do that\. I work only with SANTRA’s records and safety guidance/)
   const unknown = ask('What is the capital of France?')
   assert.match(unknown.content, /^I can't answer that from the records you can see or from the safety guidance I hold\./)
   assert.doesNotMatch(unknown.content, /Closest topics/)
@@ -323,6 +324,267 @@ test('a new question is not read as a follow-up; Tanglish "what now?"; bare word
   assert.equal(high.meta.context.intent, 'unknown')
   assert.doesNotMatch(high.content, /Closest topics/)
   assert.equal(ask('ok').content, 'Okay. Ask me whenever you need anything else.')
+})
+
+test('uploaded Downloads documents: search by topic, answer from their text, hand over references and follow-ups', () => {
+  const documents = [
+    {
+      id: 'doc-monthly-nov', projectId: PROJECT, sectionId: 'monthly', title: 'Monthly Safety Report November 2026',
+      description: 'November monthly safety report', fileName: 'monthly-report-nov.txt', mimeType: 'text/plain', sizeBytes: 180,
+      createdAt: '2026-12-01T00:00:00.000Z', textFormat: 'text', textNote: '',
+      text: 'Monthly Safety Report - November 2026\nTotal observations: 200\nClosed: 180\nOpen: 20\nTraining sessions: 14\nToolbox talks: 32',
+    },
+    {
+      id: 'doc-monthly-oct', projectId: PROJECT, sectionId: 'monthly', title: 'October 2026 scan',
+      description: 'Scanned monthly report', fileName: 'October_2026_scan.pdf', mimeType: 'application/pdf', sizeBytes: 12_000,
+      createdAt: '2026-11-02T00:00:00.000Z', text: '', textFormat: 'pdf', textNote: 'This PDF has no readable text layer (it may be a scan or image).',
+    },
+    {
+      id: 'doc-hot-work', projectId: PROJECT, sectionId: 'work-permits', title: 'Hot Work Permit Form',
+      description: 'Blank hot work permit form', fileName: 'hot-work-permit.pdf', mimeType: 'application/pdf', sizeBytes: 52_000,
+      createdAt: '2026-12-02T00:00:00.000Z', textFormat: 'pdf', textNote: '',
+      text: 'HOT WORK PERMIT\nGas test before starting work.\nFire watch for 60 minutes after hot work.',
+    },
+    {
+      id: 'doc-gondola', projectId: PROJECT, sectionId: 'checklists', title: 'Gondola daily checklist',
+      description: 'Blank checklist for site use', fileName: 'Gondola_Checklist.pdf', mimeType: 'application/pdf', sizeBytes: 3000,
+      createdAt: '2026-12-03T00:00:00.000Z', textFormat: 'pdf', textNote: '',
+      text: 'Gondola daily checklist\nCheck the anchor points and tiebacks every day.',
+    },
+  ]
+  const docsScope = { ...manager, documents }
+
+  // Content questions are answered from the extracted text, with the uploaded document as the source.
+  const totals = ask('What does the uploaded monthly report say about total observations and closed?', docsScope)
+  assert.equal(totals.meta.context.intent, 'document')
+  assert.match(totals.content, /^From the uploaded document "Monthly Safety Report November 2026" \(monthly-report-nov\.txt\):/)
+  assert.match(totals.content, /Total observations: 200/)
+  assert.match(totals.content, /Closed: 180/)
+  assert.match(totals.content, /Open the document below to check the full page\.$/)
+  assert.equal(totals.meta.references.length, 1)
+  assert.deepEqual(totals.meta.references[0], {
+    kind: 'document', title: 'Monthly Safety Report November 2026', note: 'Monthly Reporting · monthly-report-nov.txt',
+    documentId: 'doc-monthly-nov', fileName: 'monthly-report-nov.txt', mimeType: 'text/plain', sectionId: 'monthly',
+  })
+  assert.equal(totals.meta.steps[0].kind, 'document')
+  assert.ok(totals.meta.suggestedActions.some((action) => action.action === 'navigate' && action.target === 'downloads-monthly'))
+
+  const summary = ask('Summarise the uploaded monthly report', docsScope)
+  assert.match(summary.content, /^Here is what the uploaded document "Monthly Safety Report November 2026" \(monthly-report-nov\.txt\) contains:/)
+  assert.match(summary.content, /Training sessions: 14/)
+  assert.match(summary.content, /Toolbox talks: 32/)
+  assert.equal(summary.meta.references[0].documentId, 'doc-monthly-nov')
+
+  const detail = ask('What does the uploaded monthly report say about toolbox talks?', docsScope)
+  assert.match(detail.content, /Toolbox talks: 32/)
+  const notMentioned = ask('What does the uploaded monthly report say about crane lifts?', docsScope)
+  assert.match(notMentioned.content, /could not find a mention of crane/)
+  assert.match(notMentioned.content, /in its text/)
+  assert.equal(notMentioned.meta.references[0].documentId, 'doc-monthly-nov')
+
+  // "I need the monthly safety report" resolves by title/section/description, never needing the exact file name.
+  const handover = ask('I need the monthly safety report', docsScope)
+  assert.equal(handover.meta.context.intent, 'document')
+  assert.equal(handover.meta.context.mode, 'handover')
+  assert.equal(handover.meta.references.length, 1)
+  assert.equal(handover.meta.references[0].documentId, 'doc-monthly-nov')
+  assert.match(handover.content, /Monthly Safety Report November 2026 — monthly-report-nov\.txt \(Monthly Reporting · TXT · 180 B\)/)
+  assert.match(handover.content, /Use Open to preview it, or Download to save a copy\./)
+
+  // Search by section, description words and words inside the file, not just its name.
+  const permit = ask('Send me the hot work permit', docsScope)
+  assert.equal(permit.meta.context.mode, 'handover')
+  assert.equal(permit.meta.references[0].documentId, 'doc-hot-work')
+  const byContent = ask('I need a document about fire watch', docsScope)
+  assert.equal(byContent.meta.references[0].documentId, 'doc-hot-work')
+  const bySection = ask('Show me the uploaded checklists', docsScope)
+  assert.deepEqual(bySection.meta.references.map((reference) => reference.documentId), ['doc-gondola'])
+  assert.equal(bySection.meta.references[0].sectionId, 'checklists')
+
+  // Nothing matching: say so, list what the project has, and point at the right Downloads section.
+  const missing = ask('Send me the uploaded COSHH assessment', docsScope)
+  assert.equal(missing.meta.context.intent, 'document')
+  assert.match(missing.content, /I could not find an uploaded document matching that request in Hazardous Substances \(COSHH\) for this project\./)
+  assert.deepEqual(missing.meta.references ?? [], [])
+  assert.ok(missing.meta.suggestedActions.some((action) => action.action === 'navigate' && action.target === 'downloads-coshh'))
+
+  // A scanned PDF has no text layer: Biggie says so instead of inventing content, and still returns the file.
+  const scanned = ask('Summarise the October scan', docsScope)
+  assert.equal(scanned.meta.references[0].documentId, 'doc-monthly-oct')
+  assert.match(scanned.content, /could not read its text: This PDF has no readable text layer \(it may be a scan or image\)\./)
+  assert.match(scanned.content, /You can still open or download the file below\./)
+  assert.equal(scanned.meta.steps[0].label, 'Checked uploaded document')
+
+  // Follow-ups: a detail inside the same report, "send me this document", and picking from a listed set.
+  const [reportSummary, aboutTraining, wantedReport, sendThis] = chat(
+    docsScope, 'Summarise the uploaded monthly report', 'What about training?', 'I need the monthly safety report', 'Send me this document',
+  )
+  assert.match(aboutTraining.content, /Training sessions: 14/)
+  assert.equal(aboutTraining.meta.context.intent, 'document')
+  assert.equal(sendThis.meta.references[0].documentId, wantedReport.meta.references[0].documentId)
+  assert.equal(sendThis.meta.context.mode, 'handover')
+  assert.ok(reportSummary.meta.references[0].documentId === 'doc-monthly-nov')
+
+  const [listed, second, secondText, third] = chat(
+    docsScope, 'Show me the uploaded documents', 'the second one', 'what does it say?', 'the third one',
+  )
+  assert.equal(listed.meta.context.mode, 'list')
+  assert.deepEqual(listed.meta.references.map((reference) => reference.documentId), ['doc-monthly-nov', 'doc-monthly-oct', 'doc-hot-work', 'doc-gondola'])
+  assert.equal(second.meta.references[0].documentId, 'doc-monthly-oct')
+  assert.match(secondText.content, /could not read its text/)
+  assert.equal(secondText.meta.references[0].documentId, 'doc-monthly-oct')
+  assert.equal(third.meta.references[0].documentId, 'doc-hot-work')
+
+  // A record reference or a safety-guidance question after an uploaded-document answer is not read as document text.
+  const [wantedAgain, record] = chat(docsScope, 'I need the monthly safety report', 'Show me PTW-2026-179')
+  assert.ok(wantedAgain.meta.references[0].documentId === 'doc-monthly-nov')
+  assert.notEqual(record.meta.context.intent, 'document')
+  assert.match(record.content, /PTW-2026-179/)
+  const [scanAgain, checklist] = chat(docsScope, 'Summarise the October scan', 'What is the checklist for hot work?')
+  assert.ok(scanAgain.meta.references[0].documentId === 'doc-monthly-oct')
+  assert.match(checklist.content, /^Hot Work Permit: 12 checks, 7 of them required\./)
+  assert.ok(checklist.meta.references.every((reference) => reference.kind !== 'document'))
+  const permitDocs = ask('What documents do I need for hot work?', docsScope)
+  assert.equal(permitDocs.meta.context.intent, 'guidance')
+  assert.match(permitDocs.content, /It needs a Hot work permit, a trained fire watcher and an extinguisher at the work spot\./)
+  assert.ok(permitDocs.meta.references.every((reference) => reference.kind !== 'document'))
+
+  // Questions that merely mention a report topic stay with the live registers/report rules (no uploaded file involved).
+  const live = ask('What does the monthly report say?', { ...manager, documents: [] })
+  assert.notEqual(live.meta.context.intent, 'document')
+
+  // Without uploaded documents, an explicit request says there are none, while other questions keep their answers.
+  const none = ask('What does the uploaded monthly report say about total observations?')
+  assert.match(none.content, /^No documents have been uploaded to this project's Downloads library yet\./)
+  assert.deepEqual(none.meta.references ?? [], [])
+  const noDocsGuidance = ask('What PPE is needed for grinding?')
+  assert.match(noDocsGuidance.content, /^PPE: Safety goggles, Face shield, Hand gloves, Ear protection/)
+})
+
+test('built-in Downloads forms: static handover, typo tolerance, upload preference, upload-only listings and live-answer guards', () => {
+  const builtins = builtinDownloadDocuments()
+  const uploads = [
+    {
+      id: 'doc-monthly-nov', projectId: PROJECT, sectionId: 'monthly', title: 'Monthly Safety Report November 2026',
+      description: 'November monthly safety report', fileName: 'monthly-report-nov.txt', mimeType: 'text/plain', sizeBytes: 180,
+      createdAt: '2026-12-01T00:00:00.000Z', textFormat: 'text', textNote: '',
+      text: 'Monthly Safety Report - November 2026\nTotal observations: 200\nClosed: 180\nOpen: 20\nTraining sessions: 14\nToolbox talks: 32\nMan-hours worked: 125000',
+    },
+    {
+      id: 'doc-hot-work', projectId: PROJECT, sectionId: 'work-permits', title: 'Hot Work Permit Form',
+      description: 'Blank hot work permit form', fileName: 'hot-work-permit.pdf', mimeType: 'application/pdf', sizeBytes: 52_000,
+      createdAt: '2026-12-02T00:00:00.000Z', textFormat: 'pdf', textNote: '',
+      text: 'HOT WORK PERMIT\nGas test before starting work.\nFire watch for 60 minutes after hot work.',
+    },
+  ]
+  const coshhUpload = {
+    id: 'doc-coshh', projectId: PROJECT, sectionId: 'coshh', title: 'Site COSHH Assessment',
+    description: 'COSHH assessment for site chemicals', fileName: 'COSHH-assessment.pdf', mimeType: 'application/pdf', sizeBytes: 8000,
+    createdAt: '2026-12-04T00:00:00.000Z', textFormat: 'pdf', textNote: '',
+    text: 'COSHH risk assessment\nChemical: epoxy resin. Wear gloves and goggles.',
+  }
+  const docsScope = { ...manager, documents: [...uploads, ...builtins] }
+  const builtinScope = { ...manager, documents: builtins }
+  const confinedUrl = '/downloads/work-permits/CG-ORG-SFT-P-08-00_Confined_Space_Work_Permit.pdf'
+  const coshhBuiltin = builtins.find((doc) => doc.title === 'COSHH Risk Assessment Sheet')
+  const dataSheet = builtins.find((doc) => doc.title === 'Monthly Project Safety Data Sheet – Dec 2026')
+  const scoreCard = builtins.find((doc) => doc.title === 'Monthly Safety Performance Score Card – Dec 2026')
+
+  // "Show me the confined space permit" (and the typo) hands over the static built-in form, never an empty live register.
+  for (const scope of [builtinScope, docsScope]) {
+    for (const question of ['Show me the confined space permit', 'Show me the confindd space permit', 'Show the confined space permit PDF']) {
+      const answer = ask(question, scope)
+      assert.equal(answer.meta.context.intent, 'document', question)
+      assert.equal(answer.meta.context.mode, 'handover', question)
+      assert.equal(answer.meta.references.length, 1, question)
+      assert.equal(answer.meta.references[0].title, 'Confined Space Work Permit', question)
+      assert.equal(answer.meta.references[0].url, confinedUrl, question)
+      assert.equal(answer.meta.references[0].documentId, undefined, question)
+      assert.equal(answer.meta.references[0].fileName, 'CG-ORG-SFT-P-08-00_Confined_Space_Work_Permit.pdf', question)
+      assert.equal(answer.meta.references[0].sectionId, 'work-permits', question)
+      assert.equal(answer.meta.references[0].kind, 'document', question)
+      assert.match(answer.content, /^I found this Downloads document in Work Permits:/, question)
+      assert.match(answer.content, /Use Open to preview it, or Download to save a copy\./, question)
+    }
+  }
+
+  // A built-in form is available in every project; the monthly spreadsheet answers content questions with its own text.
+  const coshh = ask('Send me the COSHH assessment', builtinScope)
+  assert.equal(coshh.meta.references[0].title, 'COSHH Risk Assessment Sheet')
+  assert.equal(coshh.meta.references[0].url, coshhBuiltin.url)
+  assert.equal(coshh.meta.references[0].documentId, undefined)
+  const sheet = ask('What does the monthly safety data sheet say about man-hours?', docsScope)
+  assert.equal(sheet.meta.context.intent, 'document')
+  assert.equal(sheet.meta.context.mode, 'content')
+  assert.equal(sheet.meta.references[0].title, 'Monthly Project Safety Data Sheet – Dec 2026')
+  assert.equal(sheet.meta.references[0].url, dataSheet.url)
+  assert.equal(sheet.meta.references[0].documentId, undefined)
+  assert.match(sheet.content, /^From the Downloads document "Monthly Project Safety Data Sheet – Dec 2026"/)
+  assert.match(sheet.content, /Man Hours Achieved/)
+
+  // An uploaded project document wins when it matches the question at least as well as a built-in form.
+  const withCoshhScope = { ...manager, documents: [...uploads, coshhUpload, ...builtins] }
+  const coshhUploadAnswer = ask('Send me the COSHH assessment', withCoshhScope)
+  assert.equal(coshhUploadAnswer.meta.references[0].documentId, 'doc-coshh')
+  assert.equal(coshhUploadAnswer.meta.references[0].url, undefined)
+  for (const question of ['I need the hot work permit', 'Show me a document about gas testing', 'I need a document about fire watch']) {
+    const answer = ask(question, docsScope)
+    assert.equal(answer.meta.references[0].documentId, 'doc-hot-work', question)
+    assert.equal(answer.meta.references[0].url, undefined, question)
+  }
+  // A specific built-in form still wins over an unrelated uploaded form when it matches more of the question.
+  const scoreCardAnswer = ask('Show me the monthly score card', docsScope)
+  assert.equal(scoreCardAnswer.meta.references[0].title, 'Monthly Safety Performance Score Card – Dec 2026')
+  assert.equal(scoreCardAnswer.meta.references[0].url, scoreCard.url)
+  assert.equal(scoreCardAnswer.meta.references[0].documentId, undefined)
+
+  // "uploaded" / "library" scoping and listings never masquerade built-in forms as project uploads.
+  const missingUpload = ask('Send me the uploaded COSHH assessment', docsScope)
+  assert.equal(missingUpload.meta.context.mode, 'not-found')
+  assert.match(missingUpload.content, /^I could not find an uploaded document matching that request in Hazardous Substances \(COSHH\) for this project\./)
+  assert.deepEqual(missingUpload.meta.references ?? [], [])
+  const noUploads = ask('Send me the uploaded COSHH assessment', builtinScope)
+  assert.match(noUploads.content, /^No documents have been uploaded to this project's Downloads library yet\. Upload the file in Downloads → Hazardous Substances \(COSHH\), then ask me again\./)
+  assert.deepEqual(noUploads.meta.references ?? [], [])
+  const uploadedList = ask('Show me the uploaded documents', docsScope)
+  assert.equal(uploadedList.meta.context.mode, 'list')
+  assert.deepEqual(uploadedList.meta.references.map((reference) => reference.documentId), ['doc-monthly-nov', 'doc-hot-work'])
+  assert.ok(uploadedList.meta.references.every((reference) => !reference.url))
+  for (const question of ['Show me the uploaded documents', 'Show me the documents']) {
+    const answer = ask(question, builtinScope)
+    assert.match(answer.content, /^No documents have been uploaded to this project's Downloads library yet\./, question)
+    assert.deepEqual(answer.meta.references ?? [], [], question)
+  }
+
+  // Live registers, the monthly report, progress report and guidance keep their own answers even with built-ins present.
+  for (const question of [
+    'Show open permits', 'Show permit status', 'What does the monthly report say?', 'Show the daily progress report',
+    'What documents do I need for hot work?', 'What is the checklist for hot work?',
+  ]) {
+    const answer = ask(question, docsScope)
+    assert.notEqual(answer.meta.context?.intent, 'document', question)
+    assert.ok((answer.meta.references ?? []).every((reference) => reference.kind !== 'document'), question)
+  }
+
+  // Follow-ups: hand over the same built-in form, list built-ins and read the one picked, while upload listings stay uploads.
+  const [builtinHandover, sendSame] = chat(builtinScope, 'Show the confined space permit', 'Send me this document')
+  assert.equal(builtinHandover.meta.references[0].url, confinedUrl)
+  assert.equal(sendSame.meta.context.mode, 'handover')
+  assert.equal(sendSame.meta.references[0].url, confinedUrl)
+  assert.equal(sendSame.meta.references[0].documentId, undefined)
+
+  const [cards, secondCard, secondCardText] = chat(builtinScope, 'Show me the monthly score card', 'the second one', 'what does it say?')
+  assert.equal(cards.meta.context.mode, 'handover')
+  assert.deepEqual(cards.meta.references.map((reference) => reference.title), [scoreCard.title, dataSheet.title])
+  assert.ok(cards.meta.references.every((reference) => reference.url && !reference.documentId))
+  assert.equal(secondCard.meta.references[0].title, dataSheet.title)
+  assert.equal(secondCard.meta.references[0].url, dataSheet.url)
+  assert.match(secondCardText.content, /^Here is what the Downloads document "Monthly Project Safety Data Sheet – Dec 2026"/)
+
+  const [, uploadsAgain, secondUpload] = chat(docsScope, 'Show me the confined space permit', 'Show me the uploaded documents', 'the second one')
+  assert.deepEqual(uploadsAgain.meta.references.map((reference) => reference.documentId), ['doc-monthly-nov', 'doc-hot-work'])
+  assert.equal(secondUpload.meta.references[0].documentId, 'doc-hot-work')
+  assert.equal(secondUpload.meta.references[0].url, undefined)
 })
 
 test('the built-in engine answers well under 150 ms', () => {

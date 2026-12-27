@@ -1,6 +1,7 @@
 import type {
   AiMessage, AiStatus, ApiContext, AuditEvent, AuthMeResponse, Conversation, ConversationSummary, CreateRecordInput, CreateUserInput, DashboardData,
-  DatabaseBackupInfo, DatabaseBackupList, DemoAccount, DepartmentCatalogEntry, DepartmentSummaryResponse, GateData, GateEvent, GateScan, IdCardControlListResponse, IdCardControlRow,
+  DatabaseBackupInfo, DatabaseBackupList, DemoAccount, DepartmentCatalogEntry, DepartmentSummaryResponse, DownloadDocument, DownloadDocumentsResponse,
+  DownloadUploadInput, GateData, GateEvent, GateScan, IdCardControlListResponse, IdCardControlRow,
   InductionDocument, InductionDocumentsResponse, InductionReviewStatus, InductionUploadInput, LegalDocument, LegalDocumentsResponse, LegalDocumentInput,
   LoginResponse, MonthlyReportsResponse, NotificationRow, OrgSettings, OverviewData, ProjectSummary, RecordListResponse, RecordRow, RecordUpdateInput, RoleCatalogEntry,
   SecurityTeamInput, SecurityTeamListResponse, SecurityTeamMember, StaffInput, StaffListResponse, StaffMember, StaffMovement, SystemInfo,
@@ -75,7 +76,7 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
     })
   } catch (error) {
     if ((error as Error)?.name === 'AbortError') throw error
-    throw new ApiError("SENTRAVA's server is unavailable or did not respond. Check your connection and try again.", 0)
+    throw new ApiError("SANTRA's server is unavailable or did not respond. Check your connection and try again.", 0)
   }
 
   const raw = await response.text()
@@ -90,7 +91,7 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
     let message = typeof object?.error === 'string' ? object.error : ''
     if (!message) {
       message = [502, 503, 504].includes(response.status) || response.status === 500
-        ? "SENTRAVA's server is unavailable or did not respond. Check your connection and try again."
+        ? "SANTRA's server is unavailable or did not respond. Check your connection and try again."
         : `The request could not be completed (HTTP ${response.status}).`
     }
     if (details.length) message = `${message} ${details.join(' ')}`
@@ -269,7 +270,7 @@ export const getNotifications = (signal?: AbortSignal) => request<{ notification
 export const markNotificationsRead = (id?: string) =>
   request<{ notifications: NotificationRow[] }>('/notifications/read', { method: 'POST', body: JSON.stringify(id ? { id } : {}) })
 
-export const getAudit = (signal?: AbortSignal) => request<{ events: AuditEvent[]; gateEvents: GateEvent[] }>('/audit', { signal })
+export const getAudit = (signal?: AbortSignal) => request<{ events: AuditEvent[]; gateEvents: GateEvent[] }>('/audit?limit=200', { signal })
 export const getSystem = (signal?: AbortSignal) => request<SystemInfo>('/system', { signal })
 export const getBackups = (signal?: AbortSignal) => request<DatabaseBackupList>('/system/backups', { signal })
 export const createBackup = () => request<{ backup: DatabaseBackupInfo }>('/system/backup', { method: 'POST' })
@@ -283,7 +284,7 @@ export async function downloadBackup(fileName: string) {
   try {
     response = await fetch(`${apiBaseUrl}/system/backups/${encodeURIComponent(fileName)}/download`, { headers, credentials: 'same-origin' })
   } catch {
-    throw new ApiError("SENTRAVA's server is unavailable or did not respond. Check your connection and try again.", 0)
+    throw new ApiError("SANTRA's server is unavailable or did not respond. Check your connection and try again.", 0)
   }
   if (!response.ok) {
     let payload: Record<string, unknown> | null = null
@@ -421,6 +422,17 @@ export const reviewInductionDocument = (id: string, input: { decision: Induction
 export const deleteInductionDocument = (id: string) =>
   request<{ ok: true }>(`/induction-documents/${encodeURIComponent(id)}`, { method: 'DELETE' })
 
+// ---------- Downloads library uploads ----------
+
+export const getDownloadDocuments = (sectionId?: string, signal?: AbortSignal) =>
+  request<DownloadDocumentsResponse>(withQuery('/download-documents', { sectionId }), { signal })
+
+export const uploadDownloadDocument = (input: DownloadUploadInput) =>
+  request<{ document: DownloadDocument }>('/download-documents', { method: 'POST', body: JSON.stringify(input) })
+
+export const deleteDownloadDocument = (id: string) =>
+  request<{ ok: true }>(`/download-documents/${encodeURIComponent(id)}`, { method: 'DELETE' })
+
 // ---------- Stored attachments (authenticated binary download / preview) ----------
 
 const INLINE_PREVIEW_MIME = new Set(['application/pdf', 'image/png', 'image/jpeg', 'image/webp', 'text/plain'])
@@ -429,15 +441,15 @@ export function isInlinePreviewable(mimeType: string) {
   return INLINE_PREVIEW_MIME.has(mimeType)
 }
 
-async function fetchAttachmentBlob(id: string, disposition: 'inline' | 'attachment') {
+async function fetchStoredBlob(path: string, disposition: 'inline' | 'attachment') {
   const headers = new Headers()
   headers.set('x-project-id', activeProjectId)
   if (sessionToken) headers.set('authorization', `Bearer ${sessionToken}`)
   let response: Response
   try {
-    response = await fetch(`${apiBaseUrl}/attachments/${encodeURIComponent(id)}/download?disposition=${disposition}`, { headers, credentials: 'same-origin' })
+    response = await fetch(`${apiBaseUrl}${path}?disposition=${disposition}`, { headers, credentials: 'same-origin' })
   } catch {
-    throw new ApiError("SENTRAVA's server is unavailable or did not respond. Check your connection and try again.", 0)
+    throw new ApiError("SANTRA's server is unavailable or did not respond. Check your connection and try again.", 0)
   }
   if (!response.ok) {
     let payload: Record<string, unknown> | null = null
@@ -447,6 +459,14 @@ async function fetchAttachmentBlob(id: string, disposition: 'inline' | 'attachme
     throw new ApiError(message, response.status)
   }
   return response.blob()
+}
+
+function fetchAttachmentBlob(id: string, disposition: 'inline' | 'attachment') {
+  return fetchStoredBlob(`/attachments/${encodeURIComponent(id)}/download`, disposition)
+}
+
+function fetchDownloadDocumentBlob(id: string, disposition: 'inline' | 'attachment') {
+  return fetchStoredBlob(`/download-documents/${encodeURIComponent(id)}/download`, disposition)
 }
 
 function saveBlob(blob: Blob, fileName: string) {
@@ -479,6 +499,31 @@ export function openAttachmentTab(): Window | null {
  */
 export async function viewAttachment(id: string, fileName: string, preopened?: Window | null): Promise<'tab' | 'downloaded'> {
   const blob = await fetchAttachmentBlob(id, 'inline')
+  const url = URL.createObjectURL(blob)
+  let tab = preopened && !preopened.closed ? preopened : null
+  if (!tab) {
+    try { tab = window.open('', '_blank') } catch { tab = null }
+  }
+  if (tab) {
+    try { tab.opener = null } catch { /* cross-origin or closed */ }
+    tab.location.href = url
+    window.setTimeout(() => URL.revokeObjectURL(url), 120_000)
+    return 'tab'
+  }
+  URL.revokeObjectURL(url)
+  saveBlob(blob, fileName)
+  return 'downloaded'
+}
+
+/** Download a document uploaded into a Downloads section (permits, checklists, ...). */
+export async function downloadDownloadDocument(id: string, fileName: string) {
+  const blob = await fetchDownloadDocumentBlob(id, 'attachment')
+  saveBlob(blob, fileName)
+}
+
+/** Open an inline preview of an uploaded Downloads document, falling back to a download when a tab is blocked. */
+export async function viewDownloadDocument(id: string, fileName: string, preopened?: Window | null): Promise<'tab' | 'downloaded'> {
+  const blob = await fetchDownloadDocumentBlob(id, 'inline')
   const url = URL.createObjectURL(blob)
   let tab = preopened && !preopened.closed ? preopened : null
   if (!tab) {

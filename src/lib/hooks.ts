@@ -18,6 +18,29 @@ export function useLocalStorageState<T>(key: string, initial: T | (() => T)): [T
   return [state, set]
 }
 
+/**
+ * A list of words kept in localStorage under `key` (pinned pages, folded menu sections). Anything else found
+ * under the key is ignored and `fallback` is used. The update function receives the current list.
+ */
+export function useStoredList(key: string, fallback: readonly string[]): [string[], (change: (current: string[]) => string[]) => void] {
+  const [list, setList] = useState<string[]>(() => {
+    try {
+      const raw = window.localStorage.getItem(key)
+      if (raw === null) return [...fallback]
+      const parsed: unknown = JSON.parse(raw)
+      return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === 'string') : [...fallback]
+    } catch { return [...fallback] }
+  })
+  const update = useCallback((change: (current: string[]) => string[]) => {
+    setList((current) => {
+      const next = change(current)
+      try { window.localStorage.setItem(key, JSON.stringify(next)) } catch { /* storage unavailable: kept for this visit */ }
+      return next
+    })
+  }, [key])
+  return [list, update]
+}
+
 export function useDebounced<T>(value: T, delay = 250): T {
   const [debounced, setDebounced] = useState(value)
   useEffect(() => {

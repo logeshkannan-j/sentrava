@@ -590,7 +590,7 @@ export function compareAnswer(ctx, type, text) {
   const content = paragraphs(
     lead,
     bullets(lines),
-    lang === 'en' ? 'Counted by the date each record was added to SENTRAVA, from the records you can see.' : '',
+    lang === 'en' ? 'Counted by the date each record was added to SANTRA, from the records you can see.' : '',
     reportLine,
   )
   return reply(content, {
@@ -741,7 +741,7 @@ export function explainAnswer(ctx, figure) {
       topic.formula ? `How it is worked out: ${topic.formula}` : '',
       topic.list ? section(topic.list.title, topic.list.items) : '',
       figure === 'manHours' && manHours?.month !== undefined ? `The ${monthName(ctx.report.month)} report gives ${Number(manHours.month).toLocaleString('en-IN')} man-hours for the month${manHours.cumulative !== undefined ? ` and ${Number(manHours.cumulative).toLocaleString('en-IN')} since the start` : ''}.` : '',
-      ['frequencyRate', 'severityRate'].includes(figure) ? 'SENTRAVA does not hold a lost-time injury rate for this project, so I can explain the sum but not give your figure.' : '',
+      ['frequencyRate', 'severityRate'].includes(figure) ? 'SANTRA does not hold a lost-time injury rate for this project, so I can explain the sum but not give your figure.' : '',
     )
     steps.push({ kind: 'guidance', label: 'Matched the explanation', detail: topic.title })
   }
@@ -965,7 +965,7 @@ export function greetingAnswer(ctx, suggested) {
 export function unknownAnswer(ctx, nearest = [], { request = false } = {}) {
   const { lang } = ctx
   const content = request && lang === 'en'
-    ? 'I can’t do that. I work only with SENTRAVA’s records and safety guidance: I can count and list records, brief you on what needs attention, explain a figure, walk through a workflow, or give the checks for a job.'
+    ? 'I can’t do that. I work only with SANTRA’s records and safety guidance: I can count and list records, brief you on what needs attention, explain a figure, walk through a workflow, or give the checks for a job.'
     : lang === 'ta'
     ? `இதற்கு நீங்கள் பார்க்கக்கூடிய பதிவுகளிலோ என் பாதுகாப்பு வழிகாட்டலிலோ பதில் இல்லை. பதிவுகளைப் பற்றி (எ.கா. "திறந்த கவனிப்புகளைக் காட்டு"), பாதுகாப்பு நடைமுறைகள் அல்லது ஒரு பதிவேட்டின் படிகள் பற்றிக் கேட்கலாம்.`
     : lang === 'tanglish'
@@ -1278,8 +1278,8 @@ export function actionOnRecordAnswer(ctx, record, verb) {
     ? (lang === 'en' ? ` (“${record.status}” is the older name for ${CANONICAL_PERMIT[record.status]})` : ` (${record.status} = ${CANONICAL_PERMIT[record.status]})`)
     : ''
   const cannot = lang === 'ta'
-    ? `நான் பதிவுகளை மாற்றவோ கையொப்பமிடவோ முடியாது; அதை SENTRAVA-வில் ஒருவர் செய்ய வேண்டும்.`
-    : lang === 'tanglish' ? `Naan records-a maatha illa sign panna mudiyaadhu; adha SENTRAVA-la oru person dhaan pannanum.` : `I can’t ${what} records myself — a person has to do that in SENTRAVA.`
+    ? `நான் பதிவுகளை மாற்றவோ கையொப்பமிடவோ முடியாது; அதை SANTRA-வில் ஒருவர் செய்ய வேண்டும்.`
+    : lang === 'tanglish' ? `Naan records-a maatha illa sign panna mudiyaadhu; adha SANTRA-la oru person dhaan pannanum.` : `I can’t ${what} records myself — a person has to do that in SANTRA.`
   let body
   if (matching.length) {
     const step = matching[0]

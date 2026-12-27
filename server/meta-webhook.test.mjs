@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { autoWebhookEnabled, pointMetaAt, resolvePublicly, tunnelAnswers } from './meta-webhook.mjs'
 
-// One local server plays both sides: Meta's Graph API and the public tunnel to SENTRAVA's webhook listener.
+// One local server plays both sides: Meta's Graph API and the public tunnel to SANTRA's webhook listener.
 const mock = { requests: [], phoneOverride: null, tunnel: 'up', failuresLeft: 0 }
 let server
 let base
@@ -20,7 +20,7 @@ before(async () => {
       response.end(JSON.stringify(data))
     }
     if (url.pathname === '/api/whatsapp/webhook') {
-      // SENTRAVA answers a bare GET with its own 403 JSON; a disconnected quick tunnel is Cloudflare's 530 HTML page.
+      // SANTRA answers a bare GET with its own 403 JSON; a disconnected quick tunnel is Cloudflare's 530 HTML page.
       if (mock.tunnel === 'up') return json(403, { error: 'Webhook verification failed.' })
       response.writeHead(530, { 'content-type': 'text/html' })
       response.end('<html><body>Error 1033</body></html>')
@@ -72,10 +72,10 @@ const reset = () => {
 }
 const noSleep = async () => {}
 
-test('tunnelAnswers tells SENTRAVA’s own answer apart from a dead tunnel', async () => {
+test('tunnelAnswers tells SANTRA’s own answer apart from a dead tunnel', async () => {
   reset()
   assert.equal(await tunnelAnswers(callback()), true)
-  assert.equal(await tunnelAnswers(`${base}/verify-token-missing`), true, 'a 503 JSON answer still comes from SENTRAVA')
+  assert.equal(await tunnelAnswers(`${base}/verify-token-missing`), true, 'a 503 JSON answer still comes from SANTRA')
   mock.tunnel = 'down'
   assert.equal(await tunnelAnswers(callback()), false)
   assert.equal(await tunnelAnswers('http://127.0.0.1:1/api/whatsapp/webhook', { timeoutMs: 2000 }), false)

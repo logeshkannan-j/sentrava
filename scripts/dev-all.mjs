@@ -74,7 +74,7 @@ function startTunnel() {
         ' WhatsApp webhook is reachable from the internet at:',
         `   ${callback}`,
         automatic
-          ? ' SENTRAVA gives this URL to Meta by itself on every start (see the [meta] line below).'
+          ? ' SANTRA gives this URL to Meta by itself on every start (see the [meta] line below).'
           : ' WHATSAPP_AUTO_WEBHOOK=off: paste this URL in Meta → WhatsApp → Configuration → Webhook.',
         ' First time only: in the Meta app, WhatsApp → Configuration → Webhook → Edit, paste this URL',
         ' and the WHATSAPP_VERIFY_TOKEN value from .env, then subscribe to the "messages" field.',
@@ -138,7 +138,7 @@ function shutdown(code = 0) {
 
 for (const child of children) {
   child.on('error', (error) => {
-    console.error('Could not start SENTRAVA development process:', error)
+    console.error('Could not start SANTRA development process:', error)
     shutdown(1)
   })
   child.on('exit', (code) => {

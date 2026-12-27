@@ -10,7 +10,7 @@ const twMerge = extendTailwindMerge({
     theme: {
       text: ['micro', 'meta', 'label', 'ui', 'body', 'lead', 'sub', 'title', 'h3', 'h2', 'h1', 'd3', 'd2', 'd1'],
       font: ['display'],
-      shadow: ['card', 'pop'],
+      shadow: ['card', 'raise', 'pop'],
       animate: ['fade-up', 'fade-in', 'scale-in', 'slide-in', 'shimmer', 'scan', 'pulse-soft', 'spin-slow'],
     },
   },
@@ -230,10 +230,12 @@ export function exportExcel(filename: string, title: string, rows: Array<Record<
   downloadFile(filename, html, 'application/vnd.ms-excel;charset=utf-8')
 }
 
+/** Due today or within the next `days` days. A date already past is overdue, not due soon. */
 export function isDueSoon(date: string, days = 3): boolean {
   const due = new Date(`${date}T23:59:59`).getTime()
   if (Number.isNaN(due)) return false
-  return due - Date.now() <= days * 86400000
+  const left = due - Date.now()
+  return left >= 0 && left <= days * 86400000
 }
 
 export function isOverdue(date: string, status?: string): boolean {

@@ -2,13 +2,13 @@
 <html lang="en" data-theme="light">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/png" href="/brand/sentrava-mark-192.png" />
-    <link rel="apple-touch-icon" href="/brand/sentrava-mark-192.png" />
+    <link rel="icon" type="image/png" href="/brand/santra-mark-192.png" />
+    <link rel="apple-touch-icon" href="/brand/santra-mark-192.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#eceeeb" />
-    <meta name="description" content="SENTRAVA — safety-first construction EHS, workforce and site intelligence. Raise PPE and material requests, track permits, observations, incidents and compliance in one secure workspace." />
-    <title>SENTRAVA &mdash; Construction Safety &amp; EHS Intelligence</title>
+    <meta name="theme-color" content="#ffffff" />
+    <meta name="description" content="SANTRA — safety-first construction EHS, workforce and site intelligence. Raise PPE and material requests, track permits, observations, incidents and compliance in one secure workspace." />
+    <title>SANTRA &mdash; Construction Safety &amp; EHS Intelligence</title>
     <script>
       // Use the saved colour theme and text size before the first paint, so dark-theme users get a dark
       // loading screen instead of a white flash and nothing changes size once the app starts.
@@ -30,46 +30,64 @@
         root.style.colorScheme = theme
         if (theme === 'dark') {
           var meta = document.querySelector('meta[name="theme-color"]')
-          if (meta) meta.setAttribute('content', '#101214')
+          if (meta) meta.setAttribute('content', '#0e1012')
         }
       })()
     </script>
     <style>
-      /* Loading screen: concrete and ink, the mark standing still, one plain progress line. */
-      html { background: #eceeeb; }
-      #boot-splash { position: fixed; inset: 0; z-index: 99999; display: grid; place-items: center; background: #eceeeb; color: #16191d; font-family: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif; transition: opacity .2s ease; }
+      /* Loading screen: the S is laid down like a road, the hard hat lands on it, the name comes up, and a road
+         keeps moving underneath for as long as the app is still loading. */
+      html { background: #ffffff; }
+      #boot-splash { position: fixed; inset: 0; z-index: 99999; display: grid; place-items: center; background: #ffffff; color: #101418; font-family: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif; transition: opacity .2s ease; }
       #boot-splash .mark { display: grid; justify-items: center; gap: 10px; padding: 24px; }
-      #boot-splash .logo { width: 64px; height: 64px; object-fit: contain; }
+      #boot-splash .logo { width: 112px; height: 112px; overflow: visible; }
+      #boot-splash .lay { stroke-dasharray: 100; animation: boot-lay .8s cubic-bezier(.45,.05,.3,1) both; }
+      #boot-splash .hat { transform-box: fill-box; transform-origin: 50% 100%; animation: boot-hat .5s cubic-bezier(.3,1.35,.5,1) .6s both; }
+      #boot-splash .name, #boot-splash .tag { animation: boot-up .35s ease-out .75s both; }
       #boot-splash .name { font-size: 24px; font-weight: 700; letter-spacing: .2em; padding-left: .2em; line-height: 1.2; }
-      #boot-splash .tag { font-size: 15px; line-height: 1.4; color: #434a52; text-align: center; }
-      #boot-splash .bar { width: 176px; height: 3px; overflow: hidden; background: #cfd4ce; margin-top: 10px; }
-      #boot-splash .bar i { display: block; width: 40%; height: 100%; background: #16191d; animation: boot 1.2s ease-in-out infinite; }
-      @keyframes boot { 0% { transform: translateX(-110%); } 100% { transform: translateX(260%); } }
-      @media (prefers-reduced-motion: reduce) { #boot-splash .bar i { animation: none; width: 100%; opacity: .4; } }
-      #boot-retry { margin-top: 12px; display: grid; justify-items: center; gap: 10px; max-width: 300px; text-align: center; font-size: 15px; line-height: 1.5; color: #434a52; }
+      #boot-splash .tag { font-size: 15px; line-height: 1.4; color: #48515c; text-align: center; }
+      #boot-splash .bar { width: 176px; height: 12px; overflow: hidden; background: #101418; margin-top: 12px; border-radius: 4px; }
+      #boot-splash .bar i { display: block; width: 208px; height: 2px; margin-top: 5px; background: repeating-linear-gradient(90deg, #ffc61a 0 18px, transparent 18px 32px); animation: boot-road .6s linear infinite; }
+      @keyframes boot-lay { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 0; } }
+      @keyframes boot-hat { from { opacity: 0; transform: translateY(-90px) rotate(-10deg); } to { opacity: 1; transform: none; } }
+      @keyframes boot-up { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+      @keyframes boot-road { to { transform: translateX(-32px); } }
+      @media (prefers-reduced-motion: reduce) { #boot-splash .lay, #boot-splash .hat, #boot-splash .name, #boot-splash .tag, #boot-splash .bar i { animation: none; } }
+      #boot-retry { margin-top: 12px; display: grid; justify-items: center; gap: 10px; max-width: 300px; text-align: center; font-size: 15px; line-height: 1.5; color: #48515c; }
       #boot-retry p { margin: 0; }
-      #boot-retry button { min-height: 40px; border: 1px solid #8a9189; border-radius: 6px; background: #fff; padding: 8px 18px; font: inherit; font-weight: 600; color: #16191d; cursor: pointer; }
-      #boot-retry button:hover { background: #f5f6f4; }
-      #boot-retry button:focus-visible { outline: 2px solid #0b4f9e; outline-offset: 2px; }
-      #boot-retry small { font-size: 13px; color: #5f6770; }
+      #boot-retry button { min-height: 40px; border: 1px solid #d2d7de; border-radius: 10px; background: #fff; padding: 8px 18px; font: inherit; font-weight: 600; color: #101418; cursor: pointer; }
+      #boot-retry button:hover { background: #f6f7f9; }
+      #boot-retry button:focus-visible { outline: 2px solid #1660d4; outline-offset: 2px; }
+      #boot-retry small { font-size: 13px; color: #626b77; }
       #boot-retry small:empty { display: none; }
-      html[data-theme="dark"] { background: #101214; }
-      html[data-theme="dark"] #boot-splash { background: #101214; color: #f1f2f0; }
-      html[data-theme="dark"] #boot-splash .tag { color: #bbc0c6; }
-      html[data-theme="dark"] #boot-splash .bar { background: #3b424a; }
-      html[data-theme="dark"] #boot-splash .bar i { background: #f1f2f0; }
-      html[data-theme="dark"] #boot-retry { color: #bbc0c6; }
-      html[data-theme="dark"] #boot-retry button { border-color: #6a737d; background: #1a1d21; color: #f1f2f0; }
-      html[data-theme="dark"] #boot-retry button:hover { background: #21252a; }
+      html[data-theme="dark"] { background: #0e1012; }
+      html[data-theme="dark"] #boot-splash { background: #0e1012; color: #f1f3f5; }
+      html[data-theme="dark"] #boot-splash .tag { color: #bbc2ca; }
+      html[data-theme="dark"] #boot-splash .bar { background: #25292f; }
+      html[data-theme="dark"] #boot-retry { color: #bbc2ca; }
+      html[data-theme="dark"] #boot-retry button { border-color: #3a414a; background: #15181b; color: #f1f3f5; }
+      html[data-theme="dark"] #boot-retry button:hover { background: #1b1f23; }
       html[data-theme="dark"] #boot-retry button:focus-visible { outline-color: #ffc61a; }
-      html[data-theme="dark"] #boot-retry small { color: #979da5; }
+      html[data-theme="dark"] #boot-retry small { color: #959da7; }
     </style>
   </head>
   <body>
     <div id="boot-splash" aria-hidden="true">
       <div class="mark">
-        <img class="logo" src="/brand/sentrava-mark-192.png" width="64" height="64" alt="" onerror="this.style.visibility='hidden'" />
-        <div class="name">SENTRAVA</div>
+        <svg class="logo" viewBox="0 0 512 512" width="112" height="112">
+          <defs>
+            <mask id="boot-road" maskUnits="userSpaceOnUse" x="0" y="0" width="512" height="512">
+              <path class="lay" pathLength="100" fill="none" stroke="#fff" stroke-width="112" d="M300 172 C 150 150 60 190 100 245 C 140 300 400 300 385 370 C 372 420 260 440 150 478" />
+            </mask>
+            <!-- Drops the pale wedges in the picture (anything bluish-white), which show up on the dark screen. -->
+            <filter id="boot-clean" color-interpolation-filters="sRGB"><feColorMatrix values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 -1.2 1 0" /></filter>
+            <clipPath id="boot-below"><path d="M0 184 H87 L128 148 L179 138 L235 160 V187 H512 V512 H0 Z" /></clipPath>
+            <clipPath id="boot-above"><path d="M0 0 H512 V187 H235 V160 L179 138 L128 148 L87 184 H0 Z" /></clipPath>
+          </defs>
+          <g mask="url(#boot-road)"><image href="/brand/santra-mark-192.png" width="512" height="512" filter="url(#boot-clean)" clip-path="url(#boot-below)" /></g>
+          <g class="hat"><image href="/brand/santra-mark-192.png" width="512" height="512" filter="url(#boot-clean)" clip-path="url(#boot-above)" /></g>
+        </svg>
+        <div class="name">SANTRA</div>
         <div class="tag">Construction safety and EHS intelligence</div>
         <div class="bar"><i></i></div>
       </div>
@@ -134,7 +152,7 @@
               return
             } catch (error) { /* storage full or blocked: offer the button instead */ }
           }
-          offerReload('SENTRAVA could not finish loading. Please try again.', failedFile())
+          offerReload('SANTRA could not finish loading. Please try again.', failedFile())
         }
         window.addEventListener('error', function (event) {
           var target = event.target

@@ -1,35 +1,37 @@
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useQueryClient } from '@tanstack/react-query'
-import {
-  ArrowLeft, ArrowRight, BadgeCheck, Building2, CalendarClock, Camera, CheckCircle2, Clock3, FileCheck2, GraduationCap, HardHat,
-  IdCard as IdCardIcon, Info, Lock, QrCode, RotateCcw, Send, ShieldAlert, ShieldCheck, Sparkles, Trash2, User, UserCheck, X,
-} from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { Controller, useForm, type FieldPath } from 'react-hook-form'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { ArrowLeft, Check, ChevronDown, Trash2, UserPlus } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Controller, useForm, type Control, type FieldPath } from 'react-hook-form'
 import { z } from 'zod'
 import { useApp } from '../lib/app-context'
-import { createRecord, transitionRecord } from '../lib/api'
+import { createRecord, getRecords, transitionRecord } from '../lib/api'
+import { useMediaQuery } from '../lib/hooks'
 import { uploadPhoto } from '../lib/id-cards'
 import { maskId } from '../lib/record-display'
-import { PhotoCaptureDialog } from '../components/idcards/PhotoCapture'
 import type { RecordRow } from '../lib/types'
-import { cn, formatDate, formatDateTime, generateCode, shortPlace, todayISO } from '../lib/utils'
+import { cn, formatDate, formatDateTime, formatTime, generateCode, shortPlace, statusTone, todayISO } from '../lib/utils'
 import { IdCardBack, IdCardFront, type IdCardData } from '../components/brand/IdCard'
 import { WorkerPortrait } from '../components/brand/WorkerPortrait'
-import { Badge, Button, PageHeader, SignMark } from '../components/ui/primitives'
+import { PhotoField } from '../components/idcards/PersonPhoto'
 import { Checkbox, FieldError } from '../components/ui/controls'
-import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog'
+import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../components/ui/menu'
+import { Badge, Button, PageHeader } from '../components/ui/primitives'
 import { InlineAlert } from '../components/ui/states'
+import { DetailGrid, SegmentedControl } from '../components/ui/tabs'
 import { useToast } from '../components/ui/toast'
+import { CodeTag, ProjectScopeNotice } from '../components/workforce/list'
 
 const DRAFT_KEY = 'sentrava.workerDraft.v2'
 const BLOOD_GROUPS = ['A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-'] as const
+const SKILL_LEVELS = ['Helper', 'Semi-skilled', 'Skilled', 'Supervisor'] as const
 const TRADES = ['Mason', 'Steel fixer', 'Carpenter', 'Electrician', 'Plumber', 'Welder', 'Fitter', 'Scaffolder', 'Rigger', 'Plant operator', 'Helper', 'Safety steward', 'Supervisor', 'Surveyor', 'Other']
 const ID_TYPES = ['Aadhaar', 'PAN', 'Voter ID', 'Driving Licence', 'Passport'] as const
 const LANGUAGES = ['Tamil', 'English', 'Hindi', 'Telugu', 'Malayalam', 'Tanglish'] as const
 const VENUES = ['Site induction hall', 'North Gate training room', 'Project office board room', 'Online (video)'] as const
 
-const dateString = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Choose a valid date')
+const dateString = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Choose a date')
 
 function ageOn(dob: string, reference = todayISO()): number {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dob)) return 0
@@ -42,53 +44,54 @@ function ageOn(dob: string, reference = todayISO()): number {
 }
 
 const schema = z.object({
-  // 1, Personal
-  fullName: z.string().trim().min(3, 'Enter the full name as printed on the government ID').max(90, 'Name is too long').regex(/^[\p{L}][\p{L}\s.'-]*$/u, 'Use letters, spaces, dots, apostrophes and hyphens only'),
-  phone: z.string().trim().regex(/^[0-9+\s-]{10,16}$/, 'Enter a valid phone number (10–15 digits)'),
-  dateOfBirth: dateString.refine((value) => ageOn(value) >= 18, 'Worker must be at least 18 years old').refine((value) => ageOn(value) <= 75, 'Check the date of birth — age looks incorrect'),
-  bloodGroup: z.enum(BLOOD_GROUPS),
-  emergencyContact: z.string().trim().min(6, 'Enter emergency contact name, relationship and phone').max(120, 'Keep this under 120 characters'),
+  // 1, Personal details
+  fullName: z.string().trim().min(3, 'Enter the full name as printed on the government ID').max(90, 'The name is too long').regex(/^[\p{L}][\p{L}\s.'-]*$/u, 'Use letters, spaces, dots, apostrophes and hyphens only'),
+  phone: z.string().trim().regex(/^[0-9+\s-]{10,16}$/, 'Enter a phone number of 10 to 15 digits'),
+  dateOfBirth: dateString.refine((value) => ageOn(value) >= 18, 'The worker must be at least 18 years old').refine((value) => ageOn(value) <= 75, 'Check the date of birth: the age looks wrong'),
+  bloodGroup: z.enum(BLOOD_GROUPS, 'Choose the blood group'),
+  emergencyContact: z.string().trim().min(6, 'Enter a name, the relationship and a phone number').max(120, 'Keep this under 120 characters'),
   photoDataUrl: z.string().default(''),
-  // 2, Contractor & trade
-  contractor: z.string().trim().min(2, 'Enter the employer / contractor name').max(90, 'Contractor name is too long'),
-  trade: z.string().trim().min(2, 'Select or enter the trade').max(60, 'Trade is too long'),
-  skillLevel: z.enum(['Helper', 'Semi-skilled', 'Skilled', 'Supervisor']),
+  // 2, Contractor and trade
+  contractor: z.string().trim().min(2, 'Enter the contractor’s name').max(90, 'The contractor’s name is too long'),
+  trade: z.string().trim().min(2, 'Choose or enter the trade').max(60, 'The trade is too long'),
+  skillLevel: z.enum(SKILL_LEVELS),
   joiningDate: dateString,
   // 3, Government ID
   idType: z.enum(ID_TYPES),
-  idNumber: z.string().trim().min(4, 'Enter the government ID number').max(24, 'ID number is too long').regex(/^[A-Za-z0-9\s-]+$/, 'Use letters and numbers only'),
-  idValidUntil: dateString.refine((value) => value >= todayISO(), 'ID validity cannot be in the past'),
-  nationality: z.string().trim().min(2, 'Enter nationality').max(40, 'Nationality is too long'),
-  // 4, Document verification
-  docOriginal: z.boolean().refine((value) => value, 'Confirm the original ID was checked'),
-  docCopy: z.boolean().refine((value) => value, 'Confirm a readable copy was collected'),
+  idNumber: z.string().trim().min(4, 'Enter the ID number').max(24, 'The ID number is too long').regex(/^[A-Za-z0-9\s-]+$/, 'Use letters and numbers only'),
+  idValidUntil: dateString.refine((value) => value >= todayISO(), 'This date has passed'),
+  nationality: z.string().trim().min(2, 'Enter the nationality').max(40, 'The nationality is too long'),
+  // 4, Documents
+  docOriginal: z.boolean().refine((value) => value, 'Check the original ID first'),
+  docCopy: z.boolean().refine((value) => value, 'Collect a readable copy first'),
   docAddress: z.boolean(),
   docPolice: z.boolean(),
-  docMedical: z.boolean().refine((value) => value, 'Medical fitness confirmation is required for site work'),
+  docMedical: z.boolean().refine((value) => value, 'A valid medical fitness certificate is needed for site work'),
   docNotes: z.string().trim().max(300, 'Keep notes under 300 characters').default(''),
   // 5, Eligibility
   eligAge: z.boolean().refine((value) => value, 'Confirm the worker is 18 or older'),
-  eligMedical: z.boolean().refine((value) => value, 'Confirm medical fitness for the assigned trade'),
-  eligRightToWork: z.boolean().refine((value) => value, 'Confirm right-to-work documents are valid'),
-  eligNoDuplicate: z.boolean().refine((value) => value, 'Confirm no duplicate worker profile exists'),
-  eligConsent: z.boolean().refine((value) => value, 'Worker consent is required to register'),
-  // 6, Induction scheduling
-  inductionDate: dateString.refine((value) => value >= todayISO(), 'Induction date cannot be in the past'),
-  inductionTime: z.string().trim().min(1, 'Choose an induction start time'),
-  inductionTrainer: z.string().trim().min(3, 'Enter the induction trainer').max(80, 'Trainer name is too long'),
+  eligMedical: z.boolean().refine((value) => value, 'Confirm the worker is fit for this trade'),
+  eligRightToWork: z.boolean().refine((value) => value, 'Confirm the documents are valid'),
+  eligNoDuplicate: z.boolean().refine((value) => value, 'Confirm the worker is not registered already'),
+  eligConsent: z.boolean().refine((value) => value, 'The worker’s consent is needed to register'),
+  // 6, Induction plan
+  inductionDate: dateString.refine((value) => value >= todayISO(), 'This date has passed'),
+  inductionTime: z.string().trim().min(1, 'Choose a start time'),
+  inductionTrainer: z.string().trim().min(3, 'Enter the trainer’s name').max(80, 'The trainer’s name is too long'),
   inductionVenue: z.enum(VENUES),
   inductionLanguage: z.enum(LANGUAGES),
-  // 7, Induction completion
-  inductionCompletedOn: dateString.refine((value) => value <= todayISO(), 'Completion date cannot be in the future').refine((value) => value >= '2000-01-01', 'Choose a valid date'),
-  briefingAcknowledged: z.boolean().refine((value) => value, 'Confirm the safety briefing was delivered'),
-  ppeIssued: z.boolean().refine((value) => value, 'Confirm PPE was issued and signed for'),
+  // 7, Briefing and PPE
+  inductionCompletedOn: dateString.refine((value) => value <= todayISO(), 'This date is in the future').refine((value) => value >= '2000-01-01', 'Choose a date'),
+  briefingAcknowledged: z.boolean().refine((value) => value, 'Confirm the safety briefing was given'),
+  ppeIssued: z.boolean().refine((value) => value, 'Confirm the PPE was issued and signed for'),
   inductionRemarks: z.string().trim().max(300, 'Keep remarks under 300 characters').default(''),
-  // 8, Digital ID
-  declaration: z.boolean().refine((value) => value, 'Confirm the declaration before submitting'),
+  // 8, Review and submit
+  declaration: z.boolean().refine((value) => value, 'Tick this to submit'),
 })
 
 type FormInput = z.input<typeof schema>
 type FormOutput = z.output<typeof schema>
+type CheckName = 'docOriginal' | 'docCopy' | 'docAddress' | 'docPolice' | 'docMedical' | 'eligAge' | 'eligMedical' | 'eligRightToWork' | 'eligNoDuplicate' | 'eligConsent' | 'briefingAcknowledged' | 'ppeIssued' | 'declaration'
 
 const emptyDefaults: FormInput = {
   fullName: '', phone: '', dateOfBirth: '', bloodGroup: '' as FormInput['bloodGroup'], emergencyContact: '', photoDataUrl: '',
@@ -102,15 +105,16 @@ const emptyDefaults: FormInput = {
 }
 
 const steps = [
-  { id: 1, title: 'Personal details', short: 'Personal', description: 'Identity, contact and emergency information', icon: User },
-  { id: 2, title: 'Contractor & trade', short: 'Contractor', description: 'Employer, trade and joining date', icon: Building2 },
-  { id: 3, title: 'Government ID', short: 'Gov ID', description: 'Identity document type, number and validity', icon: IdCardIcon },
-  { id: 4, title: 'Document verification', short: 'Documents', description: 'Check originals and record collected documents', icon: FileCheck2 },
-  { id: 5, title: 'Eligibility', short: 'Eligibility', description: 'Age, fitness, right-to-work and consent', icon: ShieldCheck },
-  { id: 6, title: 'Induction scheduling', short: 'Schedule', description: 'Plan the site induction session', icon: CalendarClock },
-  { id: 7, title: 'Induction completion', short: 'Induction', description: 'Record briefing, PPE issue and acknowledgements', icon: GraduationCap },
-  { id: 8, title: 'Digital ID generation', short: 'Digital ID', description: 'Preview the ID card and submit for verification', icon: QrCode },
+  { id: 1, title: 'Personal details' },
+  { id: 2, title: 'Contractor and trade' },
+  { id: 3, title: 'Government ID' },
+  { id: 4, title: 'Documents' },
+  { id: 5, title: 'Eligibility' },
+  { id: 6, title: 'Induction plan' },
+  { id: 7, title: 'Briefing and PPE' },
+  { id: 8, title: 'Review and submit' },
 ] as const
+const LAST_STEP = steps.length
 
 const STEP_FIELDS: Record<number, FieldPath<FormInput>[]> = {
   1: ['fullName', 'phone', 'dateOfBirth', 'bloodGroup', 'emergencyContact'],
@@ -132,6 +136,27 @@ function loadDraft(): Partial<FormInput> | null {
     const entries = Object.entries(parsed).filter(([key]) => key in emptyDefaults)
     return Object.fromEntries(entries) as Partial<FormInput>
   } catch { return null }
+}
+
+/** The furthest step the draft got to, so a draft is continued where it was left. */
+function loadReachedStep(): number {
+  try {
+    const stored = Number(window.localStorage.getItem(`${DRAFT_KEY}.step`))
+    return Number.isInteger(stored) && stored >= 1 && stored <= LAST_STEP ? stored : 1
+  } catch { return 1 }
+}
+
+function clearStoredDraft() {
+  try {
+    window.localStorage.removeItem(DRAFT_KEY)
+    window.localStorage.removeItem(`${DRAFT_KEY}.savedAt`)
+    window.localStorage.removeItem(`${DRAFT_KEY}.step`)
+  } catch { /* storage unavailable */ }
+}
+
+/** A form with nothing typed into it is not a draft. */
+function isUntouched(values: Record<string, unknown>): boolean {
+  return (Object.keys(emptyDefaults) as Array<keyof FormInput>).every((key) => (values[key] ?? emptyDefaults[key]) === emptyDefaults[key])
 }
 
 function buildMeta(values: FormOutput): Record<string, unknown> {
@@ -156,66 +181,155 @@ function buildMeta(values: FormOutput): Record<string, unknown> {
   }
 }
 
-interface SubmittedInfo { code: string; record: RecordRow; values: FormOutput; at: string }
+/** When the draft was last saved: the time if that was today, the date and time for an older draft. */
+function savedLabel(savedAt: number): string {
+  const iso = new Date(savedAt).toISOString()
+  const today = new Date(savedAt).toDateString() === new Date().toDateString()
+  return today ? formatTime(iso) : formatDateTime(iso)
+}
+
+type StepState = 'done' | 'current' | 'todo'
+
+/** The mark of a step, in the app's sign code: a green square with a tick when done, a blue disc for the step you are on, a grey ring for a step still to come. */
+function StepMark({ state, number }: { state: StepState; number: number }) {
+  if (state === 'done') {
+    return <span className="grid size-6 shrink-0 place-items-center rounded-sm bg-success text-on-success" aria-hidden="true"><Check size={14} strokeWidth={3} /></span>
+  }
+  return (
+    <span className={cn('tabular grid size-6 shrink-0 place-items-center rounded-full text-meta font-bold leading-none', state === 'current' ? 'bg-action text-on-action' : 'border-[1.5px] border-line-strong text-ink-3')} aria-hidden="true">{number}</span>
+  )
+}
+
+/** A label, the field, and what is wrong with it. Every field is needed unless its label says "optional". */
+function Field({ id, label, aside, error, className, children }: { id: string; label: string; aside?: ReactNode; error?: string; className?: string; children: ReactNode }) {
+  return (
+    <div className={className}>
+      <label htmlFor={id} className="label">{label}{aside && <span className="ml-auto font-medium text-ink-3">{aside}</span>}</label>
+      {children}
+      <FieldError message={error} />
+    </div>
+  )
+}
+
+/** One line of a checklist. The whole line is the touch target, and its error sits under it. */
+function CheckField({ control, name, label, hint, optional }: { control: Control<FormInput, unknown, FormOutput>; name: CheckName; label: string; hint?: string; optional?: boolean }) {
+  return (
+    <Controller
+      control={control}
+      name={name}
+      render={({ field, fieldState }) => (
+        <label className="flex min-h-12 cursor-pointer items-start gap-3 py-3">
+          <Checkbox ref={field.ref} checked={Boolean(field.value)} onCheckedChange={(value) => field.onChange(value === true)} onBlur={field.onBlur} aria-invalid={fieldState.invalid || undefined} className="mt-0.5" />
+          <span className="min-w-0 flex-1">
+            <span className="block text-ui font-medium leading-snug text-ink">{label}{optional && <span className="font-normal text-ink-3"> (optional)</span>}</span>
+            {hint && <span className="mt-0.5 block text-label leading-snug text-ink-3">{hint}</span>}
+            {fieldState.error?.message && <span className="mt-1 block text-label font-medium leading-snug text-critical" role="alert">{fieldState.error.message}</span>}
+          </span>
+        </label>
+      )}
+    />
+  )
+}
+
+/** The card as it will print, on a pale backdrop, with a switch between its two faces. */
+function CardPreview({ data }: { data: IdCardData }) {
+  const [face, setFace] = useState<'front' | 'back'>('front')
+  return (
+    <div className="rounded-2xl bg-surface-2 px-4 py-4 sm:px-6 sm:py-5">
+      <div className="mx-auto max-w-[520px]">
+        <SegmentedControl className="mb-3" options={[{ value: 'front', label: 'Front' }, { value: 'back', label: 'Back' }]} value={face} onChange={setFace} />
+        {face === 'front' ? <IdCardFront data={data} /> : <IdCardBack data={data} />}
+      </div>
+    </div>
+  )
+}
+
+interface SubmittedInfo { code: string; record: RecordRow; values: FormOutput }
 
 export function WorkerRegistrationPage() {
-  const { projectId, projects, setProjectId, navigate, openRecord } = useApp()
+  const { projectId, projects, setProjectId, openRecord } = useApp()
   const queryClient = useQueryClient()
   const toast = useToast()
+  const wide = useMediaQuery('(min-width: 640px)')
   const activeProject = projects.find((project) => project.id === projectId)
   const readOnlyScope = projectId === 'all'
-  const [draftInfo, setDraftInfo] = useState<{ savedAt: number } | null>(() => {
-    try { const raw = window.localStorage.getItem(`${DRAFT_KEY}.savedAt`); return raw ? { savedAt: Number(raw) } : null } catch { return null }
-  })
   const [draft] = useState<Partial<FormInput> | null>(() => loadDraft())
+  const [draftInfo, setDraftInfo] = useState<{ savedAt: number } | null>(() => {
+    try { const raw = window.localStorage.getItem(`${DRAFT_KEY}.savedAt`); return draft && raw ? { savedAt: Number(raw) } : null } catch { return null }
+  })
+  // A draft found when the page opened: say so once, so a filled-in form is no surprise.
+  const [restoredAt, setRestoredAt] = useState<number | null>(() => draftInfo?.savedAt ?? null)
   const [workerCode, setWorkerCode] = useState<string>(() => generateCode('WRK'))
-  const [step, setStep] = useState(1)
-  const [maxStep, setMaxStep] = useState(1)
+  const [maxStep, setMaxStep] = useState(() => (draftInfo ? loadReachedStep() : 1))
+  const [step, setStep] = useState(maxStep)
   const [submitted, setSubmitted] = useState<SubmittedInfo | null>(null)
-  const [confirmOpen, setConfirmOpen] = useState(false)
+  const [discardOpen, setDiscardOpen] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [createdDraft, setCreatedDraft] = useState<{ id: string; code: string; version: number } | null>(null)
-  const [showDraftBanner, setShowDraftBanner] = useState(Boolean(draft))
-  const [photoOpen, setPhotoOpen] = useState(false)
-  const stepTop = useRef<HTMLDivElement>(null)
-  const hydrated = useRef(false)
+  const panelTop = useRef<HTMLDivElement>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
 
   const defaults = useMemo<FormInput>(() => ({ ...emptyDefaults, ...(draft ?? {}), joiningDate: (draft?.joiningDate as string) || todayISO(), photoDataUrl: (draft?.photoDataUrl as string) || '' }), [draft])
 
-  const { register, control, watch, setValue, trigger, getValues, reset, formState: { errors } } = useForm<FormInput, unknown, FormOutput>({
+  const { register, control, watch, setValue, trigger, getValues, getFieldState, reset, formState: { errors } } = useForm<FormInput, unknown, FormOutput>({
     resolver: zodResolver(schema),
     defaultValues: defaults,
     mode: 'onTouched',
   })
   const values = watch()
 
-  // Auto-save the draft locally on every change until the worker is submitted.
+  // The draft is kept in this browser from the first thing typed until the worker is submitted.
   useEffect(() => {
     if (submitted) return
-    const subscription = watch((current) => {
-      if (!hydrated.current) { hydrated.current = true; return }
+    const subscription = watch((latest) => {
+      if (isUntouched(latest as Record<string, unknown>)) {
+        clearStoredDraft()
+        setDraftInfo(null)
+        return
+      }
       try {
-        const payload = JSON.stringify(current)
-        window.localStorage.setItem(DRAFT_KEY, payload)
-        window.localStorage.setItem(`${DRAFT_KEY}.savedAt`, String(Date.now()))
-        setDraftInfo({ savedAt: Date.now() })
+        const savedAt = Date.now()
+        window.localStorage.setItem(DRAFT_KEY, JSON.stringify(latest))
+        window.localStorage.setItem(`${DRAFT_KEY}.savedAt`, String(savedAt))
+        setDraftInfo({ savedAt })
       } catch { /* storage full or unavailable */ }
     })
-    hydrated.current = true
     return () => subscription.unsubscribe()
   }, [watch, submitted])
 
+  const hasDraft = draftInfo !== null
+  useEffect(() => {
+    if (!hasDraft) return
+    try { window.localStorage.setItem(`${DRAFT_KEY}.step`, String(maxStep)) } catch { /* storage unavailable */ }
+  }, [maxStep, hasDraft])
+
+  // Contractors already on record, as suggestions: the names on the contractor register and on other workers.
+  const contractorsQuery = useQuery({
+    queryKey: ['records', projectId, 'registration', 'contractors'],
+    queryFn: ({ signal }) => getRecords({ types: ['contractor', 'worker'], limit: 100 }, signal),
+    enabled: !readOnlyScope,
+    staleTime: 5 * 60_000,
+  })
+  const contractorNames = useMemo(() => {
+    const names = new Set<string>()
+    for (const record of contractorsQuery.data?.records ?? []) {
+      const name = (record.type === 'contractor' ? record.name : record.owner)?.trim()
+      if (name) names.add(name)
+    }
+    return [...names].sort((a, b) => a.localeCompare(b))
+  }, [contractorsQuery.data])
+
   const photo = typeof values.photoDataUrl === 'string' ? values.photoDataUrl : ''
+  const fullName = ((values.fullName as string) || '').trim()
   const age = ageOn(typeof values.dateOfBirth === 'string' ? values.dateOfBirth : '')
-  const liveCode = workerCode
-  const projectName = readOnlyScope ? 'Select a project' : activeProject?.name ?? 'Project'
+  const projectName = readOnlyScope ? 'No project chosen' : activeProject?.name ?? 'Project'
 
   const cardData: IdCardData = useMemo(() => ({
     name: (values.fullName || '').trim() || 'Worker name',
-    code: liveCode,
-    role: (values.trade || '').trim() || 'Trade pending',
-    contractor: (values.contractor || '').trim() || 'Contractor pending',
+    code: workerCode,
+    role: (values.trade || '').trim() || 'Trade',
+    contractor: (values.contractor || '').trim() || 'Contractor',
     project: projectName,
     site: shortPlace(activeProject?.location),
     bloodGroup: values.bloodGroup || undefined,
@@ -225,73 +339,78 @@ export function WorkerRegistrationPage() {
     phone: values.phone || undefined,
     emergency: values.emergencyContact || undefined,
     photoUrl: photo || undefined,
-    status: submitted ? submitted.record.status : 'Draft',
-  }), [values.fullName, values.trade, values.contractor, values.bloodGroup, values.idValidUntil, values.idNumber, values.phone, values.emergencyContact, liveCode, photo, projectName, activeProject?.location, submitted])
+    status: 'Draft',
+  }), [values.fullName, values.trade, values.contractor, values.bloodGroup, values.idValidUntil, values.idNumber, values.phone, values.emergencyContact, workerCode, photo, projectName, activeProject?.location])
 
-  const goToStep = (next: number) => {
-    setStep(next)
-    window.setTimeout(() => stepTop.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 40)
+  const goToStep = (target: number) => {
+    setStep(target)
+    setSubmitError(null)
+    window.setTimeout(() => {
+      const panel = panelTop.current
+      // Show the new step from its top when the top of the panel has scrolled out of sight.
+      if (panel && panel.getBoundingClientRect().top < 64) {
+        const smooth = !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+        panel.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' })
+      }
+      heading.current?.focus({ preventScroll: true })
+    }, 40)
+  }
+
+  // Once a step has been refused, its fields check themselves again as they are corrected.
+  const markTouched = (fields: FieldPath<FormInput>[]) => {
+    for (const field of fields) setValue(field, getValues(field) as never, { shouldTouch: true })
   }
 
   const next = async () => {
-    const valid = await trigger(STEP_FIELDS[step])
-    if (!valid) {
-      toast.toast({ title: 'Please complete this step', description: 'Fix the highlighted fields before continuing.', variant: 'warning' })
-      return
-    }
-    const target = Math.min(8, step + 1)
-    setMaxStep((current) => Math.max(current, target))
+    const valid = await trigger(STEP_FIELDS[step], { shouldFocus: true })
+    if (!valid) { markTouched(STEP_FIELDS[step]); return }
+    const target = Math.min(LAST_STEP, step + 1)
+    setMaxStep((reached) => Math.max(reached, target))
     goToStep(target)
   }
 
   const back = () => goToStep(Math.max(1, step - 1))
 
   const jumpTo = (target: number) => {
-    if (target <= maxStep) goToStep(target)
+    if (target <= maxStep && target !== step) goToStep(target)
+  }
+
+  const startAgain = () => {
+    reset({ ...emptyDefaults, joiningDate: todayISO(), inductionCompletedOn: todayISO() })
+    clearStoredDraft()
+    setWorkerCode(generateCode('WRK'))
+    setCreatedDraft(null)
+    setSubmitError(null)
+    setDraftInfo(null)
+    setRestoredAt(null)
+    setMaxStep(1)
+    goToStep(1)
   }
 
   const discardDraft = () => {
-    try {
-      window.localStorage.removeItem(DRAFT_KEY)
-      window.localStorage.removeItem(`${DRAFT_KEY}.savedAt`)
-    } catch { /* ignore */ }
-    reset(emptyDefaults)
-    setWorkerCode(generateCode('WRK'))
-    setDraftInfo(null)
-    setShowDraftBanner(false)
-    setMaxStep(1)
-    goToStep(1)
-    toast.toast({ title: 'Draft discarded', description: 'The onboarding form has been reset.', variant: 'info' })
+    setDiscardOpen(false)
+    startAgain()
+    toast.toast({ title: 'Draft discarded', variant: 'info' })
   }
 
-  const onPhoto = (dataUrl: string) => {
-    setValue('photoDataUrl', dataUrl, { shouldDirty: true })
-    toast.success('Photo added', 'It is saved when you submit the worker, and printed on the ID card.')
-  }
-
-  const openConfirm = async () => {
-    if (readOnlyScope) {
-      toast.toast({ title: 'Select a specific project first', description: 'Portfolio scope is read-only. Choose the project this worker is joining.', variant: 'warning' })
-      return
-    }
-    const valid = await trigger()
-    if (!valid) {
-      const firstInvalidStep = steps.find((entry) => STEP_FIELDS[entry.id]?.some((field) => Boolean(errors[field as keyof FormOutput])))?.id
-      if (firstInvalidStep) goToStep(firstInvalidStep)
-      toast.toast({ title: 'Some details need attention', description: 'Review the highlighted steps before submitting the worker.', variant: 'warning' })
-      return
-    }
-    setSubmitError(null)
-    setConfirmOpen(true)
-  }
-
-  const confirmSubmit = async () => {
+  const submit = async () => {
     if (submitting) return
+    const valid = await trigger(undefined, { shouldFocus: true })
+    if (!valid) {
+      markTouched(Object.values(STEP_FIELDS).flat())
+      // Open the first step that still has something wrong in it.
+      const firstInvalid = steps.find((entry) => STEP_FIELDS[entry.id].some((field) => getFieldState(field).invalid))?.id
+      if (firstInvalid && firstInvalid !== step) {
+        goToStep(firstInvalid)
+        toast.toast({ title: `${steps[firstInvalid - 1].title} is not complete`, description: 'Fill in the fields marked in red, then submit again.', variant: 'warning' })
+      }
+      return
+    }
     const parsed = schema.safeParse(getValues())
-    if (!parsed.success) { setSubmitError(parsed.error.issues[0]?.message ?? 'Some details are invalid.'); return }
+    if (!parsed.success) { setSubmitError(parsed.error.issues[0]?.message ?? 'Some details are not valid.'); return }
     const data = parsed.data
     const project = activeProject
-    if (!project) { setSubmitError('Select an active project before submitting.'); return }
+    if (!project) { setSubmitError('Choose the project this worker is joining, then submit again.'); return }
     setSubmitting(true)
     setSubmitError(null)
     try {
@@ -301,7 +420,7 @@ export function WorkerRegistrationPage() {
           module: 'Workforce',
           type: 'worker',
           name: data.fullName,
-          code: liveCode,
+          code: workerCode,
           owner: data.contractor,
           status: 'Draft',
           date: data.joiningDate,
@@ -319,7 +438,7 @@ export function WorkerRegistrationPage() {
         try {
           await uploadPhoto('worker', draftRecord.id, data.photoDataUrl, project.id)
         } catch (photoError) {
-          toast.toast({ title: 'Photo not saved', description: `${(photoError as Error).message} Add it later from Digital ID Cards.`, variant: 'warning' })
+          toast.toast({ title: 'The photo was not saved', description: `${(photoError as Error).message} Add it from ID cards.`, variant: 'warning' })
         }
       }
       const response = await transitionRecord(draftRecord.id, {
@@ -327,23 +446,20 @@ export function WorkerRegistrationPage() {
         expectedVersion: draftRecord.version,
         evidence: { identity_checked: true, eligibility_reviewed: true },
       })
-      try {
-        window.localStorage.removeItem(DRAFT_KEY)
-        window.localStorage.removeItem(`${DRAFT_KEY}.savedAt`)
-      } catch { /* ignore */ }
-      setSubmitted({ code: draftRecord.code, record: response.record, values: data, at: new Date().toISOString() })
-      setConfirmOpen(false)
+      clearStoredDraft()
+      setSubmitted({ code: draftRecord.code, record: response.record, values: data })
       setDraftInfo(null)
-      setShowDraftBanner(false)
+      setRestoredAt(null)
       void Promise.all([
         queryClient.invalidateQueries({ queryKey: ['records'] }),
         queryClient.invalidateQueries({ queryKey: ['gate'] }),
         queryClient.invalidateQueries({ queryKey: ['dashboard'] }),
         queryClient.invalidateQueries({ queryKey: ['overview'] }),
         queryClient.invalidateQueries({ queryKey: ['audit'] }),
+        queryClient.invalidateQueries({ queryKey: ['id-cards'] }),
+        queryClient.invalidateQueries({ queryKey: ['photo-index'] }),
       ])
-      toast.success(`${draftRecord.code} submitted for verification`, `${data.fullName} is now in the verification queue. The digital ID remains provisional until verified and inducted.`)
-      window.setTimeout(() => stepTop.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80)
+      window.setTimeout(() => window.scrollTo({ top: 0 }), 40)
     } catch (caught) {
       setSubmitError((caught as Error).message)
     } finally {
@@ -351,154 +467,60 @@ export function WorkerRegistrationPage() {
     }
   }
 
-  const startAnother = () => {
+  const registerAnother = () => {
     setSubmitted(null)
-    setCreatedDraft(null)
-    setSubmitError(null)
-    setWorkerCode(generateCode('WRK'))
-    reset({ ...emptyDefaults, joiningDate: todayISO() })
-    setMaxStep(1)
-    setDraftInfo(null)
-    setShowDraftBanner(false)
-    goToStep(1)
+    startAgain()
   }
 
-  // ------------------------------------------------------------------ Submitted (locked) view
+  // ------------------------------------------------------------------ Submitted
   if (submitted) {
     return (
-      <div className="space-y-5" ref={stepTop}>
-        <PageHeader title="Worker submitted for verification" description="The onboarding record is saved. This registration is now locked and waiting for an independent verifier." />
-        <section className="surface p-5 sm:p-6">
-          <div className="flex flex-wrap items-start gap-4">
-            <SignMark tone="success" size={36} className="mt-1" />
-            <div className="min-w-0 flex-1">
-              <div className="text-label font-semibold text-ink-2">All 8 steps done. The record is locked.</div>
-              <h2 className="mt-1 font-display text-h2 font-semibold text-ink sm:text-h1">{submitted.values.fullName}, <span className="font-mono text-title font-semibold text-ink-2">{submitted.code}</span></h2>
-              <p className="mt-1.5 max-w-2xl text-ui leading-relaxed text-ink-2">Saved to <span className="font-semibold text-ink">{projectName}</span> with status Pending verification at {formatDateTime(submitted.at)}. Identity verification, induction sign-off and final ID activation follow the controlled workflow below.</p>
-              <div className="mt-3 flex flex-wrap gap-2">
-                <Badge tone="warning" dot>Pending verification</Badge>
-                <Badge tone="neutral">Digital ID provisional</Badge>
-                <Badge tone="info">Not yet valid for gate access</Badge>
+      <div className="space-y-6">
+        <PageHeader title="Worker registration" />
+        <section className="surface p-4 sm:p-6" aria-label="Worker submitted">
+          <div className="flex flex-wrap items-start gap-4 sm:gap-5">
+            <WorkerPortrait name={submitted.values.fullName} code={submitted.code} photoUrl={submitted.values.photoDataUrl || undefined} className="aspect-[4/5] w-[76px] shrink-0 border border-line" rounded="lg" />
+            <div className="min-w-0 flex-1 basis-64">
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+                <h2 className="break-words font-display text-h3 font-bold leading-tight text-ink">{submitted.values.fullName}</h2>
+                <CodeTag>{submitted.code}</CodeTag>
+                <Badge tone={statusTone(submitted.record.status)}>{submitted.record.status}</Badge>
+              </div>
+              <p className="mt-1.5 text-ui leading-relaxed text-ink-2">Registered. Someone else must now verify the ID before this worker can enter the site.</p>
+              <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+                <Button variant="primary" className="max-sm:h-12" icon={<UserPlus size={16} />} onClick={registerAnother}>Register another worker</Button>
+                <Button variant="secondary" className="max-sm:h-12" onClick={() => openRecord({ id: submitted.record.id, type: 'worker', module: submitted.record.module })}>Open worker record</Button>
               </div>
             </div>
           </div>
         </section>
-
-        <div className="grid gap-4 xl:grid-cols-12">
-          <section className="surface p-4 sm:p-5 xl:col-span-5">
-            <div className="mb-3 text-label font-semibold text-ink-2">What happens next</div>
-            <ol className="space-y-3.5">
-              {[
-                { title: 'Independent identity verification', body: 'A Workforce Admin, Project Admin or Org Admin — a different person from the one who submitted — checks the original ID and verifies the worker.', state: 'current' },
-                { title: 'Schedule & complete site induction', body: 'After verification, schedule the induction and record completion with the trainer and PPE sign-off. The worker becomes Active.', state: 'next' },
-                { title: 'Digital ID becomes valid', body: 'Only an Active worker can be admitted at the gate. Until then, the ID card preview stays clearly marked as provisional.', state: 'next' },
-              ].map((item, index) => (
-                <li key={item.title} className="flex gap-3">
-                  <span className={cn('grid size-7 shrink-0 place-items-center rounded-md border font-mono text-label font-bold', item.state === 'current' ? 'border-action bg-info-soft text-ink' : 'border-line bg-surface-2 text-ink-3')}>{index + 1}</span>
-                  <div>
-                    <div className="text-ui font-bold text-ink">{item.title}</div>
-                    <div className="mt-0.5 text-label leading-relaxed text-ink-2">{item.body}</div>
-                  </div>
-                </li>
-              ))}
-            </ol>
-            <div className="mt-4 rounded-lg bg-info-soft px-3.5 py-3 text-label leading-relaxed text-ink-2">
-              <span className="font-semibold text-ink">Someone else must verify.</span> The person who submits a worker cannot also verify that worker. Ask a second administrator to sign in and verify this registration.
-            </div>
-            <div className="mt-4 flex flex-wrap gap-2">
-              <Button variant="primary" size="md" icon={<UserCheck size={13} />} onClick={() => openRecord({ id: submitted.record.id, type: 'worker', module: submitted.record.module })}>Open worker record</Button>
-              <Button variant="secondary" size="md" icon={<IdCardIcon size={13} />} onClick={() => navigate('id-cards')}>Digital ID cards</Button>
-              <Button variant="secondary" size="md" icon={<RotateCcw size={13} />} onClick={startAnother}>Register another worker</Button>
-            </div>
-          </section>
-
-          <section className="surface p-4 sm:p-5 xl:col-span-7">
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <div className="text-label font-semibold text-ink-2">Digital ID preview, provisional</div>
-              <Badge tone="warning" icon={<Lock size={14} />}>Locked after submission</Badge>
-            </div>
-            <IdCardFront data={{ ...cardData, status: submitted.record.status }} />
-            <div className="mt-4"><IdCardBack data={{ ...cardData, status: submitted.record.status }} /></div>
-            <p className="mt-3 text-meta leading-relaxed text-ink-3">The card’s QR code is created in the ID cards page. Until {submitted.code} is verified and inducted, the gate refuses the card and a phone scan shows “Not cleared yet”.</p>
-          </section>
-        </div>
       </div>
     )
   }
 
-  // ------------------------------------------------------------------ Wizard
+  // ------------------------------------------------------------------ The eight steps
+  const current = steps[step - 1]
+  const stateOf = (id: number): StepState => (id === step ? 'current' : id < maxStep ? 'done' : 'todo')
+  const describe = (id: number) => `${steps[id - 1].title}${id === step ? ', this step' : id < maxStep ? ', done' : ''}`
+
   return (
-    <div className="space-y-5" ref={stepTop}>
+    <div className="space-y-6">
       <PageHeader
         title="Worker registration"
-        description="Register a worker in eight steps: personal details, contractor, government ID, documents, eligibility, induction and ID card."
-        actions={
-          <>
-            {draftInfo && (
-              <span className="hidden items-center gap-1.5 text-meta font-semibold text-ink-3 sm:inline-flex"><CheckCircle2 size={12} className="text-success" />Draft auto-saved {formatDateTime(new Date(draftInfo.savedAt).toISOString())}</span>
-            )}
-            <Button variant="ghost" size="md" icon={<Trash2 size={13} />} onClick={discardDraft} disabled={!draftInfo && step === 1}>Discard draft</Button>
-          </>
-        }
+        note={restoredAt ? `Continuing the draft saved ${formatDateTime(new Date(restoredAt).toISOString())}.` : undefined}
+        actions={wide && draftInfo ? <Button variant="ghost" icon={<Trash2 size={15} />} onClick={() => setDiscardOpen(true)}>Discard draft</Button> : undefined}
       />
 
-      {readOnlyScope && (
-        <InlineAlert tone="warning" title="Choose a project before registering a worker">
-          Workers are registered to one project. Choose the project this worker is joining:
-          <div className="mt-2 flex flex-wrap gap-2">
-            {projects.map((project) => <Button key={project.id} size="md" variant="secondary" onClick={() => setProjectId(project.id)}>{project.name}</Button>)}
-          </div>
-        </InlineAlert>
-      )}
+      {readOnlyScope && <ProjectScopeNotice title="Choose the project this worker is joining" projects={projects} onPick={setProjectId} limit={projects.length} />}
 
-      {showDraftBanner && draft && (
-        <div className="flex flex-wrap items-center gap-2 rounded-lg bg-info-soft px-3.5 py-2.5 text-label text-ink-2">
-          <Info size={14} className="shrink-0 text-info" />
-          <span className="min-w-0 flex-1">A saved draft from this device was restored. Continue where you left off, or discard it to start fresh.</span>
-          <button type="button" onClick={() => setShowDraftBanner(false)} className="grid size-10 place-items-center rounded-md text-ink-3 hover:bg-surface hover:text-ink" aria-label="Dismiss draft notice"><X size={16} /></button>
-        </div>
-      )}
-
-      {/* Mobile stepper */}
-      <div className="no-scrollbar -mx-1 flex gap-1.5 overflow-x-auto px-1 pb-1 lg:hidden" role="tablist" aria-label="Onboarding steps">
-        {steps.map((entry) => {
-          const active = entry.id === step
-          const done = entry.id < step
-          const reachable = entry.id <= maxStep
-          return (
-            <button
-              key={entry.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              disabled={!reachable}
-              onClick={() => jumpTo(entry.id)}
-              className={cn(
-                'inline-flex h-10 shrink-0 items-center gap-1.5 rounded-lg border px-3 text-label font-semibold transition-colors',
-                active ? 'border-action bg-info-soft text-ink' : done ? 'border-line bg-surface text-ink' : reachable ? 'border-line bg-surface-2 text-ink-2' : 'border-line bg-surface-2 text-ink-3 opacity-60',
-              )}
-            >
-              {done ? <SignMark tone="success" size={12} /> : <span className="font-mono text-meta">{entry.id}</span>}
-              {entry.short}
-            </button>
-          )
-        })}
-      </div>
-
-      <div className="grid gap-4 lg:grid-cols-12">
-        {/* Desktop step navigator */}
-        <aside className="hidden lg:col-span-3 lg:block">
-          <div className="surface sticky top-[84px] p-3">
-            <div className="flex items-center justify-between px-2 pb-2 pt-1">
-              <span className="text-label font-semibold text-ink-2">Onboarding steps</span>
-              <span className="font-mono text-meta font-bold text-ink-3">{step} / 8</span>
-            </div>
-            <div className="mb-2 h-1.5 overflow-hidden rounded-sm bg-surface-3"><div className="h-full rounded-sm bg-action" style={{ width: `${(step / 8) * 100}%` }} /></div>
+      {/* One panel: the steps down the side on a wide screen, the step you are on beside them */}
+      <div ref={panelTop} className="surface scroll-mt-[4.5rem] overflow-hidden lg:grid lg:scroll-mt-7 lg:grid-cols-[15rem_minmax(0,1fr)]">
+        <nav className="hidden border-r border-line-soft lg:block" aria-label="Steps">
+          <div className="p-3">
+            <div className="px-2.5 pb-2 pt-1.5 text-label font-semibold text-ink-2">Step {step} of {LAST_STEP}</div>
             <ol className="space-y-0.5">
               {steps.map((entry) => {
-                const Icon = entry.icon
-                const active = entry.id === step
-                const done = entry.id < step
+                const state = stateOf(entry.id)
                 const reachable = entry.id <= maxStep
                 return (
                   <li key={entry.id}>
@@ -506,452 +528,256 @@ export function WorkerRegistrationPage() {
                       type="button"
                       onClick={() => jumpTo(entry.id)}
                       disabled={!reachable}
-                      aria-current={active ? 'step' : undefined}
+                      aria-current={state === 'current' ? 'step' : undefined}
+                      aria-label={describe(entry.id)}
                       className={cn(
-                        'flex min-h-12 w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors',
-                        active ? 'bg-info-soft' : reachable ? 'hover:bg-surface-2' : 'opacity-50',
-                        !reachable && 'cursor-not-allowed',
+                        'flex min-h-10 w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-ui transition-colors',
+                        state === 'current' ? 'bg-surface-2 font-semibold text-ink' : reachable ? 'font-medium text-ink-2 hover:bg-surface-2 hover:text-ink' : 'cursor-default font-medium text-ink-3',
                       )}
                     >
-                      <span className={cn('grid size-7 shrink-0 place-items-center rounded-md', active ? 'bg-action text-on-action' : 'text-ink-3')}>
-                        {done ? <SignMark tone="success" size={14} /> : <Icon size={16} />}
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className={cn('block truncate text-ui font-bold', active ? 'text-ink' : 'text-ink-2')}>{entry.title}</span>
-                        <span className="block truncate text-meta text-ink-3">{done ? 'Completed' : entry.description}</span>
-                      </span>
+                      <StepMark state={state} number={entry.id} />
+                      <span className="min-w-0 flex-1">{entry.title}</span>
                     </button>
                   </li>
                 )
               })}
             </ol>
-            <div className="mt-3 rounded-lg bg-surface-2 px-3 py-2.5 text-meta leading-relaxed text-ink-2">
-              Drafts are saved automatically in this browser until the worker is submitted. Submitting creates a real worker record with status <span className="font-bold text-ink-2">Pending verification</span>.
+          </div>
+        </nav>
+
+        <section className="min-w-0" aria-labelledby="registration-step">
+          <header className="border-b border-line-soft px-4 pb-3.5 pt-3 sm:px-6 lg:py-4">
+            <div className="flex items-center justify-between gap-3">
+              <h2 ref={heading} id="registration-step" tabIndex={-1} className="min-w-0 font-display text-title font-bold leading-tight text-ink outline-none">{current.title}</h2>
+              {/* Phones and tablets: where you are, and a way back to an earlier step */}
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button type="button" aria-label={`Step ${step} of ${LAST_STEP}. Go to another step`} className="tabular -mr-2 inline-flex h-10 shrink-0 items-center gap-1 rounded-lg px-2 text-label font-semibold text-ink-2 transition-colors hover:bg-surface-3 hover:text-ink lg:hidden">
+                    {step} of {LAST_STEP}
+                    <ChevronDown size={15} aria-hidden="true" />
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="min-w-[250px]">
+                  {steps.map((entry) => (
+                    <DropdownMenuItem key={entry.id} disabled={entry.id > maxStep} onSelect={() => jumpTo(entry.id)} aria-label={describe(entry.id)} className={cn(entry.id === step && 'font-semibold')}>
+                      <StepMark state={stateOf(entry.id)} number={entry.id} />
+                      {entry.title}
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
             </div>
-          </div>
-        </aside>
-
-        {/* Form card */}
-        <section className="min-w-0 lg:col-span-9">
-          <div className="surface overflow-hidden">
-            <header className="flex flex-wrap items-center gap-3 border-b border-line-soft bg-surface-2 px-4 py-4 sm:px-6">
-              {(() => { const entry = steps[step - 1]; const Icon = entry.icon; return (
-                <>
-                  <span className="shrink-0 text-ink-3"><Icon size={18} /></span>
-                  <div className="min-w-0 flex-1">
-                    <div className="text-meta font-semibold text-ink-2">Step {step} of 8</div>
-                    <h2 className="font-display text-title font-semibold text-ink">{entry.title}</h2>
-                    <p className="mt-0.5 text-label text-ink-2">{entry.description}, {step === 8 ? 'Review and submit' : projectName}</p>
-                  </div>
-                </>
-              ) })()}
-            </header>
-
-            <div className="p-4 sm:p-6">
-              {/* STEP 1, PERSONAL */}
-              {step === 1 && (
-                <div className="">
-                  <div className="flex flex-col gap-5 sm:flex-row">
-                    <div className="mx-auto w-36 shrink-0 sm:mx-0">
-                      <div className="relative">
-                        <WorkerPortrait name={(values.fullName as string) || 'Worker'} code={liveCode} photoUrl={photo || undefined} className="aspect-[4/5] w-full border border-line" />
-                        {photo && (
-                          <button type="button" onClick={() => setValue('photoDataUrl', '', { shouldDirty: true })} className="absolute right-1.5 top-1.5 grid size-10 place-items-center rounded-lg bg-black/70 text-white hover:bg-critical" aria-label="Remove photograph"><X size={14} /></button>
-                        )}
-                      </div>
-                      <Button variant={photo ? 'secondary' : 'primary'} size="md" className="mt-2 w-full" icon={<Camera size={13} />} onClick={() => setPhotoOpen(true)}>{photo ? 'Retake photo' : 'Take or upload photo'}</Button>
-                      <p className="mt-1.5 text-center text-meta leading-snug text-ink-3">Face photo for the ID card and the gate check.</p>
-                      <PhotoCaptureDialog open={photoOpen} onOpenChange={setPhotoOpen} personName={(values.fullName as string) || undefined} onConfirm={onPhoto} />
-                    </div>
-                    <div className="grid min-w-0 flex-1 gap-4 sm:grid-cols-2">
-                      <div className="sm:col-span-2">
-                        <label htmlFor="fullName" className="label">Full name (as on government ID) <span className="text-critical">*</span></label>
-                        <input id="fullName" {...register('fullName')} className="field" placeholder="e.g. Karthik Subramanian" autoComplete="name" aria-invalid={Boolean(errors.fullName)} />
-                        <FieldError message={errors.fullName?.message} />
-                      </div>
-                      <div>
-                        <label htmlFor="phone" className="label">Mobile number <span className="text-critical">*</span></label>
-                        <input id="phone" {...register('phone')} className="field" placeholder="+91 98400 12345" inputMode="tel" aria-invalid={Boolean(errors.phone)} />
-                        <FieldError message={errors.phone?.message} />
-                      </div>
-                      <div>
-                        <label htmlFor="dateOfBirth" className="label">Date of birth <span className="text-critical">*</span> {age > 0 && <span className={cn('ml-1 font-bold text-ink')}>age {age}</span>}</label>
-                        <input id="dateOfBirth" type="date" {...register('dateOfBirth')} className="field" max={todayISO()} aria-invalid={Boolean(errors.dateOfBirth)} />
-                        <FieldError message={errors.dateOfBirth?.message} />
-                      </div>
-                      <div>
-                        <label htmlFor="bloodGroup" className="label">Blood group <span className="text-critical">*</span></label>
-                        <select id="bloodGroup" {...register('bloodGroup')} className="field" aria-invalid={Boolean(errors.bloodGroup)}>
-                          <option value="">Select blood group</option>
-                          {BLOOD_GROUPS.map((group) => <option key={group} value={group}>{group}</option>)}
-                        </select>
-                        <FieldError message={errors.bloodGroup?.message} />
-                      </div>
-                      <div>
-                        <label htmlFor="emergencyContact" className="label">Emergency contact <span className="text-critical">*</span></label>
-                        <input id="emergencyContact" {...register('emergencyContact')} className="field" placeholder="Name, relationship, phone" aria-invalid={Boolean(errors.emergencyContact)} />
-                        <FieldError message={errors.emergencyContact?.message} />
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {/* STEP 2, CONTRACTOR */}
-              {step === 2 && (
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <div className="sm:col-span-2">
-                    <label htmlFor="contractor" className="label">Employer / contractor <span className="text-critical">*</span></label>
-                    <input id="contractor" {...register('contractor')} className="field" placeholder="e.g. Metro Contractors" list="contractor-suggestions" aria-invalid={Boolean(errors.contractor)} />
-                    <datalist id="contractor-suggestions"><option value="Metro Contractors" /><option value="North Infra Ltd." /><option value="East Safety Co." /><option value="Tunnelling JV" /></datalist>
-                    <FieldError message={errors.contractor?.message} />
-                    <p className="mt-1 text-meta text-ink-3">This becomes the worker’s owner in registers, reports and the ID card.</p>
-                  </div>
-                  <div>
-                    <label htmlFor="trade" className="label">Trade / designation <span className="text-critical">*</span></label>
-                    <input id="trade" {...register('trade')} className="field" placeholder="e.g. Steel fixer" list="trade-suggestions" aria-invalid={Boolean(errors.trade)} />
-                    <datalist id="trade-suggestions">{TRADES.map((trade) => <option key={trade} value={trade} />)}</datalist>
-                    <FieldError message={errors.trade?.message} />
-                  </div>
-                  <div>
-                    <label htmlFor="skillLevel" className="label">Skill level <span className="text-critical">*</span></label>
-                    <select id="skillLevel" {...register('skillLevel')} className="field" aria-invalid={Boolean(errors.skillLevel)}>
-                      {['Helper', 'Semi-skilled', 'Skilled', 'Supervisor'].map((level) => <option key={level} value={level}>{level}</option>)}
-                    </select>
-                    <FieldError message={errors.skillLevel?.message} />
-                  </div>
-                  <div>
-                    <label htmlFor="joiningDate" className="label">Joining / mobilisation date <span className="text-critical">*</span></label>
-                    <input id="joiningDate" type="date" {...register('joiningDate')} className="field" aria-invalid={Boolean(errors.joiningDate)} />
-                    <FieldError message={errors.joiningDate?.message} />
-                  </div>
-                  <div className="sm:col-span-2 rounded-lg bg-surface-2 px-3.5 py-3 text-label leading-relaxed text-ink-2">
-                    {readOnlyScope
-                      ? <><span className="font-bold text-ink">No project chosen.</span> Choose a project in the top bar to register a worker.</>
-                      : <>This worker joins <span className="font-bold text-ink">{activeProject?.name}</span>{activeProject?.location ? `, ${activeProject.location}` : ''}. A worker can be registered on one project at a time.</>}
-                  </div>
-                </div>
-              )}
-
-              {/* STEP 3, GOV ID */}
-              {step === 3 && (
-                <div className="">
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <div>
-                      <label htmlFor="idType" className="label">Government ID type <span className="text-critical">*</span></label>
-                      <select id="idType" {...register('idType')} className="field" aria-invalid={Boolean(errors.idType)}>
-                        {ID_TYPES.map((type) => <option key={type} value={type}>{type}</option>)}
-                      </select>
-                      <FieldError message={errors.idType?.message} />
-                    </div>
-                    <div>
-                      <label htmlFor="idNumber" className="label">ID number <span className="text-critical">*</span></label>
-                      <input id="idNumber" {...register('idNumber')} className="field font-mono " placeholder="e.g. 4821 7734 9012" autoComplete="off" spellCheck={false} aria-invalid={Boolean(errors.idNumber)} />
-                      <FieldError message={errors.idNumber?.message} />
-                    </div>
-                    <div>
-                      <label htmlFor="idValidUntil" className="label">ID valid until <span className="text-critical">*</span></label>
-                      <input id="idValidUntil" type="date" {...register('idValidUntil')} className="field" min={todayISO()} aria-invalid={Boolean(errors.idValidUntil)} />
-                      <FieldError message={errors.idValidUntil?.message} />
-                    </div>
-                    <div>
-                      <label htmlFor="nationality" className="label">Nationality <span className="text-critical">*</span></label>
-                      <input id="nationality" {...register('nationality')} className="field" autoComplete="country-name" aria-invalid={Boolean(errors.nationality)} />
-                      <FieldError message={errors.nationality?.message} />
-                    </div>
-                  </div>
-                  <div className="mt-4 flex items-start gap-2.5 rounded-lg bg-surface-2 px-3.5 py-3 text-label leading-relaxed text-ink-2">
-                    <ShieldCheck size={15} className="mt-0.5 shrink-0 text-info" />
-                    <span>The ID number is kept on the worker record for staff only. The printed card shows the worker ID and QR code, never the full government ID number.</span>
-                  </div>
-                </div>
-              )}
-
-              {/* STEP 4, DOCUMENT VERIFICATION */}
-              {step === 4 && (
-                <div className=" space-y-4">
-                  <div className="rounded-lg bg-surface-2 p-3.5">
-                    <div className="text-label font-semibold text-ink-2 mb-1">Document checklist</div>
-                    <p className="text-label leading-relaxed text-ink-2">Tick each item you have physically verified while the worker is present. Mandatory items are marked <span className="text-critical">*</span>.</p>
-                  </div>
-                  <div className="grid gap-2.5">
-                    {([
-                      { name: 'docOriginal', label: 'Original government ID checked against the worker', hint: `${values.idType || 'ID'}, ${values.idNumber ? maskId(values.idNumber) : 'number not entered'}`, required: true },
-                      { name: 'docCopy', label: 'Readable copy of ID collected for the personnel file', hint: 'Stored with the contractor onboarding pack', required: true },
-                      { name: 'docMedical', label: 'Medical fitness certificate valid for the assigned trade', hint: `Trade: ${values.trade || 'not selected'}`, required: true },
-                      { name: 'docAddress', label: 'Address proof collected', hint: 'Optional for site records', required: false },
-                      { name: 'docPolice', label: 'Police verification / background check on file', hint: 'Where required by the client or law', required: false },
-                    ] as Array<{ name: FieldPath<FormInput>; label: string; hint: string; required: boolean }>).map((item) => (
-                      <Controller
-                        key={item.name}
-                        control={control}
-                        name={item.name as 'docOriginal'}
-                        render={({ field }) => (
-                          <label className={cn('flex cursor-pointer items-start gap-3 rounded-lg border px-3.5 py-3 transition-colors', field.value ? 'border-action bg-info-soft' : 'border-line bg-surface-2 hover:bg-surface-3')}>
-                            <Checkbox checked={Boolean(field.value)} onCheckedChange={(checked) => field.onChange(checked === true)} onBlur={field.onBlur} className="mt-0.5" />
-                            <span className="min-w-0 flex-1">
-                              <span className="block text-ui font-bold text-ink">{item.label} {item.required && <span className="text-critical">*</span>}</span>
-                              <span className="mt-0.5 block text-meta text-ink-3">{item.hint}</span>
-                            </span>
-                          </label>
-                        )}
-                      />
-                    ))}
-                  </div>
-                  {(['docOriginal', 'docCopy', 'docMedical'] as const).map((key) => errors[key]?.message ? <FieldError key={key} message={String(errors[key]?.message)} /> : null)}
-                  <div>
-                    <label htmlFor="docNotes" className="label">Verification notes (optional)</label>
-                    <textarea id="docNotes" {...register('docNotes')} rows={2} className="field resize-y" placeholder="e.g. Name mismatch explained by affidavit; copy attested by contractor HR." />
-                    <FieldError message={errors.docNotes?.message} />
-                  </div>
-                </div>
-              )}
-
-              {/* STEP 5, ELIGIBILITY */}
-              {step === 5 && (
-                <div className=" space-y-4">
-                  <div className="grid gap-2.5 sm:grid-cols-2">
-                    <div className="rounded-lg bg-surface-2 px-3.5 py-3">
-                      <div className="text-meta font-semibold text-ink-3">Age at registration</div>
-                      <div className="mt-1 flex items-baseline gap-2"><span className={cn('font-display text-h2 font-semibold', age >= 18 ? 'text-success' : 'text-critical')}>{age > 0 ? `${age} yrs` : '—'}</span><span className="text-meta text-ink-2">Minimum 18 required</span></div>
-                    </div>
-                    <div className="rounded-lg bg-surface-2 px-3.5 py-3">
-                      <div className="text-meta font-semibold text-ink-3">Assignment</div>
-                      <div className="mt-1 truncate text-body font-bold text-ink">{(values.trade as string) || 'Trade pending'}, {(values.skillLevel as string) || '—'}</div>
-                      <div className="truncate text-meta text-ink-2">{(values.contractor as string) || 'Contractor pending'}</div>
-                    </div>
-                  </div>
-                  <div className="grid gap-2.5">
-                    {([
-                      { name: 'eligAge', label: 'Worker is 18 years or older', hint: 'Verified against the government ID date of birth' },
-                      { name: 'eligMedical', label: 'Medically fit for the assigned trade and site conditions', hint: 'Medical certificate reviewed in the previous step' },
-                      { name: 'eligRightToWork', label: 'Right-to-work and identity documents are valid', hint: `${values.idType || 'ID'} valid until ${values.idValidUntil ? formatDate(values.idValidUntil as string) : 'not set'}` },
-                      { name: 'eligNoDuplicate', label: 'No existing or duplicate worker profile in this project', hint: 'Checked against the live workforce register' },
-                      { name: 'eligConsent', label: 'Worker consent recorded for data use, ID card and gate tracking', hint: 'Explained in a language the worker understands' },
-                    ] as Array<{ name: 'eligAge' | 'eligMedical' | 'eligRightToWork' | 'eligNoDuplicate' | 'eligConsent'; label: string; hint: string }>).map((item) => (
-                      <Controller
-                        key={item.name}
-                        control={control}
-                        name={item.name}
-                        render={({ field }) => (
-                          <label className={cn('flex cursor-pointer items-start gap-3 rounded-lg border px-3.5 py-3 transition-colors', field.value ? 'border-action bg-info-soft' : 'border-line bg-surface-2 hover:bg-surface-3')}>
-                            <Checkbox checked={Boolean(field.value)} onCheckedChange={(checked) => field.onChange(checked === true)} onBlur={field.onBlur} className="mt-0.5" />
-                            <span className="min-w-0 flex-1">
-                              <span className="block text-ui font-bold text-ink">{item.label} <span className="text-critical">*</span></span>
-                              <span className="mt-0.5 block text-meta text-ink-3">{item.hint}</span>
-                            </span>
-                          </label>
-                        )}
-                      />
-                    ))}
-                  </div>
-                  {(['eligAge', 'eligMedical', 'eligRightToWork', 'eligNoDuplicate', 'eligConsent'] as const).map((key) => errors[key]?.message ? <FieldError key={key} message={String(errors[key]?.message)} /> : null)}
-                  <div className="flex items-start gap-2.5 rounded-lg bg-warning-soft px-3.5 py-3 text-label leading-relaxed text-ink-2">
-                    <ShieldAlert size={15} className="mt-0.5 shrink-0 text-warning" />
-                    <span>Eligibility is declared at registration. Final authorisation for gate access is only granted after independent verification and completed induction.</span>
-                  </div>
-                </div>
-              )}
-
-              {/* STEP 6, INDUCTION SCHEDULING */}
-              {step === 6 && (
-                <div className=" grid gap-4 sm:grid-cols-2">
-                  <div>
-                    <label htmlFor="inductionDate" className="label">Induction date <span className="text-critical">*</span></label>
-                    <input id="inductionDate" type="date" {...register('inductionDate')} className="field" min={todayISO()} aria-invalid={Boolean(errors.inductionDate)} />
-                    <FieldError message={errors.inductionDate?.message} />
-                  </div>
-                  <div>
-                    <label htmlFor="inductionTime" className="label">Start time <span className="text-critical">*</span></label>
-                    <input id="inductionTime" type="time" {...register('inductionTime')} className="field" aria-invalid={Boolean(errors.inductionTime)} />
-                    <FieldError message={errors.inductionTime?.message} />
-                  </div>
-                  <div>
-                    <label htmlFor="inductionTrainer" className="label">Induction trainer <span className="text-critical">*</span></label>
-                    <input id="inductionTrainer" {...register('inductionTrainer')} className="field" placeholder="e.g. Priya Selvam (HSE)" aria-invalid={Boolean(errors.inductionTrainer)} />
-                    <FieldError message={errors.inductionTrainer?.message} />
-                  </div>
-                  <div>
-                    <label htmlFor="inductionVenue" className="label">Venue <span className="text-critical">*</span></label>
-                    <select id="inductionVenue" {...register('inductionVenue')} className="field" aria-invalid={Boolean(errors.inductionVenue)}>
-                      {VENUES.map((venue) => <option key={venue} value={venue}>{venue}</option>)}
-                    </select>
-                    <FieldError message={errors.inductionVenue?.message} />
-                  </div>
-                  <div>
-                    <label htmlFor="inductionLanguage" className="label">Delivery language <span className="text-critical">*</span></label>
-                    <select id="inductionLanguage" {...register('inductionLanguage')} className="field" aria-invalid={Boolean(errors.inductionLanguage)}>
-                      {LANGUAGES.map((language) => <option key={language} value={language}>{language}</option>)}
-                    </select>
-                    <FieldError message={errors.inductionLanguage?.message} />
-                  </div>
-                  <div className="sm:col-span-2 flex items-start gap-2.5 rounded-lg bg-surface-2 px-3.5 py-3 text-label leading-relaxed text-ink-2">
-                    <CalendarClock size={15} className="mt-0.5 shrink-0 text-info" />
-                    <span>The induction can only be completed after independent identity verification. The scheduled date, trainer and venue are saved on the worker profile so the Workforce team can run the session.</span>
-                  </div>
-                </div>
-              )}
-
-              {/* STEP 7, INDUCTION COMPLETION */}
-              {step === 7 && (
-                <div className=" space-y-4">
-                  <div className="rounded-lg bg-surface-2 px-3.5 py-3">
-                    <div className="text-label font-semibold text-ink-2 mb-1">Induction briefing record</div>
-                    <p className="text-label leading-relaxed text-ink-2">Scheduled for <span className="font-bold text-ink">{values.inductionDate ? formatDate(values.inductionDate as string) : '—'}</span> at <span className="font-bold text-ink">{(values.inductionTime as string) || '—'}</span>, <span className="font-bold text-ink">{(values.inductionVenue as string) || '—'}</span>, Trainer <span className="font-bold text-ink">{(values.inductionTrainer as string) || '—'}</span>, {(values.inductionLanguage as string) || '—'}.</p>
-                  </div>
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <div>
-                      <label htmlFor="inductionCompletedOn" className="label">Briefing delivered on <span className="text-critical">*</span></label>
-                      <input id="inductionCompletedOn" type="date" {...register('inductionCompletedOn')} className="field" max={todayISO()} aria-invalid={Boolean(errors.inductionCompletedOn)} />
-                      <FieldError message={errors.inductionCompletedOn?.message} />
-                    </div>
-                    <div className="flex items-end">
-                      <div className="rounded-lg bg-info-soft px-3.5 py-2.5 text-label leading-snug text-ink-2">
-                        <span className="font-semibold text-ink">Official sign-off:</span> a Workforce Admin or Safety Manager confirms induction completion in the workflow after verification. This entry captures the briefing record now.
-                      </div>
-                    </div>
-                  </div>
-                  <div className="grid gap-2.5">
-                    {([
-                      { name: 'briefingAcknowledged', label: 'Safety induction briefing delivered and understood', hint: 'Site hazards, emergency assembly points, PPE rules and reporting culture' },
-                      { name: 'ppeIssued', label: 'PPE issued and signed for', hint: 'Helmet, safety shoes, hi-vis vest, gloves and trade-specific PPE' },
-                    ] as Array<{ name: 'briefingAcknowledged' | 'ppeIssued'; label: string; hint: string }>).map((item) => (
-                      <Controller
-                        key={item.name}
-                        control={control}
-                        name={item.name}
-                        render={({ field }) => (
-                          <label className={cn('flex cursor-pointer items-start gap-3 rounded-lg border px-3.5 py-3 transition-colors', field.value ? 'border-action bg-info-soft' : 'border-line bg-surface-2 hover:bg-surface-3')}>
-                            <Checkbox checked={Boolean(field.value)} onCheckedChange={(checked) => field.onChange(checked === true)} onBlur={field.onBlur} className="mt-0.5" />
-                            <span className="min-w-0 flex-1">
-                              <span className="block text-ui font-bold text-ink">{item.label} <span className="text-critical">*</span></span>
-                              <span className="mt-0.5 block text-meta text-ink-3">{item.hint}</span>
-                            </span>
-                          </label>
-                        )}
-                      />
-                    ))}
-                  </div>
-                  {(['briefingAcknowledged', 'ppeIssued'] as const).map((key) => errors[key]?.message ? <FieldError key={key} message={String(errors[key]?.message)} /> : null)}
-                  <div>
-                    <label htmlFor="inductionRemarks" className="label">Trainer remarks (optional)</label>
-                    <textarea id="inductionRemarks" {...register('inductionRemarks')} rows={2} className="field resize-y" placeholder="e.g. Attended in Tamil; PPE fit checked; toolbox talk planned for first shift." />
-                    <FieldError message={errors.inductionRemarks?.message} />
-                  </div>
-                </div>
-              )}
-
-              {/* STEP 8, DIGITAL ID */}
-              {step === 8 && (
-                <div className=" space-y-5">
-                  <div className="flex flex-col gap-4 rounded-lg bg-surface-2 p-4 sm:flex-row sm:items-center">
-                    <WorkerPortrait name={(values.fullName as string) || 'Worker'} code={liveCode} photoUrl={photo || undefined} className="size-16 shrink-0 border border-line" />
-                    <div className="min-w-0 flex-1">
-                      <div className="font-mono text-label font-bold text-ink">{liveCode}</div>
-                      <div className="truncate font-display text-h3 font-semibold text-ink">{(values.fullName as string) || 'Worker name'}</div>
-                      <div className="mt-0.5 truncate text-label text-ink-2">{(values.trade as string) || 'Trade'}, {(values.contractor as string) || 'Contractor'}, {projectName}</div>
-                    </div>
-                    <Badge tone="info" dot>Draft, not yet submitted</Badge>
-                  </div>
-
-                  <div className="grid gap-4 xl:grid-cols-2">
-                    <div><div className="text-label font-semibold text-ink-2 mb-2">ID card front</div><IdCardFront data={cardData} /></div>
-                    <div><div className="text-label font-semibold text-ink-2 mb-2">ID card back</div><IdCardBack data={cardData} /></div>
-                  </div>
-
-                  <div className="grid gap-x-5 gap-y-2.5 border-t border-line pt-4 sm:grid-cols-2">
-                    {[
-                      ['Worker ID', liveCode], ['Full name', (values.fullName as string) || '—'], ['Phone', (values.phone as string) || '—'], ['Blood group', (values.bloodGroup as string) || '—'],
-                      ['Employer', (values.contractor as string) || '—'], ['Trade / level', `${(values.trade as string) || '—'}, ${(values.skillLevel as string) || '—'}`],
-                      ['Government ID', `${(values.idType as string) || '—'}, ${values.idNumber ? maskId(values.idNumber as string) : '—'}`], ['ID valid until', values.idValidUntil ? formatDate(values.idValidUntil as string) : '—'],
-                      ['Induction planned', values.inductionDate ? `${formatDate(values.inductionDate as string)} ${(values.inductionTime as string) || ''}` : '—'], ['Induction trainer', (values.inductionTrainer as string) || '—'],
-                      ['Emergency contact', (values.emergencyContact as string) || '—'], ['Project', projectName],
-                    ].map(([label, value]) => (
-                      <div key={label} className="flex items-baseline justify-between gap-3 border-b border-line-soft pb-2 last:border-0 sm:last:border-b sm:[&:nth-last-child(-n+2)]:border-0">
-                        <span className="shrink-0 text-meta font-semibold text-ink-3">{label}</span>
-                        <span className="min-w-0 truncate text-right text-ui font-semibold text-ink">{value}</span>
-                      </div>
-                    ))}
-                  </div>
-
-                  <Controller
-                    control={control}
-                    name="declaration"
-                    render={({ field }) => (
-                      <label className={cn('flex cursor-pointer items-start gap-3 rounded-lg border px-3.5 py-3 transition-colors', field.value ? 'border-action bg-info-soft' : 'border-line bg-surface-2')}>
-                        <Checkbox checked={Boolean(field.value)} onCheckedChange={(checked) => field.onChange(checked === true)} onBlur={field.onBlur} className="mt-0.5" />
-                        <span className="text-ui leading-relaxed text-ink-2"><span className="font-bold text-ink">Declaration.</span> I confirm the details entered are accurate and the original documents were checked in the worker’s presence. I understand the worker will be saved as <span className="font-bold text-ink">Pending verification</span> and cannot enter site until an independent verifier completes identity verification and the site induction.</span>
-                      </label>
-                    )}
-                  />
-                  <FieldError message={errors.declaration?.message} />
-
-                  <div className="flex flex-wrap items-center gap-2 rounded-lg bg-info-soft px-3.5 py-3 text-label leading-relaxed text-ink-2">
-                    <Lock size={14} className="shrink-0 text-ink" />
-                    <span>Once submitted, this form locks. The worker record enters the controlled verification workflow and the digital ID is marked provisional.</span>
-                  </div>
-                </div>
-              )}
+            <div className="mt-2 flex gap-1 lg:hidden" aria-hidden="true">
+              {steps.map((entry) => {
+                const state = stateOf(entry.id)
+                return <span key={entry.id} className={cn('h-1 flex-1 rounded-full', state === 'current' ? 'bg-action' : state === 'done' ? 'bg-success' : 'bg-surface-3')} />
+              })}
             </div>
+          </header>
 
-            {/* Footer nav */}
-            <footer className="flex flex-wrap items-center gap-2 border-t border-line-soft bg-surface-2 px-4 py-3.5 sm:px-6">
-              <Button variant="ghost" size="md" icon={<ArrowLeft size={13} />} onClick={back} disabled={step === 1}>Back</Button>
-              <span className="ml-auto hidden text-meta text-ink-3 sm:inline">Step {step} of 8, {draftInfo ? 'Draft saved on this device' : 'Draft not saved yet'}</span>
-              {step < 8 ? (
-                <Button variant="primary" size="md" icon={<ArrowRight size={13} />} onClick={() => void next()}>Save and continue</Button>
-              ) : (
-                <Button variant="primary" size="md" icon={<Send size={13} />} onClick={() => void openConfirm()} disabled={readOnlyScope}>Review and submit</Button>
-              )}
-            </footer>
-          </div>
-
-          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 px-1 text-meta text-ink-3">
-            <span className="inline-flex items-center gap-1.5"><Sparkles size={14} className="text-ink" />Biggie can review records after submission.</span>
-            <span className="inline-flex items-center gap-1.5"><HardHat size={14} />Never admit a worker whose profile is a draft or pending verification.</span>
-          </div>
-        </section>
-      </div>
-
-      {/* Confirmation dialog */}
-      <Dialog open={confirmOpen} onOpenChange={(open) => { if (!open && !submitting) setConfirmOpen(false) }}>
-        <DialogContent variant="center" className="max-w-md" aria-describedby="worker-confirm-desc">
-          <DialogHeader>
-            <DialogTitle>Submit worker for verification?</DialogTitle>
-            <DialogDescription id="worker-confirm-desc">A real worker record will be created in {projectName} and moved from Draft to Pending verification.</DialogDescription>
-          </DialogHeader>
-          <DialogBody className="space-y-3">
-            <div className="rounded-lg bg-surface-2 p-3.5">
-              <div className="flex items-center gap-3">
-                <WorkerPortrait name={(values.fullName as string) || 'Worker'} code={liveCode} photoUrl={photo || undefined} className="size-12 shrink-0" />
-                <div className="min-w-0">
-                  <div className="truncate text-body font-bold text-ink">{(values.fullName as string) || 'Worker'}</div>
-                  <div className="truncate font-mono text-meta font-semibold text-ink">{liveCode}</div>
-                  <div className="truncate text-meta text-ink-3">{(values.trade as string) || 'Trade'}, {(values.contractor as string) || 'Contractor'}</div>
+          <div className="p-4 sm:p-6">
+            {/* 1, Personal details */}
+            {step === 1 && (
+              <div className="flex flex-col gap-5 sm:flex-row sm:gap-6">
+                <PhotoField value={photo} onChange={(dataUrl) => setValue('photoDataUrl', dataUrl, { shouldDirty: true })} name={fullName || undefined} layout="column-from-sm" className="sm:w-36 sm:shrink-0 sm:self-start" />
+                <div className="grid min-w-0 flex-1 grid-cols-1 content-start gap-4 sm:grid-cols-2">
+                  <Field id="fullName" label="Full name, as on the government ID" error={errors.fullName?.message} className="sm:col-span-2">
+                    <input id="fullName" {...register('fullName')} className="field" autoComplete="off" aria-invalid={Boolean(errors.fullName)} />
+                  </Field>
+                  <Field id="phone" label="Mobile number" error={errors.phone?.message}>
+                    <input id="phone" type="tel" {...register('phone')} className="field" placeholder="+91 98400 12345" inputMode="tel" autoComplete="off" aria-invalid={Boolean(errors.phone)} />
+                  </Field>
+                  <Field id="dateOfBirth" label="Date of birth" aside={age > 0 ? `Age ${age}` : undefined} error={errors.dateOfBirth?.message}>
+                    <input id="dateOfBirth" type="date" {...register('dateOfBirth')} className="field" max={todayISO()} aria-invalid={Boolean(errors.dateOfBirth)} />
+                  </Field>
+                  <Field id="bloodGroup" label="Blood group" error={errors.bloodGroup?.message}>
+                    <select id="bloodGroup" {...register('bloodGroup')} className="field" aria-invalid={Boolean(errors.bloodGroup)}>
+                      <option value="">Choose</option>
+                      {BLOOD_GROUPS.map((group) => <option key={group} value={group}>{group}</option>)}
+                    </select>
+                  </Field>
+                  <Field id="emergencyContact" label="Emergency contact" error={errors.emergencyContact?.message}>
+                    <input id="emergencyContact" {...register('emergencyContact')} className="field" placeholder="Name, relationship, phone" autoComplete="off" aria-invalid={Boolean(errors.emergencyContact)} />
+                  </Field>
                 </div>
               </div>
-            </div>
-            <div className="space-y-1.5 text-label leading-relaxed text-ink-2">
-              <div className="flex items-start gap-2"><CheckCircle2 size={14} className="mt-0.5 shrink-0 text-success" />Worker saved with status <span className="font-bold text-ink">Pending verification</span> and evidence of identity and eligibility checks.</div>
-              <div className="flex items-start gap-2"><Clock3 size={14} className="mt-0.5 shrink-0 text-warning" />Independent verification and induction sign-off are still required before gate access is granted.</div>
-              <div className="flex items-start gap-2"><Lock size={14} className="mt-0.5 shrink-0 text-ink-3" />This registration form locks after submission.</div>
-            </div>
-            {submitError && (
-              <div className="rounded-lg bg-critical-soft px-3.5 py-3 text-label leading-relaxed text-ink" role="alert">
-                <div className="font-bold">Submission did not complete</div>
-                <div className="mt-0.5 text-ink-2">{submitError}</div>
-                {createdDraft && (
-                  <div className="mt-2 flex flex-wrap items-center gap-2">
-                    <span className="text-meta text-ink-2">Draft {createdDraft.code} is saved. You can retry submission or open the draft record.</span>
-                    <Button size="md" variant="secondary" icon={<UserCheck size={14} />} onClick={() => { setConfirmOpen(false); openRecord({ id: createdDraft.id, type: 'worker', module: 'Workforce' }) }}>Open draft</Button>
-                  </div>
+            )}
+
+            {/* 2, Contractor and trade */}
+            {step === 2 && (
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <Field id="contractor" label="Contractor" error={errors.contractor?.message} className="sm:col-span-2">
+                  <input id="contractor" {...register('contractor')} className="field" list="contractor-suggestions" autoComplete="off" aria-invalid={Boolean(errors.contractor)} />
+                  <datalist id="contractor-suggestions">{contractorNames.map((name) => <option key={name} value={name} />)}</datalist>
+                </Field>
+                <Field id="trade" label="Trade" error={errors.trade?.message}>
+                  <input id="trade" {...register('trade')} className="field" list="trade-suggestions" autoComplete="off" aria-invalid={Boolean(errors.trade)} />
+                  <datalist id="trade-suggestions">{TRADES.map((trade) => <option key={trade} value={trade} />)}</datalist>
+                </Field>
+                <Field id="skillLevel" label="Skill level" error={errors.skillLevel?.message}>
+                  <select id="skillLevel" {...register('skillLevel')} className="field" aria-invalid={Boolean(errors.skillLevel)}>
+                    {SKILL_LEVELS.map((level) => <option key={level} value={level}>{level}</option>)}
+                  </select>
+                </Field>
+                <Field id="joiningDate" label="Joining date" error={errors.joiningDate?.message}>
+                  <input id="joiningDate" type="date" {...register('joiningDate')} className="field" aria-invalid={Boolean(errors.joiningDate)} />
+                </Field>
+              </div>
+            )}
+
+            {/* 3, Government ID */}
+            {step === 3 && (
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <Field id="idType" label="ID type" error={errors.idType?.message}>
+                  <select id="idType" {...register('idType')} className="field" aria-invalid={Boolean(errors.idType)}>
+                    {ID_TYPES.map((type) => <option key={type} value={type}>{type}</option>)}
+                  </select>
+                </Field>
+                <Field id="idNumber" label="ID number" error={errors.idNumber?.message}>
+                  <input id="idNumber" {...register('idNumber')} className="field font-mono" autoComplete="off" spellCheck={false} aria-invalid={Boolean(errors.idNumber)} />
+                </Field>
+                <Field id="idValidUntil" label="Valid until" error={errors.idValidUntil?.message}>
+                  <input id="idValidUntil" type="date" {...register('idValidUntil')} className="field" min={todayISO()} aria-invalid={Boolean(errors.idValidUntil)} />
+                </Field>
+                <Field id="nationality" label="Nationality" error={errors.nationality?.message}>
+                  <input id="nationality" {...register('nationality')} className="field" autoComplete="off" aria-invalid={Boolean(errors.nationality)} />
+                </Field>
+              </div>
+            )}
+
+            {/* 4, Documents */}
+            {step === 4 && (
+              <div className="space-y-4">
+                <div className="-mt-3 divide-y divide-line-soft">
+                  <CheckField control={control} name="docOriginal" label="Original ID checked against the worker" hint={`${values.idType || 'ID'}, ${values.idNumber ? maskId(values.idNumber) : 'number not entered'}`} />
+                  <CheckField control={control} name="docCopy" label="Readable copy of the ID collected" />
+                  <CheckField control={control} name="docMedical" label="Medical fitness certificate is valid" hint={values.trade ? `For work as ${String(values.trade).toLowerCase()}` : undefined} />
+                  <CheckField control={control} name="docAddress" label="Address proof collected" optional />
+                  <CheckField control={control} name="docPolice" label="Police verification on file" optional />
+                </div>
+                <Field id="docNotes" label="Notes (optional)" error={errors.docNotes?.message}>
+                  <textarea id="docNotes" {...register('docNotes')} rows={2} className="field" />
+                </Field>
+              </div>
+            )}
+
+            {/* 5, Eligibility */}
+            {step === 5 && (
+              <div className="-my-3 divide-y divide-line-soft">
+                <CheckField control={control} name="eligAge" label="The worker is 18 or older" hint={age > 0 ? `Age ${age}, from the date of birth` : undefined} />
+                <CheckField control={control} name="eligMedical" label="Medically fit for the trade" hint={values.trade ? `${values.trade}, ${String(values.skillLevel).toLowerCase()}` : undefined} />
+                <CheckField control={control} name="eligRightToWork" label="ID and right-to-work documents are valid" hint={values.idValidUntil ? `${values.idType} valid until ${formatDate(values.idValidUntil as string)}` : undefined} />
+                <CheckField control={control} name="eligNoDuplicate" label="Not already registered on this project" />
+                <CheckField control={control} name="eligConsent" label="The worker agrees to the use of their details, the ID card and gate records" />
+              </div>
+            )}
+
+            {/* 6, Induction plan */}
+            {step === 6 && (
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <Field id="inductionDate" label="Induction date" error={errors.inductionDate?.message}>
+                  <input id="inductionDate" type="date" {...register('inductionDate')} className="field" min={todayISO()} aria-invalid={Boolean(errors.inductionDate)} />
+                </Field>
+                <Field id="inductionTime" label="Start time" error={errors.inductionTime?.message}>
+                  <input id="inductionTime" type="time" {...register('inductionTime')} className="field" aria-invalid={Boolean(errors.inductionTime)} />
+                </Field>
+                <Field id="inductionTrainer" label="Trainer" error={errors.inductionTrainer?.message}>
+                  <input id="inductionTrainer" {...register('inductionTrainer')} className="field" autoComplete="off" aria-invalid={Boolean(errors.inductionTrainer)} />
+                </Field>
+                <Field id="inductionVenue" label="Venue" error={errors.inductionVenue?.message}>
+                  <select id="inductionVenue" {...register('inductionVenue')} className="field" aria-invalid={Boolean(errors.inductionVenue)}>
+                    {VENUES.map((venue) => <option key={venue} value={venue}>{venue}</option>)}
+                  </select>
+                </Field>
+                <Field id="inductionLanguage" label="Language" error={errors.inductionLanguage?.message}>
+                  <select id="inductionLanguage" {...register('inductionLanguage')} className="field" aria-invalid={Boolean(errors.inductionLanguage)}>
+                    {LANGUAGES.map((language) => <option key={language} value={language}>{language}</option>)}
+                  </select>
+                </Field>
+              </div>
+            )}
+
+            {/* 7, Briefing and PPE */}
+            {step === 7 && (
+              <div className="space-y-2">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <Field id="inductionCompletedOn" label="Briefing given on" error={errors.inductionCompletedOn?.message}>
+                    <input id="inductionCompletedOn" type="date" {...register('inductionCompletedOn')} className="field" max={todayISO()} aria-invalid={Boolean(errors.inductionCompletedOn)} />
+                  </Field>
+                </div>
+                <div className="divide-y divide-line-soft">
+                  <CheckField control={control} name="briefingAcknowledged" label="Safety briefing given and understood" hint="Site hazards, assembly points, PPE rules and how to report" />
+                  <CheckField control={control} name="ppeIssued" label="PPE issued and signed for" hint="Helmet, safety shoes, hi-vis vest, gloves and PPE for the trade" />
+                </div>
+                <Field id="inductionRemarks" label="Trainer’s remarks (optional)" error={errors.inductionRemarks?.message}>
+                  <textarea id="inductionRemarks" {...register('inductionRemarks')} rows={2} className="field" />
+                </Field>
+              </div>
+            )}
+
+            {/* 8, Review and submit */}
+            {step === LAST_STEP && (
+              <div className="space-y-5">
+                <CardPreview data={cardData} />
+                <DetailGrid
+                  columns={3}
+                  className="grid-cols-2 gap-x-4"
+                  items={[
+                    { label: 'Mobile number', value: (values.phone as string) || '' },
+                    { label: 'Date of birth', value: values.dateOfBirth ? `${formatDate(values.dateOfBirth as string)}${age > 0 ? `, age ${age}` : ''}` : '' },
+                    { label: 'Government ID', value: `${(values.idType as string) || 'ID'}${values.idNumber ? `, ${maskId(values.idNumber as string)}` : ''}` },
+                    { label: 'Emergency contact', value: (values.emergencyContact as string) || '' },
+                    { label: 'Induction', value: values.inductionDate ? `${formatDate(values.inductionDate as string)}${values.inductionTime ? `, ${values.inductionTime as string}` : ''}` : '' },
+                    { label: 'Trainer', value: (values.inductionTrainer as string) || '' },
+                    ...(projects.length > 1 ? [{ label: 'Project', value: projectName }] : []),
+                  ]}
+                />
+                <div className="border-t border-line-soft">
+                  <CheckField control={control} name="declaration" label="I checked the original documents with the worker present, and these details are correct" />
+                </div>
+                {submitError && (
+                  <InlineAlert tone="critical" title="The worker was not submitted">
+                    {submitError}
+                    {createdDraft && (
+                      <span className="mt-2 flex flex-wrap items-center gap-2">
+                        <span>{createdDraft.code} is saved as a draft record.</span>
+                        <Button size="sm" variant="secondary" onClick={() => openRecord({ id: createdDraft.id, type: 'worker', module: 'Workforce' })}>Open the draft</Button>
+                      </span>
+                    )}
+                  </InlineAlert>
                 )}
               </div>
             )}
+          </div>
+
+          <footer className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line-soft px-4 py-3 sm:px-6">
+            {step > 1 && <Button variant="secondary" className="h-12 sm:order-1 sm:h-10" icon={<ArrowLeft size={16} />} onClick={back} aria-label={`Back to ${steps[step - 2].title}`}>Back</Button>}
+            {step < LAST_STEP ? (
+              <Button variant="primary" className={cn('h-12 flex-1 sm:order-3 sm:h-10 sm:flex-none', !draftInfo && 'sm:ml-auto')} onClick={() => void next()}>Save and continue</Button>
+            ) : (
+              <Button variant="primary" className={cn('h-12 flex-1 sm:order-3 sm:h-10 sm:flex-none', !draftInfo && 'sm:ml-auto')} loading={submitting} disabled={readOnlyScope} onClick={() => void submit()}>Submit for verification</Button>
+            )}
+            {draftInfo && (
+              <div className="flex w-full items-center justify-between gap-2 text-label text-ink-3 sm:order-2 sm:ml-auto sm:w-auto">
+                <span>Draft saved {savedLabel(draftInfo.savedAt)}</span>
+                <Button variant="ghost" size="xs" className="-mr-2 h-10 sm:hidden" onClick={() => setDiscardOpen(true)}>Discard draft</Button>
+              </div>
+            )}
+          </footer>
+        </section>
+      </div>
+
+      <Dialog open={discardOpen} onOpenChange={setDiscardOpen}>
+        <DialogContent className="max-w-md" aria-describedby={undefined}>
+          <DialogHeader>
+            <DialogTitle>Discard this draft?</DialogTitle>
+          </DialogHeader>
+          <DialogBody className="py-4">
+            <p className="text-ui leading-relaxed text-ink-2">Everything entered{fullName ? ` for ${fullName}` : ''} will be cleared.</p>
           </DialogBody>
           <DialogFooter>
-            <Button variant="ghost" size="md" onClick={() => setConfirmOpen(false)} disabled={submitting}>Cancel</Button>
-            <Button variant="primary" size="md" loading={submitting} icon={<BadgeCheck size={14} />} onClick={() => void confirmSubmit()}>{submitError && createdDraft ? 'Retry submission' : 'Confirm & submit'}</Button>
+            <Button variant="ghost" onClick={() => setDiscardOpen(false)}>Cancel</Button>
+            <Button variant="danger" icon={<Trash2 size={15} />} onClick={discardDraft}>Discard draft</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

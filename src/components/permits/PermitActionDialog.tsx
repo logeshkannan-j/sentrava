@@ -1,32 +1,20 @@
 import { useId, useState, type FormEvent } from 'react'
 import { runPermitAction } from '../../lib/permit-api'
 import type { PermitActionCapability, PermitPayload } from '../../lib/permit-types'
+import { ConfirmList } from '../records/WorkflowStepDialog'
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog'
-import { Checkbox } from '../ui/controls'
 import { Button } from '../ui/primitives'
 import { InlineAlert } from '../ui/states'
 
-const COPY: Record<string, { title: string; text: string; reasonLabel: string; placeholder: string; button: string; danger?: boolean }> = {
-  activate_permit: {
-    title: 'Start work', text: 'Confirm both points with the work party at the work spot. The permit then shows as active.',
-    reasonLabel: 'Note (optional)', placeholder: '', button: 'Start work',
-  },
-  suspend_permit: {
-    title: 'Stop work (suspend)', text: 'Everyone stops work and leaves the area until the issuer resumes the permit.',
-    reasonLabel: 'Why is work stopped?', placeholder: 'e.g. Gas alarm near the work spot', button: 'Stop work', danger: true,
-  },
-  resume_permit: {
-    title: 'Resume work', text: 'Only resume when the reason for stopping is fixed and the site is safe again.',
-    reasonLabel: 'What was checked?', placeholder: 'e.g. Area ventilated and gas test passed again', button: 'Resume work',
-  },
-  reject_permit: {
-    title: 'Send back for changes', text: 'The permit goes back to draft. All signatures are cancelled and it must be signed again.',
-    reasonLabel: 'What must be changed?', placeholder: 'e.g. Fire blanket missing on the cable tray', button: 'Send back', danger: true,
-  },
-  cancel_permit: {
-    title: 'Cancel this permit', text: 'A cancelled permit cannot be used again. It stays in the records.',
-    reasonLabel: 'Why is it cancelled?', placeholder: 'e.g. Work moved to next week', button: 'Cancel permit', danger: true,
-  },
+const REASON_MIN = 8
+
+/** What each step leads to, and what its note is for. The step's own name is the dialog's title and its button. */
+const COPY: Record<string, { text: string; reasonLabel: string; danger?: boolean }> = {
+  activate_permit: { text: 'Go through these with the work party at the work spot.', reasonLabel: 'Note (optional)' },
+  suspend_permit: { text: 'Everyone stops work and leaves the area until the issuer resumes the permit.', reasonLabel: 'Why is work stopped?', danger: true },
+  resume_permit: { text: 'Resume only when the reason for stopping is fixed.', reasonLabel: 'What was checked?' },
+  reject_permit: { text: 'The permit goes back to draft and every signature on it is cancelled.', reasonLabel: 'What must be changed?', danger: true },
+  cancel_permit: { text: 'A cancelled permit cannot be used again.', reasonLabel: 'Why is it cancelled?', danger: true },
 }
 
 export function PermitActionDialog({ open, onClose, permit, action, onDone }: {
@@ -37,18 +25,22 @@ export function PermitActionDialog({ open, onClose, permit, action, onDone }: {
   onDone: (permit: PermitPayload) => void
 }) {
   const id = useId()
-  const copy = COPY[action.action] ?? { title: action.label, text: '', reasonLabel: 'Reason', placeholder: '', button: action.label }
+  const copy = COPY[action.action] ?? { text: '', reasonLabel: 'Reason' }
   const [reason, setReason] = useState('')
   const [checks, setChecks] = useState<Record<string, boolean>>({})
+  const [touched, setTouched] = useState(false)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const reasonValid = !action.reason || reason.trim().length >= 8
-  const evidenceValid = action.evidence.every((item) => checks[item.key])
-  const canSubmit = reasonValid && evidenceValid && !busy && !action.blocked
+  const reasonShort = action.reason && reason.trim().length < REASON_MIN
+  const missing = [
+    ...(action.evidence.some((item) => !checks[item.key]) ? [action.evidence.length === 1 ? 'the confirmation' : 'every confirmation'] : []),
+    ...(reasonShort ? ['a reason'] : []),
+  ]
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
-    if (!canSubmit) return
+    setTouched(true)
+    if (missing.length || busy || action.blocked) return
     setBusy(true)
     setError('')
     try {
@@ -67,37 +59,28 @@ export function PermitActionDialog({ open, onClose, permit, action, onDone }: {
 
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!next && !busy) onClose() }}>
-      <DialogContent aria-describedby={`${id}-text`}>
-        <form onSubmit={submit}>
+      <DialogContent aria-describedby={copy.text ? `${id}-text` : undefined}>
+        <form onSubmit={submit} noValidate>
           <DialogHeader>
-            <DialogTitle>{copy.title}</DialogTitle>
-            <DialogDescription id={`${id}-text`}>{copy.text}</DialogDescription>
+            <DialogTitle>{action.label}</DialogTitle>
+            {copy.text && <DialogDescription id={`${id}-text`}>{copy.text}</DialogDescription>}
           </DialogHeader>
           <DialogBody className="space-y-4">
-            {action.evidence.length > 0 && (
-              <fieldset className="space-y-2">
-                <legend className="label">Confirm</legend>
-                {action.evidence.map((item) => (
-                  <label key={item.key} className="flex cursor-pointer items-start gap-2.5 min-h-10 rounded-lg border border-line-strong px-3 py-2.5 text-ui text-ink hover:bg-surface-2">
-                    <Checkbox checked={Boolean(checks[item.key])} onCheckedChange={(value) => setChecks((current) => ({ ...current, [item.key]: value === true }))} className="mt-0.5" />
-                    <span>{item.label}</span>
-                  </label>
-                ))}
-              </fieldset>
-            )}
+            <ConfirmList items={action.evidence} checks={checks} onChange={(key, value) => setChecks((current) => ({ ...current, [key]: value }))} flagMissing={touched} />
             {(action.reason || action.action === 'activate_permit') && (
               <div>
                 <label className="label" htmlFor={`${id}-reason`}>{copy.reasonLabel}</label>
-                <textarea id={`${id}-reason`} className="field min-h-[84px]" value={reason} maxLength={500} placeholder={copy.placeholder} onChange={(event) => setReason(event.target.value)} />
-                {action.reason && <p className="mt-1 text-label text-ink-3">At least 8 characters. Everyone on the permit sees this.</p>}
+                <textarea id={`${id}-reason`} className="field min-h-[84px]" value={reason} maxLength={500} onChange={(event) => setReason(event.target.value)} aria-invalid={Boolean(touched && reasonShort)} aria-describedby={action.reason ? `${id}-help` : undefined} />
+                {action.reason && <p id={`${id}-help`} className={touched && reasonShort ? 'mt-1 text-meta font-medium text-critical' : 'mt-1 text-meta text-ink-3'}>At least {REASON_MIN} characters.</p>}
               </div>
             )}
-            {action.blocked && <InlineAlert tone="warning" title="Not possible right now">{action.blocked}</InlineAlert>}
-            {error && <InlineAlert tone="critical" title="Nothing was changed">{error}</InlineAlert>}
+            {action.blocked && <InlineAlert tone="warning">{action.blocked}</InlineAlert>}
+            {!action.blocked && touched && missing.length > 0 && <InlineAlert tone="warning">Still needed: {missing.join(', ')}.</InlineAlert>}
+            {error && <InlineAlert tone="critical" title="Not saved">{error}</InlineAlert>}
           </DialogBody>
           <DialogFooter>
-            <Button variant="ghost" onClick={onClose} disabled={busy}>Close</Button>
-            <Button type="submit" variant={copy.danger ? 'danger' : 'primary'} loading={busy} disabled={!canSubmit}>{copy.button}</Button>
+            <Button variant="ghost" onClick={onClose} disabled={busy}>{action.action === 'cancel_permit' ? 'Keep permit' : 'Cancel'}</Button>
+            <Button type="submit" variant={copy.danger ? 'danger' : 'primary'} loading={busy} disabled={Boolean(action.blocked)}>{action.label}</Button>
           </DialogFooter>
         </form>
       </DialogContent>

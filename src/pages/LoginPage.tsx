@@ -1,27 +1,28 @@
-// The sign-in page. It is drawn as the pass a worker shows at the gate: a plain concrete page with one card
-// on it (a punched slot, an asphalt band with the name, one yellow rule) and one line of help underneath.
-// Sign in, reset a password and set up a new account are all the same card with a different title and fields.
-import { ArrowLeft, ChevronRight, Moon, Sun } from 'lucide-react'
+// The sign-in page: a white page with one narrow column. The brand, the site's name in the app's "you are here"
+// marker (the black tag with the yellow dot that the side menu puts on the current page), one heading, the fields
+// for the step, one button and a few quiet links. Sign in, reset a password, set up an account and try a sample
+// account are all that same column with a different heading and fields.
 import {
-  useCallback, useEffect, useId, useRef, useState, type FormEvent, type InputHTMLAttributes, type KeyboardEvent, type ReactNode, type RefObject,
+  useCallback, useEffect, useId, useRef, useState, type FormEvent, type InputHTMLAttributes, type KeyboardEvent, type ReactNode,
 } from 'react'
 import {
   ApiError, authLogin, completeActivation, getAuthOptions, getDemoAccounts, requestPasswordReset, resetPassword, startActivation, verifyActivationEmail,
 } from '../lib/api'
 import type { ActivationStartResponse, AuthOptions, DemoAccount, LoginResponse } from '../lib/types'
 import { useNow } from '../lib/hooks'
-import { useTheme } from '../lib/theme'
 import { cn } from '../lib/utils'
-import { ShieldMark, Wordmark } from '../components/brand/Logo'
-import { Button, IconButton, SignMark } from '../components/ui/primitives'
+import { BrandLockup } from '../components/brand/Logo'
+import { Button, SignMark } from '../components/ui/primitives'
 import { InlineAlert } from '../components/ui/states'
 
-type View = 'signin' | 'forgot' | 'reset' | 'activate' | 'activate-verify' | 'activate-account'
+type View = 'signin' | 'samples' | 'forgot' | 'reset' | 'activate' | 'activate-verify' | 'activate-account'
 
 const RESEND_SECONDS = 60
 const ACCESS_CODE_CHARS = /[^23456789ABCDEFGHJKMNPQRSTUVWXYZ]/g
 /** Used until the server has sent its password rule (GET /api/auth/options). */
 const DEFAULT_PASSWORD_LENGTH = 8
+const DEFAULT_PASSWORD_RULE = 'Use at least 8 characters, with both letters and numbers.'
+const SITE_NAME_KEY = 'sentrava.siteName'
 
 /** Letters and numbers only, in capitals, shown as ABCD-EFGH while typing. */
 function formatAccessCodeInput(value: string) {
@@ -36,19 +37,19 @@ function readActivationLink(): string | null {
   return formatAccessCodeInput(decodeURIComponent(match[1] ?? ''))
 }
 
-function passwordChecks(password: string, confirm: string, minLength: number) {
-  return [
-    { id: 'length', label: `At least ${minLength} characters`, ok: password.length >= minLength },
-    { id: 'mix', label: 'Letters and numbers', ok: /\p{L}/u.test(password) && /\d/.test(password) },
-    { id: 'match', label: 'Both passwords are the same', ok: password.length > 0 && password === confirm },
-  ]
+/** What is wrong with a new password, and what to do about it; empty when it is fine. */
+function passwordProblem(password: string, confirm: string, minLength: number): string {
+  if (password.length < minLength) return `The password is too short. Use at least ${minLength} characters.`
+  if (!/\p{L}/u.test(password) || !/\d/.test(password)) return 'The password needs both letters and numbers. Add the one that is missing.'
+  if (password !== confirm) return 'The two passwords are not the same. Type the second one again.'
+  return ''
 }
 
 /** What to tell the person when a request fails: what went wrong and what to do next. */
 function failureText(caught: unknown): string {
   if (!(caught instanceof ApiError)) return (caught as Error).message
   // status 0 means the server could not be reached at all.
-  if (caught.status === 0) return 'We could not reach SENTRAVA. Check your internet connection and try again.'
+  if (caught.status === 0) return 'We could not reach SANTRA. Check your internet connection and try again.'
   const payload = caught.payload && typeof caught.payload === 'object' ? caught.payload as { code?: unknown; triesLeft?: unknown } : null
   if (payload?.code === 'WRONG_SIGN_IN') {
     const left = payload.triesLeft
@@ -56,8 +57,25 @@ function failureText(caught: unknown): string {
     return `That email, username or password is not right. Try again, or reset your password.${warning}`
   }
   // The request helper's own last-resort sentence names a status number; staff get a plain sentence instead.
-  if (/\(HTTP \d+\)/.test(caught.message)) return 'SENTRAVA could not do that just now. Try again in a minute, or ask your site administrator.'
+  if (/\(HTTP \d+\)/.test(caught.message)) return 'SANTRA could not do that just now. Try again in a minute, or ask your site administrator.'
   return caught.message
+}
+
+/**
+ * The name for the "you are here" tag: the server sends it with the sign-in options (the project when the site
+ * runs one project, otherwise the organization). The last name seen is kept on this device, so the tag is
+ * there at once on the next visit.
+ */
+function useSiteName(options: AuthOptions | null): string {
+  const [remembered] = useState(() => {
+    try { return window.localStorage.getItem(SITE_NAME_KEY) ?? '' } catch { return '' }
+  })
+  const given = typeof options?.siteName === 'string' ? options.siteName.trim() : ''
+  useEffect(() => {
+    if (!given) return
+    try { window.localStorage.setItem(SITE_NAME_KEY, given) } catch { /* storage blocked */ }
+  }, [given])
+  return given || remembered
 }
 
 // ---------- Small form parts ----------
@@ -74,7 +92,7 @@ function TextField({ label, hint, invalid, className, inputClassName, ...props }
   )
 }
 
-function PasswordField({ label, value, onChange, autoComplete, autoFocus, invalid }: { label: string; value: string; onChange: (value: string) => void; autoComplete: string; autoFocus?: boolean; invalid?: boolean }) {
+function PasswordField({ label, value, onChange, autoComplete, autoFocus, invalid, hint }: { label: string; value: string; onChange: (value: string) => void; autoComplete: string; autoFocus?: boolean; invalid?: boolean; hint?: ReactNode }) {
   const id = useId()
   const [visible, setVisible] = useState(false)
   const [capsLock, setCapsLock] = useState(false)
@@ -97,7 +115,7 @@ function PasswordField({ label, value, onChange, autoComplete, autoFocus, invali
           autoCorrect="off"
           spellCheck={false}
           aria-invalid={invalid || undefined}
-          aria-describedby={`${id}-caps`}
+          aria-describedby={hint ? `${id}-caps ${id}-hint` : `${id}-caps`}
           className="field pr-[4.5rem]"
         />
         <button
@@ -110,6 +128,7 @@ function PasswordField({ label, value, onChange, autoComplete, autoFocus, invali
           {visible ? 'Hide' : 'Show'}
         </button>
       </div>
+      {hint && <p id={`${id}-hint`} className="mt-1.5 text-label leading-snug text-ink-3">{hint}</p>}
       {/* Always in the page, so a screen reader announces the hint when it appears. */}
       <p id={`${id}-caps`} aria-live="polite" className={capsLock ? 'mt-1.5 flex items-center gap-1.5 text-label leading-snug text-ink-2' : 'sr-only'}>
         {capsLock && <><SignMark tone="warning" size={12} />Caps Lock is on.</>}
@@ -118,8 +137,9 @@ function PasswordField({ label, value, onChange, autoComplete, autoFocus, invali
   )
 }
 
-function CodeField({ value, onChange, label, autoFocus = true, invalid }: { value: string; onChange: (value: string) => void; label: string; autoFocus?: boolean; invalid?: boolean }) {
+function CodeField({ value, onChange, label, hint, autoFocus = true, invalid }: { value: string; onChange: (value: string) => void; label: string; hint?: ReactNode; autoFocus?: boolean; invalid?: boolean }) {
   const id = useId()
+  const hintId = hint ? `${id}-hint` : undefined
   return (
     <div>
       <label htmlFor={id} className="label">{label}</label>
@@ -132,57 +152,30 @@ function CodeField({ value, onChange, label, autoFocus = true, invalid }: { valu
         pattern="[0-9]*"
         autoFocus={autoFocus}
         aria-invalid={invalid || undefined}
+        aria-describedby={hintId}
         className="field font-mono text-title font-semibold"
       />
+      {hint && <p id={hintId} className="mt-1.5 text-label leading-snug text-ink-3">{hint}</p>}
     </div>
   )
 }
 
-/** The password rule as a checklist that ticks while the person types: a green square when met, a grey ring when not. */
-function PasswordChecklist({ password, confirm, minLength }: { password: string; confirm: string; minLength: number }) {
-  return (
-    <ul className="space-y-1.5" aria-label="Password rules">
-      {passwordChecks(password, confirm, minLength).map((check) => (
-        <li key={check.id} className={cn('flex items-center gap-2 text-ui leading-snug', check.ok ? 'text-ink' : 'text-ink-2')}>
-          <SignMark tone={check.ok ? 'success' : 'neutral'} size={12} />
-          {check.label}
-          <span className="sr-only">{check.ok ? ', done' : ', not yet'}</span>
-        </li>
-      ))}
-    </ul>
-  )
-}
-
-function LinkButton({ onClick, children, disabled, className }: { onClick: () => void; children: ReactNode; disabled?: boolean; className?: string }) {
+/** A quiet text link. Every way out of a step other than its one button is one of these. */
+function TextLink({ onClick, children, disabled }: { onClick: () => void; children: ReactNode; disabled?: boolean }) {
   return (
     <button
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className={cn('inline-flex min-h-10 items-center gap-1.5 rounded-md text-ui font-semibold text-action underline decoration-1 underline-offset-4 transition-colors hover:text-action-hover hover:decoration-2 disabled:cursor-not-allowed disabled:text-ink-3 disabled:no-underline', className)}
+      className="inline-flex min-h-10 items-center rounded-md text-left text-ui font-semibold text-action underline-offset-4 transition-colors hover:text-action-hover hover:underline disabled:cursor-not-allowed disabled:text-ink-3 disabled:no-underline"
     >
       {children}
     </button>
   )
 }
 
-function SubmitButton({ busy, busyLabel, children }: { busy: boolean; busyLabel: string; children: ReactNode }) {
-  return <Button type="submit" variant="primary" size="lg" className="w-full" loading={busy}>{busy ? busyLabel : children}</Button>
-}
-
-function ViewHeader({ title, description, step, onBack, backLabel = 'Back', headingRef }: { title: string; description?: ReactNode; step?: { current: number; total: number }; onBack?: () => void; backLabel?: string; headingRef: RefObject<HTMLHeadingElement | null> }) {
-  return (
-    <header>
-      {(onBack || step) && (
-        <div className="-mt-2 mb-2 flex min-h-10 items-center justify-between gap-3">
-          {onBack ? <LinkButton onClick={onBack}><ArrowLeft size={16} aria-hidden="true" />{backLabel}</LinkButton> : <span />}
-          {step && <p className="text-label font-medium text-ink-3">Step {step.current} of {step.total}</p>}
-        </div>
-      )}
-      <h1 ref={headingRef} tabIndex={-1} className="font-display text-h2 font-bold leading-[1.05] text-ink outline-none sm:text-h1">{title}</h1>
-      {description && <p className="mt-2 text-pretty text-body leading-relaxed text-ink-2">{description}</p>}
-    </header>
-  )
+function SubmitButton({ busy, children }: { busy: boolean; children: ReactNode }) {
+  return <Button type="submit" variant="primary" size="lg" className="w-full" loading={busy}>{children}</Button>
 }
 
 // ---------- The page ----------
@@ -193,7 +186,6 @@ export function LoginPage({ onLoggedIn, onDismiss, authRequired, notice }: {
   authRequired: boolean
   notice?: string | null
 }) {
-  const { resolvedTheme, setTheme } = useTheme()
   const [linkCode] = useState(readActivationLink)
   const [view, setViewState] = useState<View>(linkCode !== null ? 'activate' : 'signin')
   const [options, setOptions] = useState<AuthOptions | null>(null)
@@ -204,10 +196,12 @@ export function LoginPage({ onLoggedIn, onDismiss, authRequired, notice }: {
   const headingRef = useRef<HTMLHeadingElement | null>(null)
   const firstRender = useRef(true)
   const now = useNow(1000)
+  const siteName = useSiteName(options)
 
   // Sign in
   const [identifier, setIdentifier] = useState('')
   const [password, setPassword] = useState('')
+  const [sample, setSample] = useState('')
   // Forgot password
   const [resetIdentifier, setResetIdentifier] = useState('')
   const [resetCode, setResetCode] = useState('')
@@ -224,8 +218,9 @@ export function LoginPage({ onLoggedIn, onDismiss, authRequired, notice }: {
   const emailEnabled = options?.email.enabled ?? false
   const codeMinutes = options?.codeMinutes ?? 10
   const minPasswordLength = options?.password?.minLength ?? DEFAULT_PASSWORD_LENGTH
+  const passwordRule = options?.password?.rule || DEFAULT_PASSWORD_RULE
   const resendWait = Math.min(RESEND_SECONDS, Math.max(0, Math.ceil((resendAt - now) / 1000)))
-  const passwordReady = passwordChecks(newPassword, confirmPassword, minPasswordLength).every((check) => check.ok)
+  const passwordIssue = passwordProblem(newPassword, confirmPassword, minPasswordLength)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -272,8 +267,16 @@ export function LoginPage({ onLoggedIn, onDismiss, authRequired, notice }: {
   const signIn = (event: FormEvent) => {
     event.preventDefault()
     const name = identifier.trim()
-    if (!name || !password) { setError('Enter your email or username, and your password.'); return }
+    if (!name) { setError('Enter your email or username.'); return }
+    if (!password) { setError('Enter your password.'); return }
     void run(async () => { onLoggedIn(await authLogin(name, password)) })
+  }
+
+  const chosenSample = demoAccounts.find((account) => account.username === sample) ?? demoAccounts[0]
+  const signInSample = (event: FormEvent) => {
+    event.preventDefault()
+    if (!chosenSample) { setError('Choose a sample account first.'); return }
+    void run(async () => { onLoggedIn(await authLogin(chosenSample.username, chosenSample.password)) })
   }
 
   const sendResetCode = (event?: FormEvent) => {
@@ -291,8 +294,8 @@ export function LoginPage({ onLoggedIn, onDismiss, authRequired, notice }: {
 
   const saveNewPassword = (event: FormEvent) => {
     event.preventDefault()
-    if (resetCode.length !== 6) { setError('Enter the 6-digit code from the email.'); return }
-    if (!passwordReady) { setError('Your new password does not meet the rules yet. Check the list under the password boxes.'); return }
+    if (resetCode.length !== 6) { setError(emailEnabled ? 'Enter the 6-digit code from the email.' : 'Enter the 6-digit reset code.'); return }
+    if (passwordIssue) { setError(passwordIssue); return }
     void run(async () => { onLoggedIn(await resetPassword({ identifier: resetIdentifier.trim(), code: resetCode, password: newPassword })) })
   }
 
@@ -328,8 +331,8 @@ export function LoginPage({ onLoggedIn, onDismiss, authRequired, notice }: {
   const createAccount = (event: FormEvent) => {
     event.preventDefault()
     const name = username.trim().toLowerCase()
-    if (!usernameOk) { setError('Choose a username with 3 to 41 letters or numbers. Dots, dashes and underscores are fine. No spaces.'); return }
-    if (!passwordReady) { setError('Your password does not meet the rules yet. Check the list under the password boxes.'); return }
+    if (!usernameOk) { setError('Choose a username of 3 to 41 letters or numbers. Dots, dashes and underscores are fine, spaces are not.'); return }
+    if (passwordIssue) { setError(passwordIssue); return }
     void run(async () => {
       onLoggedIn(await completeActivation({
         code: accessCode, email: activationEmail.trim() || undefined, verificationCode: activation?.verification === 'email' ? emailCode : undefined,
@@ -351,30 +354,27 @@ export function LoginPage({ onLoggedIn, onDismiss, authRequired, notice }: {
     setView('activate')
   }
 
-  const chooseDemoAccount = (account: DemoAccount) => {
-    setIdentifier(account.username)
-    setPassword(account.password)
-    setError(null)
-  }
-  const sharedDemoPassword = demoAccounts.length > 0 && demoAccounts.every((account) => account.password === demoAccounts[0].password)
-    ? demoAccounts[0].password
-    : null
-
-  // ---------- Views: the same pass with a different title and fields ----------
+  // ---------- Steps: the same column with a different heading and fields ----------
 
   const failed = Boolean(error)
   const errorBox = error && <InlineAlert tone="critical">{error}</InlineAlert>
   const infoBox = info && <InlineAlert tone="info">{info}</InlineAlert>
   const activationSteps = emailEnabled || activation?.verification === 'email' ? 3 : 2
-  const resendCountdown = <>You can ask for a new code in {resendWait} {resendWait === 1 ? 'second' : 'seconds'}.</>
+  const resend = (send: () => void) => (
+    resendWait > 0
+      ? <p className="flex min-h-10 items-center text-ui text-ink-3">You can ask for a new code in {resendWait} {resendWait === 1 ? 'second' : 'seconds'}.</p>
+      : <TextLink onClick={send} disabled={busy}>Send a new code</TextLink>
+  )
 
+  let title: string
+  let step: string | undefined
   let content: ReactNode
   if (view === 'signin') {
+    title = 'Sign in'
     content = (
       <>
-        <ViewHeader headingRef={headingRef} title="Sign in" />
-        {notice && <div className="mt-4"><InlineAlert tone="info">{notice}</InlineAlert></div>}
-        <form onSubmit={signIn} className="mt-5 space-y-4" noValidate>
+        {notice && <InlineAlert tone="info">{notice}</InlineAlert>}
+        <form onSubmit={signIn} className="space-y-4" noValidate>
           <TextField
             label="Email or username"
             value={identifier}
@@ -387,69 +387,52 @@ export function LoginPage({ onLoggedIn, onDismiss, authRequired, notice }: {
             autoFocus
             invalid={failed && !identifier.trim()}
           />
-          <PasswordField label="Password" value={password} onChange={setPassword} autoComplete="current-password" invalid={failed && !password} />
+          <div>
+            <PasswordField label="Password" value={password} onChange={setPassword} autoComplete="current-password" invalid={failed && !password} />
+            <TextLink onClick={openForgot}>Forgot password?</TextLink>
+          </div>
           {errorBox}
-          <SubmitButton busy={busy} busyLabel="Signing in…">Sign in</SubmitButton>
+          <SubmitButton busy={busy}>Sign in</SubmitButton>
         </form>
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-x-6">
-          <LinkButton onClick={openForgot}>Forgot password?</LinkButton>
-          <p className="text-ui text-ink-2">First time here? <LinkButton onClick={openActivation}>Set up your account</LinkButton></p>
+        <div className="flex flex-col items-start">
+          <p className="flex flex-wrap items-center gap-x-1.5 text-ui text-ink-2">First time here? <TextLink onClick={openActivation}>Set up your account</TextLink></p>
+          {demoAccounts.length > 0 && <TextLink onClick={() => setView('samples')}>Try a sample account</TextLink>}
+          {!authRequired && onDismiss && <TextLink onClick={onDismiss}>Continue without signing in</TextLink>}
         </div>
-
-        {demoAccounts.length > 0 && (
-          <details className="group mt-3 border-t border-line-soft pt-2">
-            <summary className="flex min-h-10 cursor-pointer list-none items-center gap-1.5 rounded-md text-ui font-semibold text-ink-2 hover:text-ink [&::-webkit-details-marker]:hidden">
-              <ChevronRight size={16} className="shrink-0 text-ink-3 group-open:rotate-90" aria-hidden="true" />
-              Try a sample account
-            </summary>
-            <p className="mt-1 text-label leading-relaxed text-ink-2">
-              Pick one to fill in the form. The sample data resets by itself.
-              {sharedDemoPassword && <> They all use the password <span className="font-mono font-semibold text-ink">{sharedDemoPassword}</span>.</>}
-            </p>
-            <ul className="mt-3 grid gap-2 sm:grid-cols-2">
+      </>
+    )
+  } else if (view === 'samples') {
+    title = 'Try a sample account'
+    content = (
+      <>
+        <form onSubmit={signInSample} className="space-y-4" noValidate>
+          <fieldset>
+            <legend className="sr-only">Sample accounts</legend>
+            <div className="divide-y divide-line-soft border-y border-line-soft">
               {demoAccounts.map((account) => (
-                <li key={account.username} className="min-w-0">
-                  <button
-                    type="button"
-                    onClick={() => chooseDemoAccount(account)}
-                    aria-label={`Use the sample account of ${account.displayName}, ${account.roleLabel}`}
-                    aria-pressed={identifier === account.username}
-                    className={cn('w-full rounded-lg border px-3 py-2 text-left transition-colors', identifier === account.username ? 'border-action bg-info-soft' : 'border-line-strong bg-surface hover:bg-surface-2')}
-                  >
+                <label key={account.username} className="flex min-h-12 cursor-pointer items-center gap-3 py-2">
+                  <input type="radio" name="sample-account" className="size-4 shrink-0 accent-action" checked={chosenSample?.username === account.username} onChange={() => setSample(account.username)} />
+                  <span className="min-w-0 flex-1">
                     <span className="block truncate text-ui font-semibold text-ink">{account.displayName}</span>
                     <span className="block truncate text-label text-ink-2">{account.roleLabel}</span>
-                  </button>
-                </li>
+                  </span>
+                </label>
               ))}
-            </ul>
-          </details>
-        )}
-
-        {!authRequired && onDismiss && (
-          <div className="mt-3 border-t border-line-soft pt-5">
-            <Button className="w-full" onClick={onDismiss}>Continue without signing in</Button>
-            <p className="mt-2 text-center text-label leading-snug text-ink-3">Sign-in is not required here.</p>
-          </div>
-        )}
+            </div>
+          </fieldset>
+          {errorBox}
+          <SubmitButton busy={busy}>Sign in</SubmitButton>
+        </form>
+        <TextLink onClick={() => setView('signin')}>Back to sign in</TextLink>
       </>
     )
   } else if (view === 'forgot') {
+    title = 'Reset your password'
+    step = 'Step 1 of 2'
     content = (
       <>
-        <ViewHeader
-          headingRef={headingRef}
-          onBack={() => setView('signin')}
-          backLabel="Back to sign in"
-          step={{ current: 1, total: 2 }}
-          title="Reset your password"
-          description="Enter your email or username. We will email you a 6-digit code."
-        />
-        {options && !emailEnabled && (
-          <div className="mt-4">
-            <InlineAlert tone="warning" title="Email is not set up on this site">A code cannot reach you by email. Ask your site administrator to set a new password for you.</InlineAlert>
-          </div>
-        )}
-        <form onSubmit={sendResetCode} className="mt-5 space-y-4" noValidate>
+        {options && !emailEnabled && <InlineAlert tone="warning">This site does not send email, so a code cannot reach you. Ask your site administrator to set a new password for you.</InlineAlert>}
+        <form onSubmit={sendResetCode} className="space-y-4" noValidate>
           <TextField
             label="Email or username"
             value={resetIdentifier}
@@ -460,60 +443,43 @@ export function LoginPage({ onLoggedIn, onDismiss, authRequired, notice }: {
             spellCheck={false}
             inputMode="email"
             autoFocus
+            hint={emailEnabled ? 'We will email you a 6-digit code.' : undefined}
             invalid={failed && !resetIdentifier.trim()}
           />
           {errorBox}
-          <SubmitButton busy={busy} busyLabel="Sending…">Send code</SubmitButton>
+          <SubmitButton busy={busy}>Send code</SubmitButton>
         </form>
-        <div className="mt-3">
-          <LinkButton onClick={() => { if (!resetIdentifier.trim()) { setError('Enter your email or username first.'); return } setView('reset') }}>I already have a code</LinkButton>
+        <div className="flex flex-col items-start">
+          <TextLink onClick={() => { if (!resetIdentifier.trim()) { setError('Enter your email or username first.'); return } setView('reset') }}>I already have a code</TextLink>
+          <TextLink onClick={() => setView('signin')}>Back to sign in</TextLink>
         </div>
       </>
     )
   } else if (view === 'reset') {
+    title = 'Choose a new password'
+    step = 'Step 2 of 2'
     content = (
       <>
-        <ViewHeader
-          headingRef={headingRef}
-          onBack={() => setView('forgot')}
-          step={{ current: 2, total: 2 }}
-          title="Choose a new password"
-          description={emailEnabled
-            ? <>Enter the code from the email, then choose a new password.{!info && <> The code works for {codeMinutes} minutes.</>}</>
-            : <>If you already have a reset code, enter it here with a new password.</>}
-        />
-        {emailEnabled
-          ? infoBox && <div className="mt-4">{infoBox}</div>
-          : <div className="mt-4"><InlineAlert tone="warning" title="No email was sent">Email is not set up on this site. Ask your site administrator to set a new password for you.</InlineAlert></div>}
-        <form onSubmit={saveNewPassword} className="mt-5 space-y-4" noValidate>
-          <CodeField value={resetCode} onChange={setResetCode} label={emailEnabled ? '6-digit code from the email' : '6-digit reset code'} invalid={failed && resetCode.length !== 6} />
-          <PasswordField label="New password" value={newPassword} onChange={setNewPassword} autoComplete="new-password" invalid={failed && !passwordReady} />
-          <PasswordField label="Type the new password again" value={confirmPassword} onChange={setConfirmPassword} autoComplete="new-password" invalid={failed && !passwordReady} />
-          <PasswordChecklist password={newPassword} confirm={confirmPassword} minLength={minPasswordLength} />
+        {emailEnabled ? infoBox : <InlineAlert tone="warning">No email was sent, because this site does not send email. Ask your site administrator for the reset code or a new password.</InlineAlert>}
+        <form onSubmit={saveNewPassword} className="space-y-4" noValidate>
+          <CodeField value={resetCode} onChange={setResetCode} label={emailEnabled ? '6-digit code from the email' : '6-digit reset code'} hint={emailEnabled ? `The code works for ${codeMinutes} minutes.` : undefined} invalid={failed && resetCode.length !== 6} />
+          <PasswordField label="New password" value={newPassword} onChange={setNewPassword} autoComplete="new-password" hint={passwordRule} invalid={failed && Boolean(passwordIssue)} />
+          <PasswordField label="New password again" value={confirmPassword} onChange={setConfirmPassword} autoComplete="new-password" invalid={failed && Boolean(passwordIssue)} />
           {errorBox}
-          <SubmitButton busy={busy} busyLabel="Saving…">Save and sign in</SubmitButton>
+          <SubmitButton busy={busy}>Save and sign in</SubmitButton>
         </form>
-        {emailEnabled && (
-          <p className="mt-3 text-ui text-ink-2">
-            No email?{' '}
-            {resendWait > 0 ? resendCountdown : <LinkButton onClick={() => sendResetCode()} disabled={busy}>Send a new code</LinkButton>}
-          </p>
-        )}
-        <p className="mt-2 text-label leading-relaxed text-ink-3">{emailEnabled ? 'Check your spam folder too. ' : ''}Saving a new password signs you out on your other devices.</p>
+        <div className="flex flex-col items-start">
+          {emailEnabled && resend(() => sendResetCode())}
+          <TextLink onClick={() => setView('forgot')}>Back</TextLink>
+        </div>
       </>
     )
   } else if (view === 'activate') {
+    title = 'Set up your account'
+    step = `Step 1 of ${activationSteps}`
     content = (
       <>
-        <ViewHeader
-          headingRef={headingRef}
-          onBack={() => setView('signin')}
-          backLabel="Back to sign in"
-          step={{ current: 1, total: activationSteps }}
-          title="Set up your account"
-          description="Enter the access code your site administrator gave you."
-        />
-        <form onSubmit={beginActivation} className="mt-5 space-y-4" noValidate>
+        <form onSubmit={beginActivation} className="space-y-4" noValidate>
           <TextField
             label="Access code"
             value={accessCode}
@@ -524,7 +490,7 @@ export function LoginPage({ onLoggedIn, onDismiss, authRequired, notice }: {
             spellCheck={false}
             autoFocus
             inputMode="text"
-            hint="8 letters and numbers, like ABCD-EFGH. Capitals and the dash are added for you."
+            hint="Your site administrator gives you this code. It looks like ABCD-EFGH."
             inputClassName="font-mono text-title font-semibold"
             invalid={failed && accessCode.replace('-', '').length !== 8}
           />
@@ -536,59 +502,49 @@ export function LoginPage({ onLoggedIn, onDismiss, authRequired, notice }: {
             autoComplete="email"
             autoCapitalize="none"
             spellCheck={false}
-            hint={emailEnabled ? 'We will send a 6-digit code to this email to check it is yours.' : 'With an email you can sign in with it and reset your password later.'}
+            hint={emailEnabled ? 'We will send a 6-digit code to it.' : undefined}
             invalid={failed && emailEnabled && !activationEmail.trim()}
           />
-          {options && !emailEnabled && <InlineAlert tone="info">This site does not send email codes. Your access code is enough.</InlineAlert>}
           {errorBox}
-          <SubmitButton busy={busy} busyLabel="Checking…">Continue</SubmitButton>
+          <SubmitButton busy={busy}>Continue</SubmitButton>
         </form>
+        <TextLink onClick={() => setView('signin')}>Back to sign in</TextLink>
       </>
     )
   } else if (view === 'activate-verify') {
+    title = 'Enter the code'
+    step = 'Step 2 of 3'
     content = (
       <>
-        <ViewHeader
-          headingRef={headingRef}
-          onBack={() => setView('activate')}
-          step={{ current: 2, total: 3 }}
-          title="Enter the code"
-          description={<>We sent a 6-digit code to <span className="font-semibold text-ink wrap-anywhere">{activation?.emailHint || activationEmail}</span>. It works for {codeMinutes} minutes.</>}
-        />
-        {infoBox && <div className="mt-4">{infoBox}</div>}
-        <form onSubmit={confirmEmail} className="mt-5 space-y-4" noValidate>
-          <CodeField value={emailCode} onChange={setEmailCode} label="6-digit code from the email" invalid={failed && emailCode.length !== 6} />
+        {infoBox}
+        <form onSubmit={confirmEmail} className="space-y-4" noValidate>
+          <CodeField
+            value={emailCode}
+            onChange={setEmailCode}
+            label="6-digit code from the email"
+            hint={<>Sent to <span className="font-semibold text-ink-2 wrap-anywhere">{activation?.emailHint || activationEmail}</span>. It works for {codeMinutes} minutes.</>}
+            invalid={failed && emailCode.length !== 6}
+          />
           {errorBox}
-          <SubmitButton busy={busy} busyLabel="Checking…">Confirm email</SubmitButton>
+          <SubmitButton busy={busy}>Confirm email</SubmitButton>
         </form>
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-x-6">
-          <p className="text-ui text-ink-2">
-            No email?{' '}
-            {resendWait > 0 ? resendCountdown : <LinkButton onClick={() => beginActivation()} disabled={busy}>Send a new code</LinkButton>}
-          </p>
-          <LinkButton onClick={() => setView('activate')}>Use a different email</LinkButton>
+        <div className="flex flex-col items-start">
+          {resend(() => beginActivation())}
+          <TextLink onClick={() => setView('activate')}>Use a different email</TextLink>
         </div>
       </>
     )
   } else {
+    title = 'Username and password'
+    step = `Step ${activationSteps} of ${activationSteps}`
     content = (
       <>
-        <ViewHeader
-          headingRef={headingRef}
-          onBack={() => setView(activation?.verification === 'email' ? 'activate-verify' : 'activate')}
-          step={{ current: activationSteps, total: activationSteps }}
-          title="Username and password"
-          description="Choose a username and a password. You will use them every time you sign in."
-        />
         {activation && (
-          <div className="mt-4">
-            <InlineAlert tone="success" title={`Welcome, ${activation.name}`}>
-              You are joining as <span className="font-semibold text-ink">{activation.accessLabel}</span> for {activation.projects.join(', ')}.
-              {activation.verification === 'none' && activation.emailHint && <> Your email is {activation.emailHint}.</>}
-            </InlineAlert>
-          </div>
+          <InlineAlert tone="success">
+            Welcome, <span className="font-semibold text-ink">{activation.name}</span>. You are joining {activation.projects.join(', ')} as {activation.accessLabel}.
+          </InlineAlert>
         )}
-        <form onSubmit={createAccount} className="mt-5 space-y-4" noValidate>
+        <form onSubmit={createAccount} className="space-y-4" noValidate>
           <TextField
             label="Username"
             value={username}
@@ -598,43 +554,37 @@ export function LoginPage({ onLoggedIn, onDismiss, authRequired, notice }: {
             autoCorrect="off"
             spellCheck={false}
             autoFocus
-            hint={activation?.emailHint ? 'Letters, numbers, dots or dashes. You can also sign in with your email.' : 'Letters, numbers, dots or dashes. No spaces.'}
+            hint="Letters, numbers, dots or dashes. No spaces."
             invalid={failed && !usernameOk}
           />
-          <PasswordField label="Password" value={newPassword} onChange={setNewPassword} autoComplete="new-password" invalid={failed && !passwordReady} />
-          <PasswordField label="Type the password again" value={confirmPassword} onChange={setConfirmPassword} autoComplete="new-password" invalid={failed && !passwordReady} />
-          <PasswordChecklist password={newPassword} confirm={confirmPassword} minLength={minPasswordLength} />
+          <PasswordField label="Password" value={newPassword} onChange={setNewPassword} autoComplete="new-password" hint={passwordRule} invalid={failed && Boolean(passwordIssue)} />
+          <PasswordField label="Password again" value={confirmPassword} onChange={setConfirmPassword} autoComplete="new-password" invalid={failed && Boolean(passwordIssue)} />
           {errorBox}
-          <SubmitButton busy={busy} busyLabel="Creating your account…">Create account and sign in</SubmitButton>
+          <SubmitButton busy={busy}>Create account</SubmitButton>
         </form>
+        <TextLink onClick={() => setView(activation?.verification === 'email' ? 'activate-verify' : 'activate')}>Back</TextLink>
       </>
     )
   }
 
-  const help = view === 'activate' ? 'No access code yet? Ask your site administrator.' : 'Trouble signing in? Ask your site administrator.'
-
   return (
     <div className="min-h-dvh bg-canvas text-ink">
-      <main className="mx-auto w-full max-w-[472px] px-4 pb-10 pt-[max(1rem,env(safe-area-inset-top))] sm:pt-[max(3rem,calc(50dvh-20rem))]">
-        <div className="surface overflow-hidden">
-          {/* The punched slot of a pass that hangs from a lanyard: it shows the concrete page behind the card. */}
-          <div className="flex h-7 items-center justify-center sm:h-9" aria-hidden="true">
-            <span className="h-2.5 w-12 rounded-sm border border-line-strong bg-canvas sm:h-3 sm:w-14" />
-          </div>
-          {/* The asphalt band is always dark, so its tokens are the dark ones whatever the page theme is. */}
-          <div data-theme="dark" className="flex items-center justify-between gap-3 border-t border-line bg-sidebar py-2 pl-5 pr-3 sm:py-3 sm:pl-7 sm:pr-5">
-            <div className="flex min-w-0 items-center gap-3">
-              <ShieldMark size={36} />
-              <Wordmark className="text-title" />
-            </div>
-            <IconButton label={resolvedTheme === 'dark' ? 'Use light colours' : 'Use dark colours'} onClick={() => setTheme(resolvedTheme === 'dark' ? 'light' : 'dark')}>
-              {resolvedTheme === 'dark' ? <Sun size={18} aria-hidden="true" /> : <Moon size={18} aria-hidden="true" />}
-            </IconButton>
-          </div>
-          <div className="lane-line" aria-hidden="true" />
-          <div className="px-5 pb-6 pt-6 sm:px-7 sm:pb-7">{content}</div>
+      <main className="mx-auto w-full max-w-[23.75rem] px-5 pb-10 pt-[max(1.5rem,env(safe-area-inset-top))] sm:pt-[max(3rem,calc(50dvh-20rem))]">
+        <BrandLockup size={34} animated={false} />
+
+        {/* Where you are: the site, in the same black tag with a yellow dot that marks the current page in the side menu. */}
+        <div className="mt-10 flex min-h-7 items-center justify-between gap-3">
+          {siteName ? (
+            <span className="inline-flex h-7 min-w-0 items-center gap-2 rounded-md bg-ink px-2.5 text-label font-semibold text-canvas">
+              <span className="size-1.5 shrink-0 rounded-full bg-brand" aria-hidden="true" />
+              <span className="truncate">{siteName}</span>
+            </span>
+          ) : <span />}
+          {step && <span className="tabular shrink-0 text-label text-ink-3">{step}</span>}
         </div>
-        <p className="mt-4 text-center text-label leading-snug text-ink-2">{help}</p>
+        <h1 ref={headingRef} tabIndex={-1} className="mt-3 font-display text-h2 font-bold leading-tight text-ink outline-none">{title}</h1>
+
+        <div className="mt-6 space-y-4">{content}</div>
       </main>
     </div>
   )

@@ -1,206 +1,194 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import {
-  AlertTriangle, ArrowRight, Bell, BellRing, Check, CheckCheck, CheckCircle2, ClipboardCheck, Info, RefreshCw, Search, ShieldAlert, X,
-} from 'lucide-react'
+import { Bell, Check, CheckCheck, Search, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useApp } from '../lib/app-context'
 import { getNotifications, markNotificationsRead } from '../lib/api'
-import { navItems } from '../lib/navigation'
+import { canViewNavItem, navByKey, navKeyForLink } from '../lib/navigation'
 import type { NotificationRow } from '../lib/types'
-import { cn, formatRelative, severityTone } from '../lib/utils'
-import { Badge, Button, PageHeader } from '../components/ui/primitives'
-import { Tabs } from '../components/ui/tabs'
+import { cn, formatRelative, severityTone, titleCase } from '../lib/utils'
+import { Badge, Button, PageHeader, Panel, RefreshButton } from '../components/ui/primitives'
+import { Tabs, type TabItem } from '../components/ui/tabs'
 import { EmptyState, ErrorState, Skeleton } from '../components/ui/states'
 import { useToast } from '../components/ui/toast'
 
 type Filter = 'all' | 'unread' | 'alert' | 'approval'
 
-function iconFor(severity: string) {
-  switch (severity) {
-    case 'critical': return ShieldAlert
-    case 'warning': return AlertTriangle
-    case 'success': return CheckCircle2
-    case 'info': return Info
-    default: return BellRing
-  }
-}
+/** A search box earns its place only on a long list. */
+const SEARCH_FROM = 9
 
-function navForLink(link: string): string | null {
-  const match = navItems.find((item) => item.label === link || item.module === link || (item.module ?? '').toLowerCase() === link.toLowerCase())
-  return match?.key ?? null
-}
+const isAlert = (item: NotificationRow) => item.type === 'alert' || item.severity === 'critical' || item.severity === 'warning'
 
 export function NotificationsPage() {
-  const { projectId, projects, navigate } = useApp()
+  const { projectId, projects, navigate, context } = useApp()
   const toast = useToast()
   const queryClient = useQueryClient()
-  const [filter, setFilter] = useState<Filter>('all')
+  const [chosen, setChosen] = useState<Filter>('all')
   const [search, setSearch] = useState('')
   const [projectFilter, setProjectFilter] = useState('all')
 
   const notificationsQuery = useQuery({ queryKey: ['notifications', projectId], queryFn: ({ signal }) => getNotifications(signal) })
   const notifications = useMemo(() => notificationsQuery.data?.notifications ?? [], [notificationsQuery.data])
 
+  // `quiet` is for a notification marked as read because it was opened: no message is needed for that.
   const readMutation = useMutation({
-    mutationFn: (id?: string) => markNotificationsRead(id),
-    onSuccess: (response, id) => {
+    mutationFn: ({ id }: { id?: string; quiet?: boolean }) => markNotificationsRead(id),
+    onSuccess: (response, { id, quiet }) => {
       queryClient.setQueryData(['notifications', projectId], response)
       void queryClient.invalidateQueries({ queryKey: ['notifications'] })
-      if (id) toast.success('Notification marked as read')
-      else toast.success('All notifications marked as read', 'The notification centre and top bar are now up to date.')
+      if (!quiet) toast.success(id ? 'Marked as read' : 'All notifications marked as read')
     },
-    onError: (error) => toast.error('Could not update notifications', (error as Error).message),
+    onError: (error, { quiet }) => { if (!quiet) toast.error('Could not update notifications', (error as Error).message) },
   })
 
+  const total = notifications.length
   const unread = notifications.filter((item) => !item.read).length
-  const alertCount = notifications.filter((item) => item.type === 'alert' || item.severity === 'critical' || item.severity === 'warning').length
-  const approvalCount = notifications.filter((item) => item.type === 'approval').length
+  const alerts = notifications.filter(isAlert).length
+  const approvals = notifications.filter((item) => item.type === 'approval').length
 
-  const filtered = useMemo(() => {
-    const query = search.trim().toLowerCase()
-    return notifications.filter((item) => {
-      if (filter === 'unread' && item.read) return false
-      if (filter === 'alert' && !(item.type === 'alert' || item.severity === 'critical' || item.severity === 'warning')) return false
-      if (filter === 'approval' && item.type !== 'approval') return false
-      if (projectFilter !== 'all' && item.projectId !== projectFilter) return false
-      if (query && !`${item.title} ${item.body}`.toLowerCase().includes(query)) return false
-      return true
-    })
-  }, [notifications, filter, search, projectFilter])
-
-  const filters: Array<{ id: Filter; label: string; count: number }> = [
-    { id: 'all', label: 'All', count: notifications.length },
-    { id: 'unread', label: 'Unread', count: unread },
-    { id: 'alert', label: 'Alerts', count: alertCount },
-    { id: 'approval', label: 'Approvals', count: approvalCount },
+  // A filter is offered only when it would narrow the list and still leave something in it.
+  const narrows = (count: number) => count > 0 && count < total
+  const tabs: TabItem[] = [
+    { id: 'all', label: 'All' },
+    ...(narrows(unread) ? [{ id: 'unread', label: 'Unread', count: unread }] : []),
+    ...(narrows(alerts) ? [{ id: 'alert', label: 'Alerts', count: alerts }] : []),
+    ...(narrows(approvals) ? [{ id: 'approval', label: 'Approvals', count: approvals }] : []),
   ]
+  const filter: Filter = tabs.some((tab) => tab.id === chosen) ? chosen : 'all'
+  const showSearch = total >= SEARCH_FROM
+  // Notifications from several projects show only in the all-projects view.
+  const listedProjects = projects.filter((project) => notifications.some((item) => item.projectId === project.id))
+  const pickProject = projectId === 'all' && listedProjects.length > 1
+  const project = pickProject ? projectFilter : 'all'
+
+  const query = showSearch ? search.trim().toLowerCase() : ''
+  const filtered = notifications.filter((item) => {
+    if (filter === 'unread' && item.read) return false
+    if (filter === 'alert' && !isAlert(item)) return false
+    if (filter === 'approval' && item.type !== 'approval') return false
+    if (project !== 'all' && item.projectId !== project) return false
+    if (query && !`${item.title} ${item.body}`.toLowerCase().includes(query)) return false
+    return true
+  })
+  const clearFilters = () => { setChosen('all'); setSearch(''); setProjectFilter('all') }
+
+  /** The page a notification points to, when this person can open it. */
+  const target = (item: NotificationRow) => {
+    const key = navKeyForLink(item.link)
+    return key && canViewNavItem(navByKey[key], context) ? key : null
+  }
+  const open = (item: NotificationRow, key: string) => {
+    if (!item.read) readMutation.mutate({ id: item.id, quiet: true })
+    navigate(key)
+  }
+  const markingAll = readMutation.isPending && !readMutation.variables?.id
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       <PageHeader
         title="Notifications"
-        description="Alerts and approval requests from this project's records and the gate."
         actions={
           <>
-            <Button variant="secondary" size="sm" icon={<RefreshCw size={13} className={notificationsQuery.isFetching ? 'animate-spin' : undefined} />} onClick={() => { void notificationsQuery.refetch() }} disabled={notificationsQuery.isFetching}>Refresh</Button>
-            <Button variant="primary" size="sm" icon={<CheckCheck size={14} />} loading={readMutation.isPending && readMutation.variables === undefined} disabled={unread === 0 || readMutation.isPending} onClick={() => readMutation.mutate(undefined)}>Mark all as read</Button>
+            <RefreshButton onClick={() => { void notificationsQuery.refetch() }} busy={notificationsQuery.isFetching} />
+            {unread > 0 && (
+              <Button variant="primary" icon={<CheckCheck size={16} />} loading={markingAll} disabled={readMutation.isPending} onClick={() => readMutation.mutate({})}>Mark all read</Button>
+            )}
           </>
         }
       />
 
-      <section className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        {[
-          { label: 'Unread', value: unread, hint: `${notifications.length} in total`, icon: Bell },
-          { label: 'Alerts and warnings', value: alertCount, hint: 'Need attention soon', icon: AlertTriangle },
-          { label: 'Approvals waiting', value: approvalCount, hint: 'Waiting for someone to approve', icon: ClipboardCheck },
-        ].map((item) => {
-          const Icon = item.icon
-          return (
-            <div key={item.label} className="surface flex items-center gap-3 p-4">
-              <Icon size={20} className="shrink-0 text-ink-3" />
-              <div className="min-w-0">
-                <div className="text-meta font-semibold text-ink-3">{item.label}</div>
-                <div className="tabular font-display text-h2 font-bold leading-tight text-ink">{item.value}</div>
-                <div className="truncate text-meta text-ink-2">{item.hint}</div>
-              </div>
-            </div>
-          )
-        })}
-      </section>
-
-      <section className="surface overflow-hidden">
-        <div className="flex flex-col gap-3 border-b border-line-soft p-3.5 sm:p-4">
-          <Tabs value={filter} onValueChange={(id) => setFilter(id as Filter)} tabs={filters.map((item) => ({ id: item.id, label: item.label, count: item.count }))} />
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-            <div className="relative flex-1">
-              <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-3" />
+      {(tabs.length > 1 || showSearch || pickProject) && (
+        <div className="flex flex-wrap items-end gap-x-4 gap-y-3">
+          {tabs.length > 1 && <Tabs tabs={tabs} value={filter} onValueChange={(id) => setChosen(id as Filter)} className="min-w-0 flex-1 basis-64" />}
+          {showSearch && (
+            <div className="relative w-full sm:w-72">
+              <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-3" aria-hidden="true" />
               <input
+                type="search"
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
-                placeholder="Search by title or message"
+                placeholder="Search notifications"
                 aria-label="Search notifications"
-                className="field pl-9 pr-10"
+                className="field h-10 min-h-0 py-0 pl-9 pr-10 text-ui"
               />
               {search && (
-                <button type="button" onClick={() => setSearch('')} className="absolute right-1 top-1/2 grid size-8 -translate-y-1/2 place-items-center rounded-md text-ink-3 hover:bg-surface-3 hover:text-ink" aria-label="Clear search"><X size={14} /></button>
+                <button type="button" onClick={() => setSearch('')} className="absolute right-0 top-1/2 grid size-10 -translate-y-1/2 place-items-center rounded-lg text-ink-3 hover:text-ink" aria-label="Clear search"><X size={15} /></button>
               )}
             </div>
-            {projects.length > 1 && (
-              <select value={projectFilter} onChange={(event) => setProjectFilter(event.target.value)} className="field w-full sm:w-56" aria-label="Filter by project">
-                <option value="all">All projects</option>
-                {projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
-              </select>
-            )}
-          </div>
+          )}
+          {pickProject && (
+            <select value={projectFilter} onChange={(event) => setProjectFilter(event.target.value)} className="field h-10 min-h-0 w-full text-ui font-semibold sm:w-56" aria-label="Filter by project">
+              <option value="all">All projects</option>
+              {listedProjects.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+            </select>
+          )}
         </div>
+      )}
 
+      <Panel flush aria-label="Notifications">
         {notificationsQuery.isLoading ? (
-          <div className="divide-y divide-line-soft">
-            {Array.from({ length: 4 }).map((_, index) => (
-              <div key={index} className="flex items-start gap-3 px-4 py-4">
-                <Skeleton className="size-6 shrink-0 rounded-md" />
-                <div className="min-w-0 flex-1 space-y-2">
-                  <Skeleton className="h-3.5 w-52" />
-                  <Skeleton className="h-3 w-full max-w-lg" />
-                  <Skeleton className="h-2.5 w-32" />
-                </div>
-              </div>
+          <div className="divide-y divide-line-soft" aria-busy="true">
+            {[0, 1, 2].map((index) => (
+              <div key={index} className="space-y-2 px-4 py-4 sm:px-5"><Skeleton className="h-4 w-52" /><Skeleton className="h-3 w-full max-w-lg" /></div>
             ))}
           </div>
         ) : notificationsQuery.isError ? (
           <div className="p-4"><ErrorState compact message={(notificationsQuery.error as Error).message} onRetry={() => { void notificationsQuery.refetch() }} /></div>
+        ) : total === 0 ? (
+          <EmptyState icon={<Bell size={22} strokeWidth={1.7} />} title="No notifications" description="Expiring permits, overdue items and approval requests show here." />
         ) : filtered.length === 0 ? (
-          <EmptyState
-            icon={notifications.length === 0 || filter === 'unread' ? <CheckCheck size={21} /> : <Bell size={21} />}
-            title={notifications.length === 0 ? 'You are all caught up' : filter === 'unread' ? 'Nothing unread' : 'No notifications match these filters'}
-            description={notifications.length === 0 ? 'Nothing needs your attention right now. Expiring permits, overdue items and approval requests will show up here.' : filter === 'unread' ? 'You have read every notification.' : 'Try a different filter or clear the search.'}
-            action={notifications.length > 0 && (search || filter !== 'all' || projectFilter !== 'all')
-              ? <Button variant="secondary" size="sm" onClick={() => { setFilter('all'); setSearch(''); setProjectFilter('all') }}>Clear filters</Button>
-              : notifications.length === 0 ? <Button variant="secondary" size="sm" icon={<ArrowRight size={14} />} onClick={() => navigate('dashboard')}>Back to dashboard</Button> : undefined}
-            className="py-14"
-          />
+          <EmptyState title="Nothing matches" action={<Button variant="secondary" size="sm" onClick={clearFilters}>Clear filters</Button>} />
         ) : (
           <ul className="divide-y divide-line-soft">
-            {filtered.map((item) => <NotificationItem key={item.id} item={item} marking={readMutation.isPending && readMutation.variables === item.id} onRead={() => readMutation.mutate(item.id)} onOpen={navForLink(item.link) ? () => navigate(navForLink(item.link) as string) : undefined} projectName={projects.find((project) => project.id === item.projectId)?.name} />)}
+            {filtered.map((item) => {
+              const key = target(item)
+              return (
+                <NotificationItem
+                  key={item.id}
+                  item={item}
+                  marking={readMutation.isPending && readMutation.variables?.id === item.id && !readMutation.variables.quiet}
+                  onRead={() => readMutation.mutate({ id: item.id })}
+                  onOpen={key ? () => open(item, key) : undefined}
+                  projectName={projectId === 'all' ? projects.find((entry) => entry.id === item.projectId)?.name : undefined}
+                />
+              )
+            })}
           </ul>
         )}
-      </section>
-
-      <p className="px-1 text-meta leading-relaxed text-ink-3">
-        Notifications come from this project's live records. Marking one as read also clears it from the bell in the top bar.
-      </p>
+      </Panel>
     </div>
   )
 }
 
+/** One notification. Pressing it opens the page it is about and marks it as read. */
 function NotificationItem({ item, marking, onRead, onOpen, projectName }: { item: NotificationRow; marking: boolean; onRead: () => void; onOpen?: () => void; projectName?: string }) {
-  const Icon = iconFor(item.severity)
-  const tone = severityTone(item.severity)
-  return (
-    <li className={cn('flex flex-col gap-3 px-4 py-4 transition-colors sm:flex-row sm:items-start', !item.read && 'bg-info-soft')}>
-      <Icon size={20} className="mt-0.5 shrink-0 text-ink-3" />
-      <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-center gap-2">
-                    <h3 className={cn('text-body leading-snug text-ink', item.read ? 'font-semibold' : 'font-bold')}>{item.title}</h3>
-          <Badge tone={tone}>{item.severity}</Badge>
+  const urgent = item.severity === 'critical' || item.severity === 'warning'
+  const text = (
+    <>
+      <span className={cn('mt-[0.4rem] size-2 shrink-0 rounded-full', item.read ? 'bg-transparent' : 'bg-action')} aria-hidden="true" />
+      <span className="min-w-0 flex-1">
+        <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span className={cn('text-ui leading-snug text-ink', item.read ? 'font-medium' : 'font-semibold')}>
+            {!item.read && <span className="sr-only">Unread: </span>}{item.title}
+          </span>
+          {urgent && <Badge tone={severityTone(item.severity)}>{titleCase(item.severity)}</Badge>}
           {item.type === 'approval' && <Badge tone="info">Approval</Badge>}
-          {!item.read && <Badge tone="gold">Unread</Badge>}
-        </div>
-        <p className="mt-1 max-w-3xl text-ui leading-relaxed text-ink-2">{item.body}</p>
-        <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-meta text-ink-3">
-          <span>{formatRelative(item.createdAt)}</span>
-          <span>{item.link}</span>
-          {projectName && <span>{projectName}</span>}
-        </div>
-      </div>
-      <div className="flex shrink-0 flex-wrap items-center gap-2 sm:flex-col sm:items-end">
-        {onOpen && (
-          <Button variant="secondary" size="sm" icon={<ArrowRight size={14} />} onClick={onOpen}>Open {item.link}</Button>
-        )}
-        {!item.read && (
-          <Button variant="ghost" size="sm" icon={<Check size={14} />} loading={marking} onClick={onRead}>Mark read</Button>
-        )}
-      </div>
+        </span>
+        {item.body && <span className="mt-0.5 block max-w-3xl text-label leading-relaxed text-ink-2">{item.body}</span>}
+        <span className="mt-1 block text-meta text-ink-3">{formatRelative(item.createdAt)}{projectName ? `, ${projectName}` : ''}</span>
+      </span>
+    </>
+  )
+  const row = 'flex min-w-0 flex-1 items-start gap-3 py-3.5 pl-4 text-left sm:pl-5'
+  return (
+    <li className={cn('flex items-start gap-1 pr-2 transition-colors sm:pr-3', onOpen && 'hover:bg-surface-2')}>
+      {onOpen
+        ? <button type="button" onClick={onOpen} className={cn(row, 'focus-visible:-outline-offset-2')}>{text}</button>
+        : <div className={row}>{text}</div>}
+      {!item.read && (
+        <Button variant="ghost" size="sm" className="mt-2 shrink-0" icon={<Check size={15} />} loading={marking} onClick={onRead} aria-label="Mark read">
+          <span className="hidden sm:inline">Mark read</span>
+        </Button>
+      )}
     </li>
   )
 }

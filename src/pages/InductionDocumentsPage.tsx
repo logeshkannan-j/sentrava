@@ -1,28 +1,35 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import {
-  CheckCircle2, Clock, FileCheck, FileText, FileUp, FileX, History, Paperclip, RefreshCw, RotateCcw, Search,
-  Trash2, Upload, UserRound, XCircle,
-} from 'lucide-react'
+import { Download, FileCheck, FileUp, FileX, Hourglass, Trash2, UserPlus, UserRoundX } from 'lucide-react'
 import { useMemo, useState, type FormEvent } from 'react'
 import { useApp } from '../lib/app-context'
 import {
   ApiError, MAX_UPLOAD_BYTES, UPLOAD_ACCEPT, deleteInductionDocument, fileToBase64, getInductionDocuments, reviewInductionDocument, uploadInductionDocument,
 } from '../lib/api'
+import { usePhotoIndex, type PhotoIndex } from '../lib/id-cards'
 import type { AttachmentMeta, InductionDocument, InductionReviewStatus, InductionWorkerOption } from '../lib/types'
-import { cn, formatBytes, formatDateTime, formatRelative, type Tone } from '../lib/utils'
-import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog'
-import { KpiCard } from '../components/ui/kpi-card'
-import { Badge, Button, PageHeader, SignMark } from '../components/ui/primitives'
-import { EmptyState, ErrorState, InlineAlert, Skeleton } from '../components/ui/states'
+import { cn, formatBytes, formatDateTime, type Tone } from '../lib/utils'
+import { PersonAvatar } from '../components/idcards/PersonPhoto'
+import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog'
+import { KpiStrip, type KpiItem } from '../components/ui/kpi'
+import { DropdownMenuItem, DropdownMenuSeparator } from '../components/ui/menu'
+import { Badge, Button, PageHeader, RefreshButton } from '../components/ui/primitives'
+import { EmptyState, ErrorState } from '../components/ui/states'
+import { DetailGrid } from '../components/ui/tabs'
 import { useToast } from '../components/ui/toast'
-import {
-  AttachmentRow, ErrorList, FilterChip, SelectField, TextAreaField, TextField, actorRoleLabel, useAttachmentActions, useDebouncedValue,
-  formInputClass, formLabelClass,
-} from '../components/workforce/shared'
+import { AttachmentRow, ErrorList, SelectField, TextAreaField, TextField, actorRoleLabel, useAttachmentActions } from '../components/workforce/shared'
+import { CodeTag, ProjectScopeNotice, RegisterPanel, RowMenu, RowsSkeleton, SearchField } from '../components/workforce/list'
 
 type StatusFilter = 'all' | InductionReviewStatus
+type SortKey = 'newest' | 'oldest' | 'worker' | 'status'
 
+/** Figures, search and filters appear once there are enough documents to need them. */
+const MANY_DOCUMENTS = 6
 const ALLOWED_EXTENSIONS = new Set(['pdf', 'png', 'jpg', 'jpeg', 'webp', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'txt', 'csv', 'zip'])
+const FALLBACK_TYPES = ['ID Proof', 'Police Verification', 'Medical Fitness', 'Safety Training Certificate', 'Skill Certificate', 'Insurance / WC Policy', 'Induction Acknowledgement', 'Other']
+const STATUS_ORDER: Record<InductionReviewStatus, number> = { 'Pending review': 0, Rejected: 1, Verified: 2 }
+/** Document, worker, upload, status, then the row's button and menu. */
+const ROW_GRID = 'lg:grid-cols-[minmax(0,2fr)_minmax(0,1.4fr)_minmax(0,1.3fr)_8.5rem_8rem]'
+const ROW_GRID_VIEW = 'lg:grid-cols-[minmax(0,2fr)_minmax(0,1.4fr)_minmax(0,1.3fr)_8.5rem]'
 
 function reviewTone(status: InductionReviewStatus): Tone {
   if (status === 'Verified') return 'success'
@@ -30,11 +37,26 @@ function reviewTone(status: InductionReviewStatus): Tone {
   return 'warning'
 }
 
-function reviewMark(status: InductionReviewStatus) {
-  return <SignMark tone={reviewTone(status)} size={12} className="mt-1" />
+function namesLine(names: string[], limit = 2): string {
+  if (names.length <= limit) return names.join(' and ')
+  return `${names.slice(0, limit).join(', ')} and ${names.length - limit} more`
 }
 
-// ---------- Upload dialog ----------
+const uploaderOf = (doc: InductionDocument) => doc.uploaderName || doc.uploadedBy
+
+/**
+ * What to call a document. An upload without a title of its own is stored as "type, dash, worker"; the worker is
+ * shown beside it everywhere, so such a document goes by its type alone.
+ */
+function titleOf(doc: InductionDocument): string {
+  const own = doc.title.replace(new RegExp(`\\s+[—–-]\\s+${doc.workerName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`), '').trim()
+  return own || doc.documentType
+}
+/** The document type, where the title does not already say it. */
+const kindOf = (doc: InductionDocument) => (titleOf(doc) === doc.documentType ? '' : doc.documentType)
+const reviewerOf = (doc: InductionDocument) => doc.reviewedByName || doc.reviewedBy
+
+// ---------- Upload ----------
 
 function UploadDialog({ workers, documentTypes, defaultWorkerId, onClose, onDone }: {
   workers: InductionWorkerOption[]
@@ -44,15 +66,13 @@ function UploadDialog({ workers, documentTypes, defaultWorkerId, onClose, onDone
   onDone: (doc: InductionDocument) => void
 }) {
   const [workerId, setWorkerId] = useState(defaultWorkerId || workers[0]?.id || '')
-  const [documentType, setDocumentType] = useState('ID Proof')
+  const [documentType, setDocumentType] = useState(() => (documentTypes.includes('ID Proof') ? 'ID Proof' : documentTypes[0] ?? ''))
   const [inductionRef, setInductionRef] = useState(() => workers.find((worker) => worker.id === (defaultWorkerId || workers[0]?.id))?.inductionRef ?? '')
   const [title, setTitle] = useState('')
   const [notes, setNotes] = useState('')
   const [file, setFile] = useState<File | null>(null)
   const [issues, setIssues] = useState<string[]>([])
   const [saving, setSaving] = useState(false)
-
-  const selectedWorker = workers.find((worker) => worker.id === workerId) ?? null
 
   const onWorkerChange = (value: string) => {
     setWorkerId(value)
@@ -64,9 +84,9 @@ function UploadDialog({ workers, documentTypes, defaultWorkerId, onClose, onDone
     if (!picked) { setFile(null); return }
     const extension = picked.name.includes('.') ? picked.name.split('.').pop()!.toLowerCase() : ''
     const fileIssues: string[] = []
-    if (!ALLOWED_EXTENSIONS.has(extension)) fileIssues.push(`${picked.name}: unsupported file type. Upload PDF, image, Office, text, CSV or ZIP files.`)
+    if (!ALLOWED_EXTENSIONS.has(extension)) fileIssues.push(`${picked.name} is not a PDF, image, Office, text, CSV or ZIP file.`)
     if (picked.size === 0) fileIssues.push(`${picked.name} is empty.`)
-    if (picked.size > MAX_UPLOAD_BYTES) fileIssues.push(`${picked.name} is ${formatBytes(picked.size)}. The maximum size is 10 MB.`)
+    if (picked.size > MAX_UPLOAD_BYTES) fileIssues.push(`${picked.name} is ${formatBytes(picked.size)}. The largest file allowed is 10 MB.`)
     setIssues(fileIssues)
     setFile(fileIssues.length ? null : picked)
   }
@@ -75,11 +95,9 @@ function UploadDialog({ workers, documentTypes, defaultWorkerId, onClose, onDone
     event.preventDefault()
     if (saving) return
     const clientIssues: string[] = []
-    if (!workerId) clientIssues.push('Select the worker this induction document belongs to.')
-    if (!documentTypes.includes(documentType)) clientIssues.push('Choose a document type.')
-    if (title.trim().length > 160) clientIssues.push('Title must be 160 characters or fewer.')
-    if (notes.trim().length > 600) clientIssues.push('Notes must be 600 characters or fewer.')
-    if (!file) clientIssues.push('Choose the file you want to upload (up to 10 MB).')
+    if (!workerId) clientIssues.push('Choose the worker.')
+    if (!documentTypes.includes(documentType)) clientIssues.push('Choose the document type.')
+    if (!file) clientIssues.push('Choose the file to upload.')
     if (clientIssues.length || !file) { setIssues(clientIssues); return }
     setSaving(true)
     setIssues([])
@@ -96,85 +114,46 @@ function UploadDialog({ workers, documentTypes, defaultWorkerId, onClose, onDone
     }
   }
 
-  if (workers.length === 0) {
-    return (
-      <Dialog open onOpenChange={(open) => { if (!open) onClose() }}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Upload induction document</DialogTitle>
-            <DialogDescription>No workers are registered in the selected project yet.</DialogDescription>
-          </DialogHeader>
-          <DialogBody>
-            <InlineAlert tone="info" title="Register the worker first">Induction documents are attached to a worker record. Add workers in Worker Registration, then return here to upload their ID proof, police verification, medical fitness or training certificates.</InlineAlert>
-          </DialogBody>
-          <DialogFooter>
-            <Button variant="secondary" onClick={onClose}>Close</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    )
-  }
-
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !saving) onClose() }}>
-      <DialogContent variant="wide">
+      <DialogContent variant="wide" aria-describedby={undefined}>
         <form onSubmit={submit} noValidate>
           <DialogHeader>
             <DialogTitle>Upload induction document</DialogTitle>
-            <DialogDescription>
-              Choose the worker and document type, then attach the file. Your name, role and the upload time are stamped automatically. The document starts as “Pending review” for the HR and safety team to check.
-            </DialogDescription>
           </DialogHeader>
           <DialogBody className="space-y-4">
-            <div className="grid gap-3 sm:grid-cols-2">
-              <label className="block min-w-0">
-                <span className={formLabelClass}>Worker<span className="ml-0.5 text-critical">*</span></span>
-                <select value={workerId} onChange={(event) => onWorkerChange(event.target.value)} className={cn(formInputClass, 'h-10 w-full py-0 text-ui')} aria-label="Worker">
-                  <option value="">Select a worker</option>
-                  {workers.map((worker) => (
-                    <option key={worker.id} value={worker.id}>{worker.name}, {worker.code}{worker.contractor ? `, ${worker.contractor}` : ''}</option>
-                  ))}
-                </select>
-                {selectedWorker && (
-                  <span className="mt-1 block text-meta leading-relaxed text-ink-3">
-                    {selectedWorker.trade || 'General operative'}, {selectedWorker.contractor || 'contractor not recorded'}. Worker status: {selectedWorker.status}.
-                  </span>
-                )}
-              </label>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <SelectField label="Worker" value={workerId} onChange={onWorkerChange}>
+                <option value="">Choose a worker</option>
+                {workers.map((worker) => <option key={worker.id} value={worker.id}>{worker.name}, {worker.code}{worker.contractor ? `, ${worker.contractor}` : ''}</option>)}
+              </SelectField>
               <SelectField label="Document type" value={documentType} onChange={setDocumentType}>
                 {documentTypes.map((type) => <option key={type} value={type}>{type}</option>)}
               </SelectField>
-              <TextField label="Document title (optional)" value={title} onChange={setTitle} placeholder={`For example: ${documentType} for ${selectedWorker?.name ?? 'the worker'}`} maxLength={160} hint="Leave blank to use the document type and the worker's name." />
-              <TextField label="Induction batch" value={inductionRef} onChange={setInductionRef} placeholder="e.g. IND-2026-001" maxLength={60} hint="Filled in from the worker's induction batch if you leave it." />
             </div>
-
-            <TextAreaField label="Notes for the reviewer (optional)" value={notes} onChange={setNotes} rows={2} maxLength={600} placeholder="e.g. Original verified at site office; police verification valid until Dec 2027" />
 
             <div>
-              <span className={formLabelClass}>File<span className="ml-0.5 text-critical">*</span></span>
-              <label className="flex cursor-pointer items-center gap-3 rounded-lg border border-dashed border-line-strong bg-surface-2 px-3.5 py-3 transition-colors hover:border-action hover:bg-info-soft">
-                <Upload size={20} className="shrink-0 text-ink-3" aria-hidden="true" />
+              <span className="label">File</span>
+              <label className="flex min-h-14 cursor-pointer items-center gap-3 rounded-xl bg-surface-2 px-3.5 py-2.5 transition-colors hover:bg-surface-3 focus-within:outline-2 focus-within:outline-focus">
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-ui font-semibold text-ink">{file ? file.name : 'Click to choose a file'}</span>
-                  <span className="mt-0.5 block text-meta text-ink-3">
-                    {file ? `${formatBytes(file.size)}, ready to upload` : 'PDF, image, Word, Excel, PowerPoint, text, CSV or ZIP. Up to 10 MB.'}
-                  </span>
+                  <span className="block truncate text-ui font-semibold text-ink">{file ? file.name : 'No file chosen'}</span>
+                  <span className="block text-meta text-ink-3">{file ? formatBytes(file.size) : 'PDF, image or Office file, up to 10 MB'}</span>
                 </span>
-                <input
-                  type="file"
-                  accept={UPLOAD_ACCEPT}
-                  className="sr-only"
-                  aria-label="Induction document file"
-                  onChange={(event) => { onPickFile(event.target.files?.[0] ?? null); event.target.value = '' }}
-                />
-                <span className="inline-flex h-10 shrink-0 items-center rounded-lg border border-line-strong bg-surface px-3 text-label font-semibold text-ink">{file ? 'Change' : 'Browse'}</span>
+                <input type="file" accept={UPLOAD_ACCEPT} className="sr-only" aria-label="Induction document file" onChange={(event) => { onPickFile(event.target.files?.[0] ?? null); event.target.value = '' }} />
+                <span className="inline-flex h-10 shrink-0 items-center rounded-lg border border-line-control bg-surface px-3.5 text-ui font-semibold text-ink" aria-hidden="true">{file ? 'Change' : 'Choose file'}</span>
               </label>
             </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <TextField label="Title (optional)" value={title} onChange={setTitle} maxLength={160} />
+              <TextField label="Induction batch (optional)" value={inductionRef} onChange={setInductionRef} maxLength={60} />
+            </div>
+            <TextAreaField label="Notes for the reviewer (optional)" value={notes} onChange={setNotes} rows={2} maxLength={600} />
             <ErrorList issues={issues} />
           </DialogBody>
           <DialogFooter>
             <Button variant="ghost" onClick={onClose} disabled={saving}>Cancel</Button>
-            <Button type="submit" variant="primary" loading={saving} icon={<FileUp size={14} />}>Upload for review</Button>
+            <Button type="submit" variant="primary" loading={saving} icon={<FileUp size={15} />}>Upload document</Button>
           </DialogFooter>
         </form>
       </DialogContent>
@@ -182,179 +161,130 @@ function UploadDialog({ workers, documentTypes, defaultWorkerId, onClose, onDone
   )
 }
 
-// ---------- Review dialog (verify / reject / reset) ----------
+// ---------- One document: its file, who uploaded and checked it, and the decision ----------
 
-function ReviewDialog({ doc, decision, onClose, onDone }: {
+function DocumentDialog({ doc, canScreen, busyAttachmentId, onDownload, onView, onClose, onDone }: {
   doc: InductionDocument
-  decision: InductionReviewStatus
+  /** This person may verify and reject, and one project is chosen. */
+  canScreen: boolean
+  busyAttachmentId: string | null
+  onDownload: (attachment: AttachmentMeta) => void
+  onView: (attachment: AttachmentMeta) => void
   onClose: () => void
-  onDone: (doc: InductionDocument) => void
+  onDone: (doc: InductionDocument, decision: InductionReviewStatus) => void
 }) {
   const [notes, setNotes] = useState('')
   const [issues, setIssues] = useState<string[]>([])
-  const [saving, setSaving] = useState(false)
-  const needsReason = decision === 'Rejected'
-  const copy = decision === 'Verified'
-    ? { title: `Verify ${doc.documentType}`, subtitle: `Confirm that “${doc.title}” for ${doc.workerName} (${doc.workerCode}) is genuine, legible and valid.`, button: 'Mark as verified', icon: <FileCheck size={14} />, variant: 'success' as const, placeholder: 'Optional verification note, e.g. original sighted at site office' }
-    : decision === 'Rejected'
-      ? { title: `Reject ${doc.documentType}`, subtitle: `Tell ${doc.workerName}'s uploader why “${doc.title}” is not accepted so they can upload a corrected copy.`, button: 'Reject document', icon: <FileX size={14} />, variant: 'danger' as const, placeholder: 'Required. For example: blurred scan, expired certificate, name mismatch' }
-      : { title: `Reset ${doc.documentType} to pending review`, subtitle: `Remove the previous screening decision on “${doc.title}” and place it back in the review queue.`, button: 'Reset to pending', icon: <RotateCcw size={14} />, variant: 'primary' as const, placeholder: 'Optional note (cleared when reset)' }
+  const [saving, setSaving] = useState<InductionReviewStatus | null>(null)
+  const reviewed = Boolean(doc.reviewedAt)
 
-  const submit = async (event: FormEvent) => {
-    event.preventDefault()
+  const decide = async (decision: InductionReviewStatus) => {
     if (saving) return
-    if (needsReason && notes.trim().length < 3) { setIssues(['Add a short reason (at least 3 characters) when rejecting an induction document.']); return }
-    setSaving(true)
+    if (decision === 'Rejected' && notes.trim().length < 3) { setIssues(['Write why the document is rejected.']); return }
+    setSaving(decision)
     setIssues([])
     try {
       const result = await reviewInductionDocument(doc.id, { decision, notes: decision === 'Pending review' ? undefined : notes.trim() || undefined })
-      onDone(result.document)
+      onDone(result.document, decision)
     } catch (error) {
       setIssues(error instanceof ApiError && error.details.length ? error.details : [(error as Error).message])
-      setSaving(false)
+      setSaving(null)
     }
   }
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !saving) onClose() }}>
-      <DialogContent>
-        <form onSubmit={submit} noValidate>
-          <DialogHeader>
-            <DialogTitle>{copy.title}</DialogTitle>
-            <DialogDescription>{copy.subtitle}</DialogDescription>
-          </DialogHeader>
-          <DialogBody className="space-y-3">
-            {decision !== 'Pending review' && (
-              <TextAreaField label={needsReason ? 'Rejection reason' : 'Review notes (optional)'} value={notes} onChange={setNotes} rows={3} maxLength={600} required={needsReason} placeholder={copy.placeholder} hint={`${notes.trim().length}/600 characters. Saved with your name, role and the current time.`} />
-            )}
-            {decision === 'Pending review' && (
-              <InlineAlert tone="info" title="Previous screening will be cleared">The document returns to “Pending review” and the earlier reviewer stamp and notes are removed. The upload history stays recorded.</InlineAlert>
-            )}
-            <ErrorList issues={issues} />
-          </DialogBody>
+      <DialogContent aria-describedby={undefined}>
+        <DialogHeader>
+          <DialogTitle>{titleOf(doc)}</DialogTitle>
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+            <Badge tone={reviewTone(doc.reviewStatus)} dot>{doc.reviewStatus}</Badge>
+            <span className="text-ui text-ink-2">{[kindOf(doc), `${doc.workerName}, ${doc.workerCode}`].filter(Boolean).join(', ')}</span>
+          </div>
+        </DialogHeader>
+        <DialogBody className="space-y-4">
+          {doc.attachments.length > 0 && (
+            <div className="space-y-1.5">
+              {doc.attachments.map((attachment) => (
+                <AttachmentRow key={attachment.id} attachment={attachment} busy={busyAttachmentId === attachment.id} onView={onView} onDownload={onDownload} showUploader={false} />
+              ))}
+            </div>
+          )}
+          <DetailGrid
+            className="gap-y-3"
+            items={[
+              ...(doc.contractor ? [{ label: 'Company', value: doc.contractor }] : []),
+              ...(doc.inductionRef ? [{ label: 'Induction batch', value: doc.inductionRef }] : []),
+              { label: 'Uploaded', value: [uploaderOf(doc), doc.uploaderRole ? actorRoleLabel(doc.uploaderRole) : '', formatDateTime(doc.createdAt)].filter(Boolean).join(', ') },
+              ...(reviewed ? [{ label: doc.reviewStatus === 'Rejected' ? 'Rejected' : 'Verified', value: [reviewerOf(doc), doc.reviewedAt ? formatDateTime(doc.reviewedAt) : ''].filter(Boolean).join(', ') }] : []),
+              ...(doc.notes ? [{ label: 'Notes', value: doc.notes, wide: true }] : []),
+              ...(doc.reviewNotes ? [{ label: doc.reviewStatus === 'Rejected' ? 'Reason' : 'Review note', value: doc.reviewNotes, wide: true }] : []),
+            ]}
+          />
+          {canScreen && <TextAreaField label={doc.reviewStatus === 'Rejected' ? 'Review note' : 'Review note (needed to reject)'} value={notes} onChange={setNotes} rows={2} maxLength={600} />}
+          <ErrorList issues={issues} />
+        </DialogBody>
+        {canScreen && (
           <DialogFooter>
-            <Button variant="ghost" onClick={onClose} disabled={saving}>Cancel</Button>
-            <Button type="submit" variant={copy.variant} loading={saving} icon={copy.icon}>{copy.button}</Button>
+            {reviewed && <Button variant="ghost" className="mr-auto" loading={saving === 'Pending review'} disabled={Boolean(saving)} onClick={() => { void decide('Pending review') }}>Reset to pending</Button>}
+            {doc.reviewStatus !== 'Rejected' && <Button variant="danger" loading={saving === 'Rejected'} disabled={Boolean(saving)} onClick={() => { void decide('Rejected') }}>Reject</Button>}
+            {doc.reviewStatus !== 'Verified' && <Button variant="success" loading={saving === 'Verified'} disabled={Boolean(saving)} onClick={() => { void decide('Verified') }}>Verify</Button>}
           </DialogFooter>
-        </form>
+        )}
       </DialogContent>
     </Dialog>
   )
 }
 
-// ---------- Document card ----------
+// ---------- One document in the list ----------
 
-function InductionDocumentCard({ doc, canReview, canRecord, expanded, busyAttachmentId, onToggle, onDownload, onView, onReview, onDelete }: {
+function InductionDocumentRow({ doc, photoIndex, canScreen, onOpen, onDownload, onDelete }: {
   doc: InductionDocument
-  canReview: boolean
-  canRecord: boolean
-  expanded: boolean
-  busyAttachmentId: string | null
-  onToggle: () => void
-  onDownload: (attachment: AttachmentMeta) => void
-  onView: (attachment: AttachmentMeta) => void
-  onReview: (decision: InductionReviewStatus) => void
+  photoIndex: PhotoIndex | undefined
+  canScreen: boolean
+  onOpen: () => void
+  onDownload: () => void
   onDelete: () => void
 }) {
-  const wasReviewed = Boolean(doc.reviewedAt)
+  const rejected = doc.reviewStatus === 'Rejected'
   return (
-    <article className={cn('surface flex flex-col p-4 sm:p-5', doc.reviewStatus === 'Rejected' && 'border-critical')} aria-label={`${doc.title}, ${doc.workerName}`}>
-      <div className="flex items-start gap-3">
-        <span className="mt-1 shrink-0 text-ink-3" aria-hidden="true">
-          {doc.reviewStatus === 'Verified' ? <FileCheck size={20} /> : doc.reviewStatus === 'Rejected' ? <FileX size={20} /> : <FileText size={20} />}
-        </span>
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Badge tone="violet">{doc.documentType}</Badge>
-            <Badge tone={reviewTone(doc.reviewStatus)} dot>{doc.reviewStatus}</Badge>
-            {doc.inductionRef && <span className="rounded-sm bg-surface-3 px-1.5 py-0.5 font-mono text-meta font-bold text-ink-2">{doc.inductionRef}</span>}
-          </div>
-          <h3 className="mt-1.5 font-display text-sub font-semibold leading-snug text-ink">{doc.title}</h3>
-          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-label text-ink-2">
-            <span className="inline-flex items-center gap-1 font-semibold"><UserRound size={14} className="text-ink-3" />{doc.workerName}</span>
-            <span className="rounded-sm bg-surface-3 px-1.5 py-0.5 font-mono text-meta font-bold text-ink-2">{doc.workerCode}</span>
-            <span className="text-ink-3">{doc.contractor || 'Contractor not recorded'}</span>
-          </div>
+    <li
+      aria-label={`${titleOf(doc)}, ${doc.workerName}`}
+      className={cn('relative grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-2 px-4 py-3 transition-colors hover:bg-surface-2 sm:px-5 lg:items-center lg:gap-x-4', canScreen ? ROW_GRID : ROW_GRID_VIEW)}
+    >
+      {/* Document: pressing anywhere on the row opens it */}
+      <div className="min-w-0 lg:order-1">
+        <button type="button" onClick={onOpen} className="rounded-sm text-left text-ui font-semibold leading-snug text-ink after:absolute after:inset-0">{titleOf(doc)}</button>
+        {(kindOf(doc) || doc.inductionRef) && <p className="mt-0.5 truncate text-label text-ink-2">{[kindOf(doc), doc.inductionRef].filter(Boolean).join(', ')}</p>}
+        {rejected && doc.reviewNotes && <p className="mt-0.5 line-clamp-2 text-label leading-snug text-ink">{doc.reviewNotes}</p>}
+      </div>
+
+      <div className="lg:order-4"><Badge tone={reviewTone(doc.reviewStatus)} dot>{doc.reviewStatus}</Badge></div>
+
+      <div className="col-span-2 flex min-w-0 items-center gap-2.5 lg:order-2 lg:col-span-1">
+        <PersonAvatar type="worker" id={doc.workerId} name={doc.workerName} index={photoIndex} size="sm" />
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+          <span className="truncate text-ui font-medium leading-snug text-ink">{doc.workerName}</span>
+          <CodeTag>{doc.workerCode}</CodeTag>
         </div>
       </div>
 
-      {doc.notes && <p className="mt-3 max-w-[70ch] text-ui leading-relaxed text-ink-2">{doc.notes}</p>}
+      <p className={cn('min-w-0 self-center text-label leading-snug text-ink-2 lg:order-3', !canScreen && 'col-span-2 lg:col-span-1')}>
+        {uploaderOf(doc) && <span className="block truncate">{uploaderOf(doc)}</span>}
+        <time dateTime={doc.createdAt} className="tabular block text-meta text-ink-3">{formatDateTime(doc.createdAt)}</time>
+      </p>
 
-      <div className="mt-4 border-t border-line-soft pt-4">
-        <h4 className="flex items-center gap-1.5 font-display text-sub font-semibold text-ink"><Paperclip size={16} className="text-ink-3" /> Attached file ({doc.attachments.length})</h4>
-        <div className="mt-2 space-y-2">
-          {doc.attachments.map((attachment) => (
-            <AttachmentRow key={attachment.id} attachment={attachment} busy={busyAttachmentId === attachment.id} onView={onView} onDownload={onDownload} />
-          ))}
-        </div>
-      </div>
-
-      <div className="mt-4 rounded-md bg-surface-2 px-3 py-3 text-ui leading-relaxed">
-        <div className="flex items-start gap-2 font-semibold text-ink">
-          {reviewMark(doc.reviewStatus)}
-          <span>{doc.reviewStatus === 'Verified' ? 'Verified by the screening team' : doc.reviewStatus === 'Rejected' ? 'Rejected. A corrected copy is needed.' : 'Waiting for the HR and safety team to check it'}</span>
-        </div>
-        {wasReviewed ? (
-          <>
-            <p className="mt-1 text-label text-ink-2">
-              {doc.reviewedByName || doc.reviewedBy || 'Reviewer'}, {doc.reviewedAt ? formatDateTime(doc.reviewedAt) : ''} <span className="text-ink-3">({doc.reviewedAt ? formatRelative(doc.reviewedAt) : ''})</span>
-            </p>
-            {doc.reviewNotes && <p className="mt-1 text-ui text-ink">{doc.reviewNotes}</p>}
-          </>
-        ) : (
-          <p className="mt-1 text-label text-ink-2">Uploaded {formatDateTime(doc.createdAt)} ({formatRelative(doc.createdAt)}). {canReview ? 'Use Verify or Reject below to record your decision.' : 'The HR and safety team will verify or reject this upload.'}</p>
-        )}
-      </div>
-
-      {expanded && (
-        <div className="mt-4 border-t border-line-soft pt-4">
-          <h4 className="flex items-center gap-1.5 font-display text-sub font-semibold text-ink"><History size={16} className="text-ink-3" /> Document history</h4>
-          <ol className="mt-3 space-y-3">
-            <li className="flex items-start gap-2.5">
-              <SignMark tone="info" size={12} className="mt-1.5" />
-              <div className="min-w-0 flex-1">
-                <div className="text-ui font-semibold leading-snug text-ink">Uploaded by {doc.uploaderName || doc.uploadedBy || 'a team member'}{doc.uploaderRole ? `, ${actorRoleLabel(doc.uploaderRole)}` : ''}</div>
-                <div className="text-label leading-snug text-ink-2">{formatDateTime(doc.createdAt)} ({formatRelative(doc.createdAt)}). “{doc.title}” uploaded as {doc.documentType}.</div>
-              </div>
-            </li>
-            {wasReviewed && (
-              <li className="flex items-start gap-2.5">
-                <SignMark tone={reviewTone(doc.reviewStatus)} size={12} className="mt-1.5" />
-                <div className="min-w-0 flex-1">
-                  <div className="text-ui font-semibold leading-snug text-ink">{doc.reviewStatus === 'Verified' ? 'Verified' : 'Rejected'} by {doc.reviewedByName || doc.reviewedBy || 'the reviewer'}</div>
-                  <div className="text-label leading-snug text-ink-2">{doc.reviewedAt ? `${formatDateTime(doc.reviewedAt)} (${formatRelative(doc.reviewedAt)}). ` : ''}{doc.reviewNotes ? doc.reviewNotes : 'No note added.'}</div>
-                </div>
-              </li>
-            )}
-            {!wasReviewed && (
-              <li className="flex items-start gap-2.5">
-                <SignMark tone="neutral" size={12} className="mt-1.5" />
-                <div className="min-w-0 flex-1">
-                  <div className="text-ui font-semibold leading-snug text-ink">Waiting to be checked</div>
-                  <div className="text-label leading-snug text-ink-2">Nobody has verified or rejected this document yet.</div>
-                </div>
-              </li>
-            )}
-          </ol>
+      {canScreen && (
+        <div className="relative z-[1] flex items-center justify-end gap-1 self-center lg:order-5">
+          {doc.reviewStatus === 'Pending review' && <Button variant="secondary" size="sm" className="h-10 lg:h-9" onClick={onOpen} aria-label={`Review ${titleOf(doc)} of ${doc.workerName}`}>Review</Button>}
+          <RowMenu label={`More for ${titleOf(doc)} of ${doc.workerName}`}>
+            {doc.attachments.length > 0 && <DropdownMenuItem onSelect={onDownload}><Download size={16} className="text-ink-3" />Download</DropdownMenuItem>}
+            {doc.attachments.length > 0 && <DropdownMenuSeparator />}
+            <DropdownMenuItem onSelect={onDelete} className="text-critical"><Trash2 size={16} />Delete document</DropdownMenuItem>
+          </RowMenu>
         </div>
       )}
-
-      <div className="mt-auto flex flex-wrap items-center gap-2 pt-4">
-        {canReview && (
-          <>
-            <Button variant="success" icon={<CheckCircle2 size={14} />} disabled={!canRecord || doc.reviewStatus === 'Verified'} title={!canRecord ? 'Select a specific project to screen documents' : doc.reviewStatus === 'Verified' ? 'Already verified' : undefined} onClick={() => onReview('Verified')}>Verify</Button>
-            <Button variant="danger" icon={<XCircle size={14} />} disabled={!canRecord || doc.reviewStatus === 'Rejected'} title={!canRecord ? 'Select a specific project to screen documents' : doc.reviewStatus === 'Rejected' ? 'Already rejected' : undefined} onClick={() => onReview('Rejected')}>Reject</Button>
-            {wasReviewed && (
-              <Button variant="secondary" icon={<RotateCcw size={14} />} disabled={!canRecord} title={!canRecord ? 'Select a specific project to screen documents' : undefined} onClick={() => onReview('Pending review')}>Reset</Button>
-            )}
-          </>
-        )}
-        <Button variant="ghost" icon={<History size={14} />} onClick={onToggle} aria-expanded={expanded}>{expanded ? 'Hide history' : 'Show history'}</Button>
-        {canReview && (
-          <Button variant="ghost" className="ml-auto" icon={<Trash2 size={14} />} disabled={!canRecord} title={!canRecord ? 'Select a specific project to remove documents' : undefined} onClick={onDelete}>Delete</Button>
-        )}
-      </div>
-    </article>
+    </li>
   )
 }
 
@@ -364,67 +294,95 @@ export function InductionDocumentsPage() {
   const { context, projectId, projects, setProjectId, navigate } = useApp()
   const queryClient = useQueryClient()
   const toast = useToast()
+  const { data: photoIndex } = usePhotoIndex()
   const canView = Boolean(context?.canViewInductionDocs)
   const canUpload = Boolean(context?.canUploadInductionDocs)
   const canReview = Boolean(context?.canReviewInductionDocs)
   const needsProject = projectId === 'all'
   const canRecord = canUpload && !needsProject
-  const canScreen = canReview && !needsProject
+  const createTypes = context?.createTypes
+  const canRegister = createTypes === '*' || (Array.isArray(createTypes) && createTypes.includes('worker'))
 
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
   const [workerFilter, setWorkerFilter] = useState('')
   const [typeFilter, setTypeFilter] = useState('')
-  const [sort, setSort] = useState('newest')
-  const [expandedId, setExpandedId] = useState<string | null>(null)
+  const [sort, setSort] = useState<SortKey>('newest')
+  const [openId, setOpenId] = useState<string | null>(null)
   const [uploadOpen, setUploadOpen] = useState(false)
-  const [reviewTarget, setReviewTarget] = useState<{ doc: InductionDocument; decision: InductionReviewStatus } | null>(null)
   const [deleting, setDeleting] = useState<InductionDocument | null>(null)
   const [deleteBusy, setDeleteBusy] = useState(false)
-  const debouncedSearch = useDebouncedValue(search.trim(), 250)
   const { busyId: busyAttachmentId, download, view } = useAttachmentActions()
 
+  // One request for every document of the project; the figures, the search and the filters narrow it in the browser.
   const docsQuery = useQuery({
-    queryKey: ['induction-documents', projectId, debouncedSearch, statusFilter, workerFilter, typeFilter, sort],
-    queryFn: ({ signal }) => getInductionDocuments({
-      q: debouncedSearch || undefined,
-      status: statusFilter === 'all' ? undefined : statusFilter,
-      workerId: workerFilter || undefined,
-      documentType: typeFilter || undefined,
-      sort,
-    }, signal),
+    queryKey: ['induction-documents', projectId],
+    queryFn: ({ signal }) => getInductionDocuments({ sort: 'newest' }, signal),
     enabled: canView,
     placeholderData: (previous) => previous,
   })
 
   const documents = useMemo(() => docsQuery.data?.documents ?? [], [docsQuery.data])
   const workers = useMemo(() => docsQuery.data?.workers ?? [], [docsQuery.data])
-  const documentTypes = useMemo(() => docsQuery.data?.documentTypes ?? [], [docsQuery.data])
+  const documentTypes = docsQuery.data?.documentTypes?.length ? docsQuery.data.documentTypes : FALLBACK_TYPES
   const summary = docsQuery.data?.summary ?? { total: 0, pending: 0, verified: 0, rejected: 0 }
-  const hasFilters = Boolean(search.trim()) || statusFilter !== 'all' || Boolean(workerFilter) || Boolean(typeFilter) || sort !== 'newest'
-  const reviewAllowed = docsQuery.data?.canReview ?? canReview
+  const canScreen = (docsQuery.data?.canReview ?? canReview) && !needsProject
+  const many = summary.total >= MANY_DOCUMENTS
+
+  // Only what has documents behind it is offered as a filter, and a filter with one choice is not offered at all.
+  const workerOptions = useMemo(() => {
+    const seen = new Map<string, string>()
+    for (const doc of documents) if (!seen.has(doc.workerId)) seen.set(doc.workerId, `${doc.workerName}, ${doc.workerCode}`)
+    return [...seen].map(([id, label]) => ({ id, label })).sort((a, b) => a.label.localeCompare(b.label))
+  }, [documents])
+  const typeOptions = useMemo(() => [...new Set(documents.map((doc) => doc.documentType))].sort((a, b) => a.localeCompare(b)), [documents])
+  const missing = useMemo(() => {
+    const withUploads = new Set(documents.map((doc) => doc.workerId))
+    return workers.filter((worker) => !withUploads.has(worker.id))
+  }, [documents, workers])
+
+  const statusValue: StatusFilter = many ? statusFilter : 'all'
+  const workerValue = many && workerOptions.length > 1 && workerOptions.some((option) => option.id === workerFilter) ? workerFilter : ''
+  const typeValue = many && typeOptions.length > 1 && typeOptions.includes(typeFilter) ? typeFilter : ''
+  const sortValue: SortKey = many ? sort : 'newest'
+  const text = many ? search.trim().toLowerCase() : ''
+  const hasFilters = statusValue !== 'all' || Boolean(workerValue) || Boolean(typeValue) || Boolean(text)
+
+  const shown = useMemo(() => {
+    const list = documents.filter((doc) => {
+      if (statusValue !== 'all' && doc.reviewStatus !== statusValue) return false
+      if (workerValue && doc.workerId !== workerValue) return false
+      if (typeValue && doc.documentType !== typeValue) return false
+      if (text && !`${doc.title} ${doc.workerName} ${doc.workerCode} ${doc.contractor} ${doc.documentType} ${doc.inductionRef} ${uploaderOf(doc)}`.toLowerCase().includes(text)) return false
+      return true
+    })
+    const newest = (a: InductionDocument, b: InductionDocument) => b.createdAt.localeCompare(a.createdAt)
+    if (sortValue === 'oldest') return list.sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+    if (sortValue === 'worker') return list.sort((a, b) => a.workerName.localeCompare(b.workerName) || newest(a, b))
+    if (sortValue === 'status') return list.sort((a, b) => STATUS_ORDER[a.reviewStatus] - STATUS_ORDER[b.reviewStatus] || newest(a, b))
+    return list.sort(newest)
+  }, [documents, statusValue, workerValue, typeValue, text, sortValue])
+  const openDoc = openId ? documents.find((doc) => doc.id === openId) ?? null : null
 
   const invalidate = () => {
     void queryClient.invalidateQueries({ queryKey: ['induction-documents'] })
     void queryClient.invalidateQueries({ queryKey: ['audit'] })
   }
-  const clearFilters = () => { setSearch(''); setStatusFilter('all'); setWorkerFilter(''); setTypeFilter(''); setSort('newest') }
+  const clearFilters = () => { setSearch(''); setStatusFilter('all'); setWorkerFilter(''); setTypeFilter('') }
+  const toggleStatus = (value: InductionReviewStatus) => setStatusFilter((current) => (current === value ? 'all' : value))
 
   const onUploaded = (doc: InductionDocument) => {
     setUploadOpen(false)
-    setExpandedId(doc.id)
     invalidate()
-    toast.success(`Uploaded for ${doc.workerName}`, `${doc.documentType}: ${doc.title}. Stamped with your name and the upload time. Now waiting for review.`)
+    toast.success(`Uploaded for ${doc.workerName}`)
   }
 
-  const onReviewed = (doc: InductionDocument) => {
-    const decision = reviewTarget?.decision ?? 'Pending review'
-    setReviewTarget(null)
-    setExpandedId(doc.id)
+  const onReviewed = (doc: InductionDocument, decision: InductionReviewStatus) => {
+    setOpenId(null)
     invalidate()
-    if (decision === 'Verified') toast.success(`${doc.documentType} verified`, `${doc.workerName} (${doc.workerCode}). Decision recorded with your name and the current time.`)
-    else if (decision === 'Rejected') toast.toast({ title: `${doc.documentType} rejected`, description: `${doc.workerName} (${doc.workerCode}). The uploader and safety team can see the reason: ${doc.reviewNotes}`, variant: 'warning' })
-    else toast.success(`Reset to pending review`, `${doc.workerName} (${doc.workerCode}) is back in the review queue.`)
+    if (decision === 'Verified') toast.success(`${doc.documentType} verified`, doc.workerName)
+    else if (decision === 'Rejected') toast.toast({ title: `${doc.documentType} rejected`, description: doc.workerName, variant: 'warning' })
+    else toast.success('Reset to pending review', doc.workerName)
   }
 
   const confirmDelete = async () => {
@@ -432,12 +390,11 @@ export function InductionDocumentsPage() {
     setDeleteBusy(true)
     try {
       await deleteInductionDocument(deleting.id)
-      toast.success(`Removed ${deleting.documentType} for ${deleting.workerName}`, `“${deleting.title}” and its attached file were deleted.`)
-      if (expandedId === deleting.id) setExpandedId(null)
+      toast.success('Document deleted')
       setDeleting(null)
       invalidate()
     } catch (error) {
-      toast.error('Could not remove the induction document', (error as Error).message)
+      toast.error('The document was not deleted', (error as Error).message)
     } finally {
       setDeleteBusy(false)
     }
@@ -445,155 +402,141 @@ export function InductionDocumentsPage() {
 
   if (!canView) {
     return (
-      <div className="space-y-5">
-        <PageHeader title="Induction documents" description="Worker induction documents uploaded by contractors and screened by the HR / safety team." />
+      <div className="space-y-6">
+        <PageHeader title="Induction documents" />
         <div className="surface">
-          <EmptyState icon={<FileUp size={22} />} title="Induction documents restricted" description="Your role does not include access to worker induction documents. Administrators, HR, the safety team and contractors can open this module." action={<Button variant="secondary" onClick={() => navigate('dashboard')}>Back to dashboard</Button>} />
+          <EmptyState icon={<FileUp size={22} strokeWidth={1.7} />} title="You can’t open induction documents" description="Ask an administrator for access." />
         </div>
       </div>
     )
   }
 
+  const loading = docsQuery.isLoading && !docsQuery.data
+  const failed = docsQuery.isError && !docsQuery.data
+  const blank = !loading && !failed && summary.total === 0
+
+  const statusFigure = (id: InductionReviewStatus, value: number, tone: Tone, icon: KpiItem['icon'], hint?: string): KpiItem => ({
+    id, label: id, value, tone, icon, hint, onClick: () => toggleStatus(id), active: statusValue === id, actionLabel: `${id}, ${value}. Show only these documents`,
+  })
+  const figures: KpiItem[] = many ? [
+    statusFigure('Pending review', summary.pending, 'warning', Hourglass),
+    statusFigure('Verified', summary.verified, 'success', FileCheck, `of ${summary.total} documents`),
+    statusFigure('Rejected', summary.rejected, 'critical', FileX),
+    ...(missing.length ? [{ id: 'missing', label: missing.length === 1 ? 'Worker with no uploads' : 'Workers with no uploads', value: missing.length, tone: 'violet' as Tone, icon: UserRoundX, hint: namesLine(missing.map((worker) => worker.name)) }] : []),
+  ] : []
+
   return (
     <div className="space-y-6">
       <PageHeader
         title="Induction documents"
-        description="Contractors and the workforce team upload worker induction records: ID proof, police verification, medical fitness, training and skill certificates. Every upload is stamped with the uploader's name, role and time, then checked by the HR and safety team."
-        actions={
+        actions={blank ? undefined : (
           <>
-            <Button variant="secondary" icon={<RefreshCw size={14} className={docsQuery.isFetching ? 'animate-spin' : ''} />} onClick={() => { void docsQuery.refetch() }}>Refresh</Button>
-            {canUpload && (
-              <Button variant="primary" icon={<FileUp size={15} />} disabled={needsProject} title={needsProject ? 'Select a specific project before uploading an induction document.' : undefined} onClick={() => setUploadOpen(true)}>Upload document</Button>
-            )}
+            <RefreshButton onClick={() => { void docsQuery.refetch() }} busy={docsQuery.isFetching} />
+            {canRecord && workers.length > 0 && <Button variant="primary" icon={<FileUp size={15} />} onClick={() => setUploadOpen(true)}>Upload document</Button>}
           </>
-        }
+        )}
       />
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <KpiCard label="Induction documents" value={summary.total} icon={<FileText size={16} />} tone="gold" hint="Uploaded across workers in scope" loading={docsQuery.isLoading && !docsQuery.data} />
-        <KpiCard label="Pending review" value={summary.pending} icon={<Clock size={16} />} tone="warning" hint="Awaiting HR / safety screening" loading={docsQuery.isLoading && !docsQuery.data} />
-        <KpiCard label="Verified" value={summary.verified} icon={<FileCheck size={16} />} tone="success" hint="Accepted by the screening team" loading={docsQuery.isLoading && !docsQuery.data} />
-        <KpiCard label="Rejected" value={summary.rejected} icon={<FileX size={16} />} tone="critical" hint="Corrected copy required" loading={docsQuery.isLoading && !docsQuery.data} />
-      </div>
+      {needsProject && (canUpload || canReview) && <ProjectScopeNotice title="Choose a project to upload or review documents" projects={projects} onPick={setProjectId} />}
 
-      {needsProject && (canUpload || canReview) && (
-        <InlineAlert tone="warning" title="You are viewing all projects">
-          Pick a project to upload, screen or remove induction documents.
-          <div className="mt-3 flex flex-wrap gap-2">
-            {projects.slice(0, 4).map((project) => (
-              <Button key={project.id} variant="secondary" onClick={() => setProjectId(project.id)}>{project.name}</Button>
-            ))}
-          </div>
-        </InlineAlert>
-      )}
-      {!reviewAllowed && !needsProject && (
-        <InlineAlert tone="info" title="You can upload. HR and safety do the checking.">
-          You can upload induction documents for workers in your projects. Each upload shows your name, role and the submission time, and stays “Pending review” until the HR or safety team verifies or rejects it. Rejection reasons appear on the document card.
-        </InlineAlert>
-      )}
-      {reviewAllowed && !needsProject && (
-        <InlineAlert tone="info" title="Screening workflow">
-          Uploads from contractors and the workforce team arrive as <span className="font-semibold">Pending review</span>. <span className="font-semibold">Verify</span> accepts the document; <span className="font-semibold">Reject</span> requires a reason for the uploader; <span className="font-semibold">Reset</span> returns a screened document to the queue. Your name and the time are recorded for every decision.
-        </InlineAlert>
-      )}
+      <KpiStrip items={figures} hideWhenEmpty label="Induction document figures. Press a figure to show only those documents." />
 
-      <div className="surface space-y-3 p-4">
-        <div className="flex flex-wrap items-center gap-2">
-          <FilterChip active={statusFilter === 'all'} onClick={() => setStatusFilter('all')} count={summary.total}>All documents</FilterChip>
-          <FilterChip active={statusFilter === 'Pending review'} onClick={() => setStatusFilter('Pending review')} count={summary.pending}>Pending review</FilterChip>
-          <FilterChip active={statusFilter === 'Verified'} onClick={() => setStatusFilter('Verified')} count={summary.verified}>Verified</FilterChip>
-          <FilterChip active={statusFilter === 'Rejected'} onClick={() => setStatusFilter('Rejected')} count={summary.rejected}>Rejected</FilterChip>
-        </div>
-        <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-12">
-          <label className="relative block sm:col-span-2 lg:col-span-4">
-            <span className={cn(formLabelClass, 'sr-only')}>Search induction documents</span>
-            <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-3" aria-hidden="true" />
-            <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search workers or documents" className={cn(formInputClass, 'h-9 w-full py-0 pl-9 pr-16 text-ui')} aria-label="Search induction documents" />
-            {search && <button type="button" onClick={() => setSearch('')} className="absolute right-1 top-1/2 h-8 -translate-y-1/2 rounded-md px-2 text-label font-semibold text-ink-3 hover:bg-surface-3 hover:text-ink" aria-label="Clear search">Clear</button>}
-          </label>
-          <SelectField label="Worker" value={workerFilter} onChange={setWorkerFilter} className="lg:col-span-3" hideLabel>
-            <option value="">All workers</option>
-            {workers.map((worker) => <option key={worker.id} value={worker.id}>{worker.name}, {worker.code}</option>)}
-          </SelectField>
-          <SelectField label="Document type" value={typeFilter} onChange={setTypeFilter} className="lg:col-span-2" hideLabel>
-            <option value="">All document types</option>
-            {documentTypes.map((type) => <option key={type} value={type}>{type}</option>)}
-          </SelectField>
-          <SelectField label="Sort order" value={sort} onChange={setSort} className="lg:col-span-2" hideLabel>
-            <option value="newest">Newest uploaded first</option>
-            <option value="oldest">Oldest uploaded first</option>
-            <option value="worker">Worker name, A to Z</option>
-            <option value="status">Review status</option>
-          </SelectField>
-          <div className="flex items-end lg:col-span-1">
-            <Button variant="secondary" className="w-full" disabled={!hasFilters} onClick={clearFilters}>Clear</Button>
-          </div>
-        </div>
-        <div className="text-label text-ink-3">Showing <span className="font-semibold text-ink-2">{documents.length}</span> of <span className="font-semibold text-ink-2">{summary.total}</span> induction documents</div>
-      </div>
-
-      {docsQuery.isLoading && !docsQuery.data ? (
-        <div className="grid gap-4 xl:grid-cols-2">
-          {[0, 1, 2, 3].map((index) => (
-            <div key={index} className="surface p-5">
-              <div className="flex gap-3"><Skeleton className="size-10" /><div className="flex-1 space-y-2"><Skeleton className="h-4 w-24" /><Skeleton className="h-4 w-56" /><Skeleton className="h-3 w-40" /></div></div>
-              <Skeleton className="mt-4 h-20 w-full" />
-              <Skeleton className="mt-3 h-14 w-full" />
-            </div>
-          ))}
-        </div>
-      ) : docsQuery.isError && !docsQuery.data ? (
-        <div className="surface"><ErrorState message={(docsQuery.error as Error).message} onRetry={() => { void docsQuery.refetch() }} /></div>
-      ) : documents.length === 0 ? (
+      {loading ? (
+        <RegisterPanel label="Induction documents"><RowsSkeleton rows={4} /></RegisterPanel>
+      ) : failed ? (
+        <ErrorState message={(docsQuery.error as Error).message} onRetry={() => { void docsQuery.refetch() }} />
+      ) : blank ? (
         <div className="surface">
-          <EmptyState
-            icon={<FileUp size={22} />}
-            title={hasFilters ? 'No induction documents match these filters' : 'No induction documents uploaded yet'}
-            description={hasFilters
-              ? 'Try another worker, document type, review status or search term.'
-              : canRecord
-                ? 'Upload the first worker induction record. Your name, role and the upload time are recorded and the HR and safety team is asked to check it.'
-                : 'Once contractors or the workforce team upload worker induction records for this project, they appear here to be checked.'}
-            action={hasFilters
-              ? <Button variant="secondary" onClick={clearFilters}>Clear filters</Button>
-              : canRecord
-                ? <Button variant="secondary" icon={<FileUp size={14} />} onClick={() => setUploadOpen(true)}>Upload induction document</Button>
-                : undefined}
-          />
+          {workers.length === 0 && !needsProject ? (
+            <EmptyState
+              icon={<FileUp size={22} strokeWidth={1.7} />}
+              title="No workers yet"
+              description="Induction documents are kept for each worker. Register a worker first."
+              action={canRegister ? <Button variant="primary" icon={<UserPlus size={15} />} onClick={() => navigate('worker-registration')}>Register worker</Button> : undefined}
+            />
+          ) : (
+            <EmptyState
+              icon={<FileUp size={22} strokeWidth={1.7} />}
+              title="No induction documents yet"
+              description="Upload a worker’s ID proof, medical fitness or training record to have it checked."
+              action={canRecord ? <Button variant="primary" icon={<FileUp size={15} />} onClick={() => setUploadOpen(true)}>Upload document</Button> : undefined}
+            />
+          )}
         </div>
       ) : (
-        <div className="grid items-start gap-4 xl:grid-cols-2">
-          {documents.map((doc) => (
-            <InductionDocumentCard
-              key={doc.id}
-              doc={doc}
-              canReview={reviewAllowed}
-              canRecord={canScreen}
-              expanded={expandedId === doc.id}
-              busyAttachmentId={busyAttachmentId}
-              onToggle={() => setExpandedId((current) => (current === doc.id ? null : doc.id))}
-              onDownload={(attachment) => { void download(attachment) }}
-              onView={(attachment) => { void view(attachment) }}
-              onReview={(decision) => setReviewTarget({ doc, decision })}
-              onDelete={() => setDeleting(doc)}
-            />
-          ))}
-        </div>
+        <RegisterPanel
+          label="Induction documents"
+          toolbar={many ? (
+            <>
+              <SearchField value={search} onChange={setSearch} label="Search induction documents by title, worker, company or type" placeholder="Search documents" className="w-full md:w-auto md:min-w-[14rem] md:flex-1" />
+              {workerOptions.length > 1 && (
+                <SelectField label="Worker" value={workerValue} onChange={setWorkerFilter} className="min-w-[10rem] flex-1 md:max-w-[13rem] md:flex-none" hideLabel>
+                  <option value="">All workers</option>
+                  {workerOptions.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
+                </SelectField>
+              )}
+              {typeOptions.length > 1 && (
+                <SelectField label="Document type" value={typeValue} onChange={setTypeFilter} className="min-w-[10rem] flex-1 md:max-w-[13rem] md:flex-none" hideLabel>
+                  <option value="">All types</option>
+                  {typeOptions.map((type) => <option key={type} value={type}>{type}</option>)}
+                </SelectField>
+              )}
+              <SelectField label="Sort order" value={sortValue} onChange={(value) => setSort(value as SortKey)} className="min-w-[10rem] flex-1 md:flex-none" hideLabel>
+                <option value="newest">Newest first</option>
+                <option value="oldest">Oldest first</option>
+                <option value="worker">Worker name</option>
+                <option value="status">Review status</option>
+              </SelectField>
+              {hasFilters && <Button variant="ghost" onClick={clearFilters}>Reset</Button>}
+            </>
+          ) : undefined}
+        >
+          {shown.length === 0 ? (
+            <EmptyState title="No documents match" action={<Button variant="secondary" onClick={clearFilters}>Show all documents</Button>} className="py-10" />
+          ) : (
+            <ul className="divide-y divide-line-soft">
+              {shown.map((doc) => (
+                <InductionDocumentRow
+                  key={doc.id}
+                  doc={doc}
+                  photoIndex={photoIndex}
+                  canScreen={canScreen}
+                  onOpen={() => setOpenId(doc.id)}
+                  onDownload={() => { if (doc.attachments[0]) void download(doc.attachments[0]) }}
+                  onDelete={() => setDeleting(doc)}
+                />
+              ))}
+            </ul>
+          )}
+        </RegisterPanel>
       )}
 
-      {uploadOpen && <UploadDialog workers={workers} documentTypes={documentTypes.length ? documentTypes : ['ID Proof', 'Police Verification', 'Medical Fitness', 'Safety Training Certificate', 'Skill Certificate', 'Insurance / WC Policy', 'Induction Acknowledgement', 'Other']} defaultWorkerId={workerFilter} onClose={() => setUploadOpen(false)} onDone={onUploaded} />}
-      {reviewTarget && <ReviewDialog doc={reviewTarget.doc} decision={reviewTarget.decision} onClose={() => setReviewTarget(null)} onDone={onReviewed} />}
+      {uploadOpen && <UploadDialog workers={workers} documentTypes={documentTypes} defaultWorkerId={workerValue} onClose={() => setUploadOpen(false)} onDone={onUploaded} />}
+      {openDoc && (
+        <DocumentDialog
+          key={openDoc.id}
+          doc={openDoc}
+          canScreen={canScreen}
+          busyAttachmentId={busyAttachmentId}
+          onDownload={(attachment) => { void download(attachment) }}
+          onView={(attachment) => { void view(attachment) }}
+          onClose={() => setOpenId(null)}
+          onDone={onReviewed}
+        />
+      )}
 
       <Dialog open={Boolean(deleting)} onOpenChange={(open) => { if (!open && !deleteBusy) setDeleting(null) }}>
         {deleting && (
-          <DialogContent>
+          <DialogContent className="max-w-md" aria-describedby={undefined}>
             <DialogHeader>
-              <DialogTitle>Remove this induction document?</DialogTitle>
-              <DialogDescription>“{deleting.title}” ({deleting.documentType}) for {deleting.workerName} ({deleting.workerCode}) and its attached file will be deleted permanently. This cannot be undone.</DialogDescription>
+              <DialogTitle>Delete this document?</DialogTitle>
             </DialogHeader>
+            <DialogBody className="py-4">
+              <p className="text-ui leading-relaxed text-ink-2">{titleOf(deleting)} of {deleting.workerName} and its file will be deleted. It can’t be undone.</p>
+            </DialogBody>
             <DialogFooter>
               <Button variant="ghost" onClick={() => setDeleting(null)} disabled={deleteBusy}>Cancel</Button>
-              <Button variant="danger" loading={deleteBusy} icon={<Trash2 size={14} />} onClick={() => { void confirmDelete() }}>Delete document</Button>
+              <Button variant="danger" loading={deleteBusy} onClick={() => { void confirmDelete() }}>Delete document</Button>
             </DialogFooter>
           </DialogContent>
         )}

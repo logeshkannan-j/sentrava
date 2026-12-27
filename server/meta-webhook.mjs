@@ -48,7 +48,7 @@ function getThrough(url, address, timeoutMs) {
       port: target.port || 443,
       path: `${target.pathname}${target.search}`,
       method: 'GET',
-      headers: { 'user-agent': 'SENTRAVA-tunnel-check' },
+      headers: { 'user-agent': 'SANTRA-tunnel-check' },
       timeout: timeoutMs,
       lookup: (_hostname, options, callback) => (options?.all ? callback(null, [{ address, family: 4 }]) : callback(null, address, 4)),
     }, (response) => {
@@ -61,10 +61,10 @@ function getThrough(url, address, timeoutMs) {
   })
 }
 
-/** SENTRAVA answers a bare GET with its own JSON (403, or 503 while the verify token is unset); Cloudflare's tunnel errors are 5xx HTML. */
+/** SANTRA answers a bare GET with its own JSON (403, or 503 while the verify token is unset); Cloudflare's tunnel errors are 5xx HTML. */
 const isSentravaAnswer = (status, contentType) => status > 0 && (status < 500 || contentType.includes('application/json'))
 
-/** True when the public URL reaches SENTRAVA's webhook listener. */
+/** True when the public URL reaches SANTRA's webhook listener. */
 export async function tunnelAnswers(callback, { fetchImpl = fetch, timeoutMs = 10_000 } = {}) {
   const target = new URL(callback)
   if (target.protocol === 'https:' && /\.trycloudflare\.com$/i.test(target.hostname)) {
@@ -110,7 +110,7 @@ export function graphClient(env = process.env, fetchImpl = fetch) {
  * Tell Meta to deliver this phone number's WhatsApp messages to `callback`.
  * Uses WHATSAPP_ACCESS_TOKEN, WHATSAPP_PHONE_NUMBER_ID and WHATSAPP_VERIFY_TOKEN. With WHATSAPP_BUSINESS_ACCOUNT_ID set
  * it first makes sure the app is subscribed to that account's webhooks (overrides only apply while it is).
- * WHATSAPP_AUTO_WEBHOOK=off leaves the callback URL to the person running SENTRAVA.
+ * WHATSAPP_AUTO_WEBHOOK=off leaves the callback URL to the person running SANTRA.
  *
  * @returns {Promise<'updated' | 'disabled' | 'missing-config' | 'token-invalid' | 'failed' | 'cancelled'>}
  */
@@ -129,7 +129,7 @@ export async function pointMetaAt(callback, {
   const phoneId = env.WHATSAPP_PHONE_NUMBER_ID?.trim()
   const verifyToken = env.WHATSAPP_VERIFY_TOKEN?.trim()
   if (!env.WHATSAPP_ACCESS_TOKEN?.trim() || !phoneId || !verifyToken) {
-    log.warn('[meta] Add WHATSAPP_ACCESS_TOKEN, WHATSAPP_PHONE_NUMBER_ID and WHATSAPP_VERIFY_TOKEN to .env so SENTRAVA can give Meta this URL by itself.')
+    log.warn('[meta] Add WHATSAPP_ACCESS_TOKEN, WHATSAPP_PHONE_NUMBER_ID and WHATSAPP_VERIFY_TOKEN to .env so SANTRA can give Meta this URL by itself.')
     return 'missing-config'
   }
   const graph = graphClient(env, fetchImpl)

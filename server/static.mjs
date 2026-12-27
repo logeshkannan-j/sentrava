@@ -1,4 +1,4 @@
-// Serves the built web app (dist/) from the API server, so SENTRAVA can be hosted as a single web service.
+// Serves the built web app (dist/) from the API server, so SANTRA can be hosted as a single web service.
 // Text files go out pre-compressed when scripts/precompress.mjs wrote .br/.gz copies at build time. Nothing is
 // compressed while serving, so a small hosting instance stays responsive on the first visit after it wakes up.
 import { createReadStream, existsSync, statSync } from 'node:fs'

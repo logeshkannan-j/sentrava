@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { History, Plus, Trash2 } from 'lucide-react'
+import { ChevronDown, History, Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { AiChatPanel } from '../components/ai/AiChatPanel'
 import type { useAiChat } from '../components/ai/use-ai-chat'
@@ -9,13 +9,12 @@ import { Skeleton } from '../components/ui/states'
 import { useToast } from '../components/ui/toast'
 import { getAiStatus } from '../lib/api'
 import { useApp } from '../lib/app-context'
-import { useMediaQuery } from '../lib/hooks'
 import type { AiStatus, ConversationSummary } from '../lib/types'
 import { cn, formatRelative } from '../lib/utils'
 
 type Chat = ReturnType<typeof useAiChat>
 
-/** Does a language model set up by the administrator write the answers (rather than SENTRAVA's own rules)? */
+/** Does a language model set up by the administrator write the answers (rather than SANTRA's own rules)? */
 function usesModel(status?: AiStatus): boolean {
   return Boolean(status && (status.engine === 'model' || (status.engine === undefined && status.configured)))
 }
@@ -36,7 +35,7 @@ function ConversationList({ chat, onPick, onDelete }: { chat: Chat; onPick: (id:
       {chat.conversations.map((conversation) => {
         const active = conversation.id === chat.conversationId
         return (
-          <li key={conversation.id} className={cn('flex items-center gap-1 rounded-lg', active ? 'bg-info-soft' : 'hover:bg-surface-2')}>
+          <li key={conversation.id} className={cn('flex items-center gap-1 rounded-lg', active ? 'bg-surface-2 shadow-[inset_3px_0_0_var(--action)]' : 'hover:bg-surface-2')}>
             <button
               type="button"
               onClick={() => onPick(conversation.id)}
@@ -56,23 +55,29 @@ function ConversationList({ chat, onPick, onDelete }: { chat: Chat; onPick: (id:
   )
 }
 
-function AboutBiggie({ status }: { status?: AiStatus }) {
+/** How the answers are made, folded away at the foot of the conversation list. */
+function AboutBiggie({ status, className }: { status?: AiStatus; className?: string }) {
   const model = usesModel(status)
   const name = status?.label?.trim() || status?.model || 'a language model'
   const topics = status?.knowledgeTopics
   return (
-    <section aria-labelledby="about-biggie-title" className="surface shrink-0 p-4">
-      <h2 id="about-biggie-title" className="font-display text-sub font-semibold text-ink">How Biggie answers</h2>
-      <p className="mt-2 text-label leading-relaxed text-ink-2">
+    <details className={cn('group shrink-0', className)}>
+      <summary className="flex min-h-12 cursor-pointer list-none items-center gap-2.5 px-4 py-2.5 transition-colors hover:bg-surface-2 [&::-webkit-details-marker]:hidden">
+        <span className="min-w-0 flex-1 text-ui font-semibold text-ink">How Biggie answers</span>
+        <ChevronDown size={16} className="shrink-0 text-ink-3 transition-transform group-open:rotate-180" aria-hidden="true" />
+      </summary>
+      <div className="px-4 pb-4">
+      <p className="text-label leading-relaxed text-ink-2">
         {model
-          ? `Your question and this site’s figures go through SENTRAVA’s server to ${name}, which writes the answer. Your sign-in details are never shared.`
-          : 'Biggie answers from this site’s records and SENTRAVA’s safety knowledge, on SENTRAVA’s own server. Nothing is sent to an outside AI service.'}
+          ? `Your question and this site’s figures go through SANTRA’s server to ${name}, which writes the answer. Your sign-in details are never shared.`
+          : 'Biggie answers from this site’s records and SANTRA’s safety knowledge, on SANTRA’s own server. Nothing is sent to an outside AI service.'}
         {topics ? ` The safety knowledge covers ${topics} topics.` : ''}
       </p>
       <p className="mt-2 text-label leading-relaxed text-ink-2">
         Conversations are kept for your account and this project. Do not type passwords or personal details into the chat, and check on site before you act on a safety-critical answer.
       </p>
-    </section>
+      </div>
+    </details>
   )
 }
 
@@ -81,15 +86,12 @@ function AboutBiggie({ status }: { status?: AiStatus }) {
  * and a short note on how the answers are made.
  */
 export function BiggiePage({ chat }: { chat: Chat }) {
-  const { projectId, projects } = useApp()
+  const { projectId } = useApp()
   const toast = useToast()
   const [listOpen, setListOpen] = useState(false)
   const [pendingDelete, setPendingDelete] = useState<ConversationSummary | null>(null)
   const [deleting, setDeleting] = useState(false)
-  const phone = useMediaQuery('(max-width: 639px)')
   const statusQuery = useQuery({ queryKey: ['ai-status'], queryFn: ({ signal }) => getAiStatus(signal), staleTime: 5 * 60_000 })
-  const activeProject = projects.find((project) => project.id === projectId)
-  const scopeName = projectId === 'all' ? 'All your projects' : activeProject?.name ?? 'This project'
   const active = chat.conversations.find((conversation) => conversation.id === chat.conversationId)
 
   const startNew = () => {
@@ -124,7 +126,6 @@ export function BiggiePage({ chat }: { chat: Chat }) {
     <div className="flex h-[calc(100dvh-153px-env(safe-area-inset-bottom))] min-h-[26rem] flex-col lg:block lg:h-auto lg:min-h-0">
       <PageHeader
         title="Biggie"
-        description={phone ? undefined : 'Ask about this site’s permits, people, observations and reports. Biggie answers from the site’s records and shows what it checked.'}
         actions={(
           <>
             <Button variant="secondary" className="lg:hidden" icon={<History size={16} aria-hidden="true" />} onClick={() => setListOpen(true)}>Conversations</Button>
@@ -134,20 +135,19 @@ export function BiggiePage({ chat }: { chat: Chat }) {
       />
 
       <div className="mt-5 flex min-h-0 flex-1 flex-col gap-5 sm:mt-6 lg:grid lg:grid-cols-[300px_minmax(0,1fr)]">
-        <div className="hidden min-h-0 flex-col gap-5 lg:flex lg:h-[calc(100dvh-14rem)] lg:min-h-[560px]">
-          <section aria-labelledby="conversations-title" className="surface flex min-h-0 flex-1 flex-col overflow-hidden">
-            <h2 id="conversations-title" className="shrink-0 border-b border-line-soft px-4 py-3 font-display text-sub font-semibold text-ink">Conversations</h2>
-            <div className="muted-scroll min-h-0 flex-1 overflow-y-auto p-2">
-              <ConversationList chat={chat} onPick={pick} onDelete={askDelete} />
-            </div>
-          </section>
-          <AboutBiggie status={statusQuery.data} />
-        </div>
+        <section aria-labelledby="conversations-title" className="surface hidden min-h-0 flex-col overflow-hidden lg:flex lg:h-[calc(100dvh-14rem)] lg:min-h-[560px]">
+          <h2 id="conversations-title" className="shrink-0 border-b border-line-soft px-4 py-3 text-lead font-semibold leading-snug text-ink">Conversations</h2>
+          <div className="muted-scroll min-h-0 flex-1 overflow-y-auto p-2">
+            <ConversationList chat={chat} onPick={pick} onDelete={askDelete} />
+          </div>
+          <AboutBiggie status={statusQuery.data} className="border-t border-line-soft" />
+        </section>
 
-        <section aria-label="Conversation with Biggie" className="surface -mx-4 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-none border-x-0 sm:mx-0 sm:rounded-xl sm:border-x lg:h-[calc(100dvh-14rem)] lg:min-h-[560px]">
+        <section aria-label="Conversation with Biggie" className="surface -mx-4 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-none border-x-0 sm:mx-0 sm:rounded-2xl sm:border-x lg:h-[calc(100dvh-14rem)] lg:min-h-[560px]">
           <div className="flex shrink-0 flex-wrap items-baseline gap-x-3 gap-y-0.5 border-b border-line-soft px-4 py-3 sm:px-6">
-            <h2 className="min-w-0 max-w-full truncate font-display text-sub font-semibold text-ink">{active?.title ?? 'New conversation'}</h2>
-            <span className="text-meta text-ink-3">{scopeName}</span>
+            <h2 className="min-w-0 max-w-full truncate text-lead font-semibold leading-snug text-ink">{active?.title ?? 'New conversation'}</h2>
+            {/* The project is named in the side menu; only the all-projects view needs saying here. */}
+            {projectId === 'all' && <span className="text-meta text-ink-3">All your projects</span>}
           </div>
           <AiChatPanel chat={chat} autoFocus />
         </section>
@@ -162,6 +162,7 @@ export function BiggiePage({ chat }: { chat: Chat }) {
             <Button variant="secondary" className="mb-3 w-full" icon={<Plus size={16} aria-hidden="true" />} onClick={startNew}>New conversation</Button>
             <ConversationList chat={chat} onPick={pick} onDelete={askDelete} />
           </DialogBody>
+          <AboutBiggie status={statusQuery.data} className="border-t border-line-soft" />
         </DialogContent>
       </Dialog>
 

@@ -49,6 +49,9 @@ export interface ApiContext {
   canViewInductionDocs?: boolean
   canUploadInductionDocs?: boolean
   canReviewInductionDocs?: boolean
+  canViewDownloadDocs?: boolean
+  canUploadDownloadDocs?: boolean
+  canDeleteDownloadDocs?: boolean
   capabilities?: Partial<WorkforceCapabilities>
 }
 
@@ -415,16 +418,23 @@ export interface AiProposal {
 
 /** One thing Biggie looked at while working out an answer, in the order it happened. */
 export interface AiStep {
-  kind: 'records' | 'report' | 'guidance' | 'procedure' | 'checklist' | 'calculation'
+  kind: 'records' | 'report' | 'guidance' | 'procedure' | 'checklist' | 'calculation' | 'document'
   label: string
   detail?: string
 }
 
-/** Where a fact that is not a record came from: a procedure, a checklist, safety guidance or a report. */
+/** Where a fact that is not a record came from: a procedure, a checklist, safety guidance, a report or an uploaded document. */
 export interface AiReference {
-  kind: 'procedure' | 'checklist' | 'guidance' | 'report'
+  kind: 'procedure' | 'checklist' | 'guidance' | 'report' | 'document'
   title: string
   note?: string
+  /** For an uploaded Downloads document: open or download it directly from the answer. */
+  documentId?: string
+  /** For a built-in Downloads file: its public static URL. */
+  url?: string
+  fileName?: string
+  mimeType?: string
+  sectionId?: string
 }
 
 /** A question Biggie needs answered before it can go on. The options are offered as buttons. */
@@ -433,7 +443,7 @@ export interface AiAsk {
   options?: string[]
 }
 
-/** Which brain wrote an answer: SENTRAVA's own rules, or a language model the administrator set up. */
+/** Which brain wrote an answer: SANTRA's own rules, or a language model the administrator set up. */
 export type AiEngine = 'rules' | 'model'
 
 export interface MessageMeta {
@@ -731,6 +741,8 @@ export interface UpdateUserInput {
 // ---------- Sign-in options, password reset, site access codes ----------
 
 export interface AuthOptions {
+  /** The site's name for the sign-in page: the project when there is one project, otherwise the organization. */
+  siteName?: string
   email: { enabled: boolean }
   password: { minLength: number; rule: string }
   codeMinutes: number
@@ -903,6 +915,9 @@ export interface WorkforceCapabilities {
   canViewInductionDocs: boolean
   canUploadInductionDocs: boolean
   canReviewInductionDocs: boolean
+  canViewDownloadDocs: boolean
+  canUploadDownloadDocs: boolean
+  canDeleteDownloadDocs: boolean
 }
 
 export type StaffType = 'employee' | 'contractor'
@@ -1112,6 +1127,37 @@ export interface LegalDocumentInput {
 }
 
 export interface UploadFileInput {
+  fileName: string
+  dataBase64: string
+  label?: string
+}
+
+/** A document uploaded into one of the Downloads sections (permits, checklists, ...). */
+export interface DownloadDocument {
+  id: string
+  projectId: string
+  sectionId: string
+  title: string
+  description: string
+  fileName: string
+  mimeType: string
+  sizeBytes: number
+  uploadedBy: string
+  uploaderName: string
+  uploaderRole: string
+  createdAt: string
+}
+
+export interface DownloadDocumentsResponse {
+  documents: DownloadDocument[]
+  canUpload: boolean
+  canDelete: boolean
+}
+
+export interface DownloadUploadInput {
+  sectionId: string
+  title?: string
+  description?: string
   fileName: string
   dataBase64: string
   label?: string

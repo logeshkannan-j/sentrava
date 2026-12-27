@@ -1,9 +1,9 @@
-import { Copy, Download, Eye, FileText, Loader2, Trash2 } from 'lucide-react'
+import { Copy, Download, Loader2, Trash2 } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { downloadAttachment, isInlinePreviewable, openAttachmentTab, viewAttachment } from '../../lib/api'
 import type { AttachmentMeta } from '../../lib/types'
 import { cn, formatBytes, formatDateTime } from '../../lib/utils'
-import { Badge, Button } from '../ui/primitives'
+import { Button, SignMark } from '../ui/primitives'
 import { useToast } from '../ui/toast'
 
 export const formLabelClass = 'label'
@@ -19,6 +19,7 @@ export function useDebouncedValue<T>(value: T, delay = 250): T {
   return debounced
 }
 
+/** A filter that is on or off. Its count shows only when there is something behind it. */
 export function FilterChip({ active, onClick, children, count, title }: { active: boolean; onClick: () => void; children: ReactNode; count?: number; title?: string }) {
   return (
     <button
@@ -28,23 +29,26 @@ export function FilterChip({ active, onClick, children, count, title }: { active
       aria-pressed={active}
       className={cn(
         'inline-flex h-10 items-center gap-1.5 rounded-lg border px-3 text-label font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
-        active ? 'border-action bg-info-soft text-ink' : 'border-line-strong bg-surface text-ink-2 hover:bg-surface-3 hover:text-ink',
+        active ? 'border-action bg-info-soft text-ink' : 'border-line-control bg-surface text-ink-2 hover:bg-surface-2 hover:text-ink',
       )}
     >
       {children}
-      {count !== undefined && (
-        <span className={cn('rounded-sm px-1.5 py-0.5 text-meta tabular-nums', active ? 'bg-surface text-ink' : 'bg-surface-3 text-ink-3')}>{count}</span>
+      {count !== undefined && count > 0 && (
+        <span className={cn('tabular rounded-sm px-1.5 text-meta leading-5', active ? 'bg-surface text-ink' : 'bg-surface-3 text-ink-2')}>{count}</span>
       )}
     </button>
   )
 }
 
-/** Small labelled native select used across the workforce filter bars. */
+/**
+ * A native select. With its label on show it is a form field; with `hideLabel` it is a filter in a toolbar and
+ * takes the height of the buttons and the search box beside it.
+ */
 export function SelectField({ label, value, onChange, children, className, hideLabel }: { label: string; value: string; onChange: (value: string) => void; children: ReactNode; className?: string; hideLabel?: boolean }) {
   return (
     <label className={cn('block min-w-0', className)}>
       <span className={cn(formLabelClass, hideLabel && 'sr-only')}>{label}</span>
-      <select value={value} onChange={(event) => onChange(event.target.value)} className={cn(formInputClass, 'h-10 w-full cursor-pointer py-0')} aria-label={label}>
+      <select value={value} onChange={(event) => onChange(event.target.value)} className={cn(formInputClass, 'w-full cursor-pointer py-0', hideLabel ? 'h-10 min-h-0 text-ui font-semibold' : 'h-10')} aria-label={label}>
         {children}
       </select>
     </label>
@@ -76,7 +80,7 @@ export function TextField({ label, value, onChange, placeholder, type = 'text', 
         autoComplete={autoComplete}
         className={cn(formInputClass, 'h-10 w-full py-0')}
       />
-      {hint && <span className="mt-1 block text-meta leading-relaxed text-ink-3">{hint}</span>}
+      {hint && <span className="mt-1 block text-meta leading-snug text-ink-3">{hint}</span>}
     </label>
   )
 }
@@ -104,17 +108,21 @@ export function TextAreaField({ label, value, onChange, placeholder, rows = 3, m
         required={required}
         className={cn(formInputClass, 'w-full resize-y py-2 leading-relaxed')}
       />
-      {hint && <span className="mt-1 block text-meta leading-relaxed text-ink-3">{hint}</span>}
+      {hint && <span className="mt-1 block text-meta leading-snug text-ink-3">{hint}</span>}
     </label>
   )
 }
 
+/** What stopped a form from saving, drawn like the app's other alerts. */
 export function ErrorList({ issues }: { issues: string[] }) {
   if (!issues.length) return null
   return (
-    <ul className="mt-1.5 space-y-1 rounded-md bg-critical-soft px-3 py-2 text-label font-medium text-ink" role="alert">
-      {issues.map((issue) => <li key={issue}>{issue}</li>)}
-    </ul>
+    <div className="flex gap-2.5 rounded-xl bg-tile-critical px-3.5 py-3 text-ui leading-relaxed" role="alert">
+      <SignMark tone="critical" size={12} className="mt-[0.35rem]" />
+      <ul className="min-w-0 space-y-1 text-ink">
+        {issues.map((issue) => <li key={issue}>{issue}</li>)}
+      </ul>
+    </div>
   )
 }
 
@@ -182,7 +190,11 @@ function uploaderLabel(attachment: AttachmentMeta): string {
   return role ? `${value}, ${role}` : value
 }
 
-export function AttachmentRow({ attachment, busy, onDownload, onView, onCopy, onDelete, onDownloadLabel }: {
+/**
+ * A stored file on one line: its type, name and size, then View (when the browser can show it) and Download.
+ * Less common actions (copy, remove) are icon buttons with their names on hover and for screen readers.
+ */
+export function AttachmentRow({ attachment, busy, onDownload, onView, onCopy, onDelete, onDownloadLabel, className, showUploader = true }: {
   attachment: AttachmentMeta
   busy?: boolean
   onDownload: (attachment: AttachmentMeta) => void
@@ -190,39 +202,39 @@ export function AttachmentRow({ attachment, busy, onDownload, onView, onCopy, on
   onCopy?: (attachment: AttachmentMeta) => void
   onDelete?: (attachment: AttachmentMeta) => void
   onDownloadLabel?: string
+  className?: string
+  /** Say who uploaded it and when (leave out when the row around it already does). */
+  showUploader?: boolean
 }) {
   const previewable = isInlinePreviewable(attachment.mimeType)
+  const downloadLabel = `${onDownloadLabel ?? 'Download'} ${attachment.fileName}`
   return (
-    <div className="rounded-lg bg-surface-2 p-3">
-      <div className="flex items-start gap-2.5">
-        <span className="mt-0.5 shrink-0 text-ink-3" aria-hidden="true">
-          {busy ? <Loader2 size={18} className="animate-spin" /> : <FileText size={18} />}
-        </span>
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="break-all text-ui font-semibold leading-snug text-ink">{attachment.fileName}</span>
-            <Badge tone="neutral">{fileExtension(attachment.fileName)}</Badge>
-            <span className="tabular text-meta font-semibold text-ink-3">{formatBytes(attachment.sizeBytes)}</span>
-          </div>
-          {attachment.label && <div className="mt-0.5 text-label font-semibold text-ink-2">{attachment.label}</div>}
-          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-meta text-ink-3">
-            <span>Uploaded by <span className="font-semibold text-ink-2">{uploaderLabel(attachment)}</span></span>
-            <time dateTime={attachment.createdAt}>{formatDateTime(attachment.createdAt)}</time>
-          </div>
-          <div className="mt-2 flex flex-wrap items-center gap-2">
-            {previewable && (
-              <Button size="md" variant="secondary" disabled={busy} onClick={() => onView(attachment)} aria-label={`View ${attachment.fileName} in a new tab`} icon={<Eye size={14} />}>View</Button>
-            )}
-            <Button size="md" variant="secondary" disabled={busy} onClick={() => onDownload(attachment)} aria-label={`Download ${attachment.fileName}`} icon={<Download size={14} />}>{onDownloadLabel ?? 'Download'}</Button>
-            {onCopy && (
-              <Button size="md" variant="secondary" disabled={busy} onClick={() => onCopy(attachment)} aria-label={`Copy ${attachment.fileName} to another document`} icon={<Copy size={14} />}>Copy to another document</Button>
-            )}
-            {onDelete && (
-              <Button size="md" variant="danger" disabled={busy} onClick={() => onDelete(attachment)} aria-label={`Remove ${attachment.fileName}`} icon={<Trash2 size={14} />}>Remove</Button>
-            )}
-            {!previewable && <span className="text-meta text-ink-3">In-browser preview is not available for this file type.</span>}
-          </div>
+    <div className={cn('flex items-center gap-3 rounded-xl bg-surface-2 py-1.5 pl-3 pr-1.5', className)}>
+      <span className="grid h-6 min-w-10 shrink-0 place-items-center rounded-sm bg-surface-3 px-1.5 text-micro font-semibold text-ink-2" aria-hidden="true">
+        {busy ? <Loader2 size={14} className="animate-spin" /> : fileExtension(attachment.fileName)}
+      </span>
+      <div className="min-w-0 flex-1 py-0.5">
+        <div className="truncate text-label font-semibold text-ink" title={attachment.fileName}>{attachment.fileName}</div>
+        <div className="mt-0.5 flex flex-wrap gap-x-2 text-meta text-ink-3">
+          <span className="tabular">{formatBytes(attachment.sizeBytes)}</span>
+          {showUploader && <span>{uploaderLabel(attachment)}, <time dateTime={attachment.createdAt}>{formatDateTime(attachment.createdAt)}</time></span>}
         </div>
+      </div>
+      <div className="flex shrink-0 items-center gap-1">
+        {previewable && (
+          <Button size="sm" variant="secondary" className="max-lg:h-10" disabled={busy} onClick={() => onView(attachment)} aria-label={`View ${attachment.fileName} in a new tab`}>View</Button>
+        )}
+        {previewable ? (
+          <Button size="icon-sm" variant="ghost" className="max-lg:size-10" disabled={busy} onClick={() => onDownload(attachment)} aria-label={downloadLabel} title={downloadLabel} icon={<Download size={16} />} />
+        ) : (
+          <Button size="sm" variant="secondary" className="max-lg:h-10" disabled={busy} onClick={() => onDownload(attachment)} aria-label={downloadLabel} icon={<Download size={15} />}>{onDownloadLabel ?? 'Download'}</Button>
+        )}
+        {onCopy && (
+          <Button size="icon-sm" variant="ghost" className="max-lg:size-10" disabled={busy} onClick={() => onCopy(attachment)} aria-label={`Copy ${attachment.fileName} to another document`} title="Copy to another document" icon={<Copy size={16} />} />
+        )}
+        {onDelete && (
+          <Button size="icon-sm" variant="ghost" className="text-critical max-lg:size-10" disabled={busy} onClick={() => onDelete(attachment)} aria-label={`Remove ${attachment.fileName}`} title="Remove" icon={<Trash2 size={16} />} />
+        )}
       </div>
     </div>
   )

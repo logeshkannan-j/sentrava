@@ -239,7 +239,7 @@ export function pageTip(page: PageInfo, stats?: Stats | null): BiggieTip | null 
   return {
     ...base, mood: 'idle',
     text: 'Do you need help with anything on this page?',
-    actions: [ask('Explain this page', `Explain the ${page.label} page in SENTRAVA and how to use it.`), notNow],
+    actions: [ask('Explain this page', `Explain the ${page.label} page in SANTRA and how to use it.`), notNow],
   }
 }
 

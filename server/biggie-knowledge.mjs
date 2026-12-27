@@ -15,7 +15,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const source = JSON.parse(readFileSync(resolve(root, 'shared/safety-knowledge.json'), 'utf8'))
 
 export const SOURCE_COMPANY = 'Company permit checklist'
-export const SOURCE_SENTRAVA = 'SENTRAVA procedure'
+export const SOURCE_SENTRAVA = 'SANTRA procedure'
 export const SOURCE_GENERAL = 'General good practice'
 
 // ---------- Text ----------
@@ -105,7 +105,7 @@ function contentWords(text) {
 export const contentKeys = (text) => contentWords(text).map(termKey)
 
 /** Edit distance with transpositions, stopping early once it passes `max`. */
-function editDistance(a, b, max) {
+export function editDistance(a, b, max) {
   if (Math.abs(a.length - b.length) > max) return max + 1
   const rows = [Array.from({ length: b.length + 1 }, (_, index) => index)]
   for (let i = 1; i <= a.length; i += 1) {
@@ -145,6 +145,11 @@ export const knowledgeSources = source.sources
 export const knowledgeTopicCount = () => topics.length
 export const topicById = (id) => topicMap.get(id) ?? null
 export const allTopics = () => topics
+
+/** Compact list of every topic title, for grounding a model in what the safety knowledge base covers. */
+export function knowledgeOutline() {
+  return topics.map((topic) => topic.title).join(' · ')
+}
 
 // ---------- Permit checklists ----------
 
@@ -555,4 +560,43 @@ export function searchKnowledge(query, { kinds = null, limit = 5, prefer = {} } 
 export function bestTopic(query, { minScore = 4, prefer = {} } = {}) {
   const [top] = searchKnowledge(query, { kinds: ['guidance'], limit: 1, prefer })
   return top && top.score >= minScore && top.titleHits > 0 ? { ...top, topic: topicById(top.topicId) } : null
+}
+
+/**
+ * Model-facing results from the safety knowledge base, company permit checklists and (when asked for)
+ * register procedures. Each result keeps its source so the model can reason over it and cite it.
+ */
+export function guidanceForModel(query, { limit = 3, kinds = ['guidance', 'checklist'] } = {}) {
+  const hits = searchKnowledge(String(query ?? ''), { kinds, limit })
+  if (!hits.length) return { error: 'No guidance matches.' }
+  return {
+    results: hits.map((hit) => {
+      if (hit.kind === 'checklist') {
+        const checklist = checklistFor(hit.permitType)
+        return checklist
+          ? { kind: 'checklist', title: hit.title, checklist: checklist.form, source: SOURCE_COMPANY, hazards: checklist.hazards, ppe: checklist.ppe, required: checklist.items.filter((item) => item.mandatory).map((item) => item.text).slice(0, 10) }
+          : { title: hit.title }
+      }
+      if (hit.kind === 'procedure') {
+        const process = processFor(hit.register)
+        return process
+          ? {
+            kind: 'procedure', title: hit.title, source: SOURCE_SENTRAVA, purpose: process.purpose,
+            steps: process.steps.slice(0, 12).map((step) => ({
+              step: step.label, doneBy: step.who, needs: step.requires.length ? step.requires : undefined,
+              confirms: step.confirm.length ? step.confirm : undefined, separation: step.independent || undefined,
+            })),
+            note: process.note || undefined,
+          }
+          : { title: hit.title }
+      }
+      const topic = topicById(hit.topicId ?? hit.id)
+      if (!topic) return { title: hit.title }
+      return {
+        kind: 'guidance', title: topic.title, source: topic.source, summary: topic.summary, before: (topic.before ?? []).slice(0, 4), controls: (topic.controls ?? []).slice(0, 4),
+        stopWork: (topic.stopWork ?? []).slice(0, 4), ppe: topic.ppe ?? [], permit: topic.permitType || undefined, permitNote: topic.permitNote || undefined,
+        formula: topic.formula || undefined,
+      }
+    }),
+  }
 }

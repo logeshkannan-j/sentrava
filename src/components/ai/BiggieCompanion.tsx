@@ -237,7 +237,7 @@ function readSeen(): string[] {
 }
 
 /**
- * Biggie, SENTRAVA's site safety assistant, in the bottom corner of the screen. On large screens the robot
+ * Biggie, SANTRA's site safety assistant, in the bottom corner of the screen. On large screens the robot
  * stands there and turns to look wherever the person taps or clicks; on phones and tablets he is a small
  * button. Either one opens the chat.
  *

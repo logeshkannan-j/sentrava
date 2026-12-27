@@ -6,7 +6,7 @@
  * This is plain canvas drawing with no 3D library. The 3D scene (`biggie-scene.ts`) wraps these canvases as
  * textures; only the scene imports this file, so none of it is loaded until the 3D companion is.
  *
- * The face follows the SENTRAVA reference art: glowing blue neon ring eyes with a hot white core and a
+ * The face follows the SANTRA reference art: glowing blue neon ring eyes with a hot white core and a
  * glint, and a soft pink "D" smile. It is one calm face (Biggie has no moods): the eyes blink and look
  * where the body looks, and the mouth moves while he speaks. Authored on a 320 × 230 grid and scaled to
  * the canvas.
@@ -14,8 +14,8 @@
 import type { BiggiePalette } from './biggie-style'
 
 /**
- * Biggie's official colours, matched to the SENTRAVA reference artwork: a glossy yellow hard hat with the
- * black SENTRAVA mark, a pearl-white body with black joints and sleeves, a black visor with blue LED eyes,
+ * Biggie's official colours, matched to the SANTRA reference artwork: a glossy yellow hard hat with the
+ * black SANTRA mark, a pearl-white body with black joints and sleeves, a black visor with blue LED eyes,
  * a hi-vis yellow vest with reflective bands, white safety boots trimmed with yellow light, a yellow cape
  * and a black display platform ringed in yellow, under a soft studio light.
  */
@@ -400,12 +400,12 @@ export function makeFaceRig(minIntervalSeconds = 0.042): FaceRig {
   }
 }
 
-// ---------- Prints: the SENTRAVA mark on the hard hat, the vest, the tablet screen and the platform ----------
+// ---------- Prints: the SANTRA mark on the hard hat, the vest, the tablet screen and the platform ----------
 
-const MARK_URL = `${import.meta.env.BASE_URL}brand/sentrava-mark.png`
+const MARK_URL = `${import.meta.env.BASE_URL}brand/santra-mark.png`
 let markPromise: Promise<HTMLImageElement | null> | null = null
 
-/** The SENTRAVA mark (hard hat over an S ribbon), loaded once and shared. */
+/** The SANTRA mark (hard hat over an S ribbon), loaded once and shared. */
 function loadMark(): Promise<HTMLImageElement | null> {
   if (!markPromise) {
     markPromise = new Promise((resolve) => {
@@ -469,13 +469,13 @@ export interface BiggiePrints {
   tablet: HTMLCanvasElement
   /** The wordmark round the display platform, when the platform is shown. */
   platform: HTMLCanvasElement | null
-  /** Settles when the prints carry the SENTRAVA mark, or when it is clear they will have to do without. */
+  /** Settles when the prints carry the SANTRA mark, or when it is clear they will have to do without. */
   ready: Promise<void>
 }
 
 /**
  * Paint Biggie's prints. They are painted at once with a stand-in letter and painted again when the
- * SENTRAVA mark has loaded; `onRepaint` then tells the scene to send the canvases to the GPU again.
+ * SANTRA mark has loaded; `onRepaint` then tells the scene to send the canvases to the GPU again.
  * `ready` does not wait for a slow mark for ever, so Biggie is never held back by one picture.
  */
 export function paintPrints(withPlatform: boolean, onRepaint: () => void): BiggiePrints {
@@ -508,7 +508,7 @@ export function paintPrints(withPlatform: boolean, onRepaint: () => void): Biggi
   const hat = painted(512, 512, (ctx, image) => drawMark(ctx, image, 256, 256, 470, ink))
 
   // Hi-vis vest: yellow, two reflective bands, black binding round the V-neck and hem, a zip down the
-  // front, and the mark over the SENTRAVA wordmark on the left chest (the viewer's right).
+  // front, and the mark over the SANTRA wordmark on the left chest (the viewer's right).
   const vest = painted(VEST_TEX.width, VEST_TEX.height, (ctx, image) => {
     const { width, height, neckHalf, neckDepth } = VEST_TEX
     const cx = width / 2
@@ -548,7 +548,7 @@ export function paintPrints(withPlatform: boolean, onRepaint: () => void): Biggi
     ctx.roundRect(cx - 7, neckDepth + 2, 14, 24, 5)
     ctx.fill()
     drawMark(ctx, image, cx + 104, 88, 86, ink)
-    wordmark(ctx, 'SENTRAVA', cx + 104, 148, 26, ink, 150)
+    wordmark(ctx, 'SANTRA', cx + 104, 148, 26, ink, 150)
   })
 
   // The V-neck opening, as an alpha cut-out in the vest's texture space.
@@ -573,7 +573,7 @@ export function paintPrints(withPlatform: boolean, onRepaint: () => void): Biggi
     ctx.fillStyle = glow
     ctx.fillRect(0, 0, 384, 480)
     drawMark(ctx, image, 192, 178, 240, image ? null : yellow)
-    wordmark(ctx, 'SENTRAVA', 192, 362, 54, '#FFFFFF', 330)
+    wordmark(ctx, 'SANTRA', 192, 362, 54, '#FFFFFF', 330)
     wordmark(ctx, 'SAFETY  ·  LIVE', 192, 420, 24, 'rgba(255, 216, 130, 0.78)', 300)
   })
 

@@ -1,7 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import {
-  CalendarDays, Copy, Download, Eye, FileText, FolderLock, FolderOpen, HardDrive, Loader2, MoreHorizontal, Paperclip, Pencil, Plus, RefreshCw, Search, Trash2, Upload,
-} from 'lucide-react'
+import type { LegacyColumnDef } from '@tanstack/react-table/legacy'
+import { CalendarClock, CalendarX2, Loader2, Lock, Plus, ShieldCheck, Upload, X } from 'lucide-react'
 import { useMemo, useRef, useState, type FormEvent } from 'react'
 import { useApp } from '../lib/app-context'
 import {
@@ -10,28 +9,60 @@ import {
 } from '../lib/api'
 import type { AttachmentMeta, LegalDocument, LegalDocumentInput } from '../lib/types'
 import { cn, formatBytes, formatDate, formatDateTime, todayISO, type Tone } from '../lib/utils'
+import { DataTable } from '../components/ui/data-table'
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog'
-import { KpiCard } from '../components/ui/kpi-card'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '../components/ui/menu'
-import { Badge, Button, IconButton, PageHeader } from '../components/ui/primitives'
+import { KpiStrip, type KpiItem } from '../components/ui/kpi'
+import { DropdownMenuItem, DropdownMenuSeparator, MoreMenu } from '../components/ui/menu'
+import { Badge, Button, PageHeader, RefreshButton } from '../components/ui/primitives'
 import { EmptyState, ErrorState, InlineAlert, Skeleton } from '../components/ui/states'
 import { useToast } from '../components/ui/toast'
-import {
-  ErrorList, SelectField, TextAreaField, TextField, actorRoleLabel, formInputClass, formLabelClass, useAttachmentActions, useDebouncedValue,
-} from '../components/workforce/shared'
+import { ErrorList, TextAreaField, TextField, actorRoleLabel, formInputClass, formLabelClass, useAttachmentActions } from '../components/workforce/shared'
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
 const CATEGORIES = ['Statutory Licence', 'Labour Licence', 'Insurance Policy', 'Management System', 'Contract Agreement', 'Statutory Return', 'Safety Compliance', 'Other']
 const CONFIDENTIALITY = ['Public', 'Internal', 'Confidential', 'Restricted']
 const ALLOWED_EXTENSIONS = new Set(['pdf', 'png', 'jpg', 'jpeg', 'webp', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'txt', 'csv', 'zip'])
+/** Documents expiring within this many days need renewal soon (the server uses the same window). */
+const RENEWAL_DAYS = 60
+/** Figures, search and filters appear from this many documents: fewer can be read at a glance. */
+const TOOLS_FROM = 6
+
+type ExpiryState = 'none' | 'expired' | 'expiring' | 'valid'
+
+const EXPIRY_ORDER: ExpiryState[] = ['expired', 'expiring', 'valid', 'none']
+const EXPIRY_LABEL: Record<ExpiryState, string> = { expired: 'Expired', expiring: 'Expiring soon', valid: 'Valid', none: 'No expiry date' }
+
+function expiryState(doc: Pick<LegalDocument, 'expiryDate'>): ExpiryState {
+  if (!doc.expiryDate) return 'none'
+  if (doc.expiryDate < todayISO()) return 'expired'
+  return doc.expiryDate <= todayISO(RENEWAL_DAYS) ? 'expiring' : 'valid'
+}
 
 function expiryMeta(doc: Pick<LegalDocument, 'expiryDate'>): { tone: Tone; label: string } {
-  if (!doc.expiryDate) return { tone: 'neutral', label: 'No expiry date' }
-  const today = todayISO()
-  if (doc.expiryDate < today) return { tone: 'critical', label: `Expired ${formatDate(doc.expiryDate)}` }
-  const soon = todayISO(60)
-  if (doc.expiryDate <= soon) return { tone: 'warning', label: `Expiring ${formatDate(doc.expiryDate)}` }
+  const state = expiryState(doc)
+  if (state === 'none') return { tone: 'neutral', label: 'No expiry date' }
+  if (state === 'expired') return { tone: 'critical', label: `Expired ${formatDate(doc.expiryDate)}` }
+  if (state === 'expiring') return { tone: 'warning', label: `Expiring ${formatDate(doc.expiryDate)}` }
   return { tone: 'success', label: `Valid to ${formatDate(doc.expiryDate)}` }
+}
+
+/** Whole days from today to a YYYY-MM-DD date (negative when it has passed). */
+function daysFromToday(iso: string): number {
+  const today = new Date(`${todayISO()}T00:00:00`).getTime()
+  return Math.round((new Date(`${iso}T00:00:00`).getTime() - today) / 86_400_000)
+}
+
+function relativeDays(days: number): string {
+  if (days === 0) return 'today'
+  if (days === 1) return 'tomorrow'
+  if (days === -1) return 'yesterday'
+  return days > 0 ? `in ${days} days` : `${-days} days ago`
+}
+
+/** "in 4 days" or "12 days ago" for documents that need attention; nothing for the rest. */
+function expiryWhen(doc: Pick<LegalDocument, 'expiryDate'>): string {
+  const state = expiryState(doc)
+  return state === 'expiring' || state === 'expired' ? relativeDays(daysFromToday(doc.expiryDate)) : ''
 }
 
 /**
@@ -47,17 +78,29 @@ function personLabel(name: string | undefined, id: string | undefined, role?: st
 
 function fileTypeLabel(fileName: string): string {
   const index = fileName.lastIndexOf('.')
-  return index > 0 ? fileName.slice(index + 1).toUpperCase().slice(0, 5) : 'FILE'
+  return index > 0 ? fileName.slice(index + 1).toUpperCase().slice(0, 5) : 'File'
 }
 
-function confidentialityTone(value: string): Tone {
-  if (value === 'Restricted') return 'critical'
-  if (value === 'Confidential') return 'warning'
-  if (value === 'Public') return 'info'
-  return 'neutral'
+/** "PDF, 183.5 KB. Uploaded by Asha, 12 Dec 2026, 10:30" */
+function copyFacts(attachment: AttachmentMeta): string {
+  const uploader = personLabel(attachment.uploaderName, attachment.uploadedBy, attachment.uploaderRole)
+  return `${fileTypeLabel(attachment.fileName)}, ${formatBytes(attachment.sizeBytes)}. Uploaded ${uploader ? `by ${uploader}, ` : ''}${formatDateTime(attachment.createdAt)}`
 }
 
-// ---------- Store / edit legal document dialog ----------
+/** Confidential and restricted papers carry a lock; public and internal ones need no mark. */
+const isGuarded = (confidentiality: string) => confidentiality === 'Confidential' || confidentiality === 'Restricted'
+
+const filterClass = 'field h-10 min-h-0 w-auto min-w-0 flex-1 cursor-pointer py-0 text-ui max-sm:basis-[40%] sm:max-w-[13rem] sm:flex-none'
+const formSelectClass = cn(formInputClass, 'h-10 w-full cursor-pointer py-0 text-ui')
+const dangerItemClass = 'text-critical data-[highlighted]:bg-critical-soft data-[highlighted]:text-critical'
+/** One page of this list is short enough to show whole: the table grows with its rows and the page scrolls, not a box inside it. */
+const WHOLE_TABLE = '[&>.muted-scroll]:max-h-none'
+/** A list too short for search, filters or column choices: the table's tool row (its first block) is not drawn. */
+const BARE_TABLE = '[&>div:first-child:has(button[aria-label="Columns_and_rows"])]:hidden'
+/** Dialog buttons stay in view while a long form scrolls. */
+const stickyFooter = 'sticky bottom-0 bg-surface'
+
+// ---------- Add / edit document dialog ----------
 
 interface LegalFormState {
   title: string
@@ -85,9 +128,11 @@ function LegalFormDialog({ editing, knownCategories, onClose, onSaved }: {
   editing: LegalDocument | null
   knownCategories: string[]
   onClose: () => void
-  onSaved: (doc: LegalDocument, created: boolean) => void
+  /** `files` are the scanned copies picked while adding a document; the page uploads them. */
+  onSaved: (doc: LegalDocument, created: boolean, files: File[]) => void
 }) {
   const [form, setForm] = useState<LegalFormState>(() => formFromDocument(editing))
+  const [files, setFiles] = useState<File[]>([])
   const [issues, setIssues] = useState<string[]>([])
   const [saving, setSaving] = useState(false)
   const set = <K extends keyof LegalFormState>(key: K, value: LegalFormState[K]) => setForm((current) => ({ ...current, [key]: value }))
@@ -97,9 +142,8 @@ function LegalFormDialog({ editing, knownCategories, onClose, onSaved }: {
     event.preventDefault()
     if (saving) return
     const clientIssues: string[] = []
-    if (form.title.trim().length < 2) clientIssues.push('Document title is required (at least 2 characters).')
-    if (form.issueDate && form.expiryDate && form.expiryDate < form.issueDate) clientIssues.push('Expiry date cannot be before the issue date.')
-    if (form.title.trim().length > 200) clientIssues.push('Document title must be 200 characters or fewer.')
+    if (form.title.trim().length < 2) clientIssues.push('Enter the document’s title.')
+    if (form.issueDate && form.expiryDate && form.expiryDate < form.issueDate) clientIssues.push('The expiry date is before the issue date. Check both dates.')
     if (clientIssues.length) { setIssues(clientIssues); return }
     const payload: LegalDocumentInput = {
       title: form.title.trim(), documentNumber: form.documentNumber.trim(), category: form.category, party: form.party.trim(),
@@ -110,7 +154,7 @@ function LegalFormDialog({ editing, knownCategories, onClose, onSaved }: {
     setIssues([])
     try {
       const result = editing ? await updateLegalDocument(editing.id, payload) : await createLegalDocument(payload)
-      onSaved(result.document, !editing)
+      onSaved(result.document, !editing, files)
     } catch (error) {
       setIssues(error instanceof ApiError && error.details.length ? error.details : [(error as Error).message])
       setSaving(false)
@@ -122,46 +166,58 @@ function LegalFormDialog({ editing, knownCategories, onClose, onSaved }: {
       <DialogContent variant="wide">
         <form onSubmit={submit} noValidate>
           <DialogHeader>
-            <DialogTitle>{editing ? 'Edit legal document' : 'Store legal document'}</DialogTitle>
-            <DialogDescription>
-              {editing ? 'Update the register entry. Attached copies and their uploader history are kept as they are.' : 'Create the register entry with version, expiry and confidentiality. Attach scanned copies from the document card after saving.'}
-            </DialogDescription>
+            <DialogTitle>{editing ? 'Edit document' : 'Add document'}</DialogTitle>
           </DialogHeader>
           <DialogBody className="space-y-4">
-            <div className="grid gap-3 sm:grid-cols-2">
-              <TextField label="Document title" value={form.title} onChange={(value) => set('title', value)} placeholder="e.g. Factory Licence — Metro Rail Depot" required maxLength={200} className="sm:col-span-2" autoComplete="off" />
-              <TextField label="Document / licence number" value={form.documentNumber} onChange={(value) => set('documentNumber', value)} placeholder="e.g. FL/TN/2026/0412" maxLength={80} />
+            <div className="grid gap-x-3 gap-y-4 sm:grid-cols-2">
+              <TextField label="Document title" value={form.title} onChange={(value) => set('title', value)} required maxLength={200} className="sm:col-span-2" autoComplete="off" />
               <label className="block min-w-0">
                 <span className={formLabelClass}>Category</span>
-                <select value={form.category} onChange={(event) => set('category', event.target.value)} className={cn(formInputClass, 'h-10 w-full py-0 text-ui')} aria-label="Category">
+                <select value={form.category} onChange={(event) => set('category', event.target.value)} className={formSelectClass}>
                   {categories.map((category) => <option key={category} value={category}>{category}</option>)}
                 </select>
               </label>
-              <TextField label="Issuing authority / party" value={form.party} onChange={(value) => set('party', value)} placeholder="e.g. Directorate of Industrial Safety & Health" maxLength={160} className="sm:col-span-2" />
+              <TextField label="Document or licence number" value={form.documentNumber} onChange={(value) => set('documentNumber', value)} maxLength={80} autoComplete="off" />
+              <TextField label="Issued by" value={form.party} onChange={(value) => set('party', value)} maxLength={160} className="sm:col-span-2" />
               <TextField label="Issue date" value={form.issueDate} onChange={(value) => set('issueDate', value)} type="date" maxLength={10} />
-              <TextField label="Expiry date" value={form.expiryDate} onChange={(value) => set('expiryDate', value)} type="date" maxLength={10} hint="Leave blank if the document does not expire." />
+              <TextField label="Expiry date (if it expires)" value={form.expiryDate} onChange={(value) => set('expiryDate', value)} type="date" maxLength={10} />
               <label className="block min-w-0">
                 <span className={formLabelClass}>Confidentiality</span>
-                <select value={form.confidentiality} onChange={(event) => set('confidentiality', event.target.value)} className={cn(formInputClass, 'h-10 w-full py-0 text-ui')} aria-label="Confidentiality">
+                <select value={form.confidentiality} onChange={(event) => set('confidentiality', event.target.value)} className={formSelectClass}>
                   {CONFIDENTIALITY.map((level) => <option key={level} value={level}>{level}</option>)}
                 </select>
               </label>
-              <label className="block min-w-0">
-                <span className={formLabelClass}>Status</span>
-                <select value={form.status} onChange={(event) => set('status', event.target.value === 'Archived' ? 'Archived' : 'Active')} className={cn(formInputClass, 'h-10 w-full py-0 text-ui')} aria-label="Status">
-                  <option value="Active">Active, in force</option>
-                  <option value="Archived">Archived, replaced or historical</option>
-                </select>
-              </label>
-              <TextField label="Version" value={form.version} onChange={(value) => set('version', value)} placeholder="1.0" maxLength={24} />
-              <TextField label="Tags" value={form.tags} onChange={(value) => set('tags', value)} placeholder="comma, separated, keywords" maxLength={200} hint="Used by search." />
+              <TextField label="Version" value={form.version} onChange={(value) => set('version', value)} maxLength={24} />
+              {editing && (
+                <label className="block min-w-0">
+                  <span className={formLabelClass}>Status</span>
+                  <select value={form.status} onChange={(event) => set('status', event.target.value === 'Archived' ? 'Archived' : 'Active')} className={formSelectClass}>
+                    <option value="Active">Active</option>
+                    <option value="Archived">Archived (replaced or no longer in force)</option>
+                  </select>
+                </label>
+              )}
+              <TextField label="Tags" value={form.tags} onChange={(value) => set('tags', value)} maxLength={200} hint="Words to search by, with commas between them." className={editing ? undefined : 'sm:col-span-2'} />
             </div>
-            <TextAreaField label="Notes" value={form.notes} onChange={(value) => set('notes', value)} rows={2} maxLength={1000} placeholder="Renewal dates, original copy location or other remarks" />
+            <TextAreaField label="Notes" value={form.notes} onChange={(value) => set('notes', value)} rows={2} maxLength={1000} />
+            {!editing && (
+              <label className="block min-w-0">
+                <span className={formLabelClass}>Scanned copy</span>
+                <input
+                  type="file"
+                  multiple
+                  accept={UPLOAD_ACCEPT}
+                  onChange={(event) => setFiles(Array.from(event.target.files ?? []))}
+                  className="block w-full min-w-0 cursor-pointer text-label text-ink-2 file:mr-3 file:h-10 file:cursor-pointer file:rounded-lg file:border file:border-solid file:border-line-control file:bg-surface file:px-3.5 file:text-label file:font-semibold file:text-ink hover:file:bg-surface-2"
+                />
+                <span className="mt-1.5 block text-meta leading-snug text-ink-3">A PDF, photo or Office file, up to 10 MB each. You can also add copies later.</span>
+              </label>
+            )}
             <ErrorList issues={issues} />
           </DialogBody>
-          <DialogFooter>
+          <DialogFooter className={stickyFooter}>
             <Button variant="ghost" onClick={onClose} disabled={saving}>Cancel</Button>
-            <Button type="submit" variant="primary" loading={saving} icon={editing ? <Pencil size={13} /> : <Plus size={13} />}>{editing ? 'Save changes' : 'Store document'}</Button>
+            <Button type="submit" variant="primary" loading={saving}>{editing ? 'Save changes' : 'Add document'}</Button>
           </DialogFooter>
         </form>
       </DialogContent>
@@ -194,17 +250,10 @@ function CopyAttachmentDialog({ targetDoc, presetSource, projectId, onClose, onD
   const selectedSource = allSources.find((entry) => entry.attachment.id === (presetSource?.id ?? sourceId))
   const destinationId = targetDoc?.id ?? targetId
   const destinationOptions = useMemo(() => docs.filter((doc) => doc.id !== selectedSource?.doc.id), [docs, selectedSource])
-  const targetDocResolved = docs.find((doc) => doc.id === destinationId) ?? targetDoc
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
-    if (saving) return
-    const clientIssues: string[] = []
-    if (!selectedSource) clientIssues.push('Choose the stored copy you want to reuse.')
-    if (!destinationId) clientIssues.push('Choose the document that should receive the copy.')
-    else if (selectedSource && selectedSource.attachment.entityId === destinationId) clientIssues.push('That copy already belongs to the destination document. Pick a different document.')
-    if (label.trim().length > 120) clientIssues.push('Copy label must be 120 characters or fewer.')
-    if (clientIssues.length || !selectedSource) { setIssues(clientIssues); return }
+    if (saving || !selectedSource || !destinationId) return
     setSaving(true)
     setIssues([])
     try {
@@ -223,36 +272,33 @@ function CopyAttachmentDialog({ targetDoc, presetSource, projectId, onClose, onD
       <DialogContent variant="wide">
         <form onSubmit={submit} noValidate>
           <DialogHeader>
-            <DialogTitle>{targetDoc ? 'Copy from another document' : 'Copy to another document'}</DialogTitle>
+            <DialogTitle>{targetDoc ? 'Reuse a copy' : 'Copy to another document'}</DialogTitle>
             <DialogDescription>
               {targetDoc
-                ? `Reuse a stored copy from the vault inside “${targetDoc.title}”. The file bytes, filename and uploader history are copied; the original stays untouched.`
-                : `Copy “${presetSource?.fileName ?? 'this file'}” into another legal document in this project. The source document is not changed.`}
+                ? `Add a file that is already stored on another document to “${targetDoc.title}”.`
+                : <><span className="break-all font-semibold text-ink">{presetSource?.label || presetSource?.fileName}</span> stays on this document as well.</>}
             </DialogDescription>
           </DialogHeader>
           <DialogBody className="space-y-4">
             {allDocsQuery.isError && !allDocsQuery.data ? (
               <ErrorState message={(allDocsQuery.error as Error).message} onRetry={() => { void allDocsQuery.refetch() }} compact />
             ) : loading ? (
-              <div className="space-y-2"><Skeleton className="h-14 w-full" /><Skeleton className="h-14 w-full" /><Skeleton className="h-10 w-40" /></div>
+              <div className="space-y-2"><Skeleton className="h-14 w-full" /><Skeleton className="h-14 w-full" /></div>
             ) : targetDoc ? (
               sourceOptions.length === 0 ? (
-                <InlineAlert tone="info" title="No copies to reuse yet">Other documents in this project do not have any attached copies. Upload a copy from a document card first, or use “Attach copies” on this document.</InlineAlert>
+                <InlineAlert tone="info">No other document has a copy to reuse yet.</InlineAlert>
               ) : (
                 <fieldset>
-                  <legend className={formLabelClass}>Stored copy to reuse</legend>
+                  <legend className={formLabelClass}>Copy to reuse</legend>
                   <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
                     {sourceOptions.map(({ attachment, doc }) => {
                       const checked = sourceId === attachment.id
                       return (
-                        <label key={attachment.id} className={cn('flex cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2.5 transition-colors', checked ? 'border-action bg-info-soft' : 'border-line-strong hover:bg-surface-2')}>
+                        <label key={attachment.id} className={cn('flex cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2.5 transition-colors', checked ? 'border-action bg-info-soft' : 'border-line-control hover:bg-surface-2')}>
                           <input type="radio" name="copy-source" value={attachment.id} checked={checked} onChange={() => setSourceId(attachment.id)} className="mt-1 size-4 accent-[var(--action)]" />
                           <span className="min-w-0 flex-1">
-                            <span className="block break-all text-ui font-semibold leading-snug text-ink">{attachment.fileName}</span>
-                            <span className="mt-0.5 block text-label font-semibold text-ink-2">{doc.title}</span>
-                            <span className="mt-0.5 block text-meta text-ink-3">
-                              {attachment.label ? `${attachment.label}, ` : ''}{formatBytes(attachment.sizeBytes)}, uploaded {personLabel(attachment.uploaderName, attachment.uploadedBy, attachment.uploaderRole) ? `by ${personLabel(attachment.uploaderName, attachment.uploadedBy, attachment.uploaderRole)} on ` : ''}{formatDateTime(attachment.createdAt)}
-                            </span>
+                            <span className="block break-all text-ui font-semibold leading-snug text-ink">{attachment.label || attachment.fileName}</span>
+                            <span className="mt-0.5 block text-label text-ink-2">On {doc.title}</span>
                           </span>
                         </label>
                       )
@@ -260,41 +306,24 @@ function CopyAttachmentDialog({ targetDoc, presetSource, projectId, onClose, onD
                   </div>
                 </fieldset>
               )
+            ) : destinationOptions.length === 0 ? (
+              <InlineAlert tone="info">Add another document first: a copy can only go to a different document.</InlineAlert>
             ) : (
-              <>
-                {(presetSource || selectedSource) && (
-                  <div className="rounded-md bg-surface-2 px-3 py-2.5">
-                    <div className="text-meta font-semibold text-ink-3">Copy being reused</div>
-                    <div className="mt-0.5 break-all text-ui font-semibold text-ink">{selectedSource?.attachment.fileName}</div>
-                    <div className="mt-0.5 text-label text-ink-2">From: {selectedSource?.doc.title ?? 'current document'}</div>
-                    {selectedSource && <div className="mt-0.5 text-meta text-ink-3">{formatBytes(selectedSource.attachment.sizeBytes)}, uploaded {personLabel(selectedSource.attachment.uploaderName, selectedSource.attachment.uploadedBy, selectedSource.attachment.uploaderRole) ? `by ${personLabel(selectedSource.attachment.uploaderName, selectedSource.attachment.uploadedBy, selectedSource.attachment.uploaderRole)} on ` : ''}{formatDateTime(selectedSource.attachment.createdAt)}</div>}
-                  </div>
-                )}
-                {destinationOptions.length === 0 ? (
-                  <InlineAlert tone="info" title="No other legal document available">Store another legal document first. A copy can only be attached to a different document.</InlineAlert>
-                ) : (
-                  <label className="block min-w-0">
-                    <span className={formLabelClass}>Destination document<span className="ml-0.5 text-critical">*</span></span>
-                    <select value={targetId} onChange={(event) => setTargetId(event.target.value)} className={cn(formInputClass, 'h-10 w-full py-0 text-ui')} aria-label="Destination document">
-                      <option value="">Select destination document…</option>
-                      {destinationOptions.map((doc) => <option key={doc.id} value={doc.id}>{doc.title}{doc.documentNumber ? `, ${doc.documentNumber}` : ''}</option>)}
-                    </select>
-                  </label>
-                )}
-              </>
+              <label className="block min-w-0">
+                <span className={formLabelClass}>Copy to</span>
+                <select value={targetId} onChange={(event) => setTargetId(event.target.value)} className={formSelectClass}>
+                  <option value="">Choose a document</option>
+                  {destinationOptions.map((doc) => <option key={doc.id} value={doc.id}>{doc.title}{doc.documentNumber ? `, ${doc.documentNumber}` : ''}</option>)}
+                </select>
+              </label>
             )}
 
-            {targetDocResolved && selectedSource && (
-              <>
-                <TextField label="Copy label (optional)" value={label} onChange={setLabel} placeholder="e.g. Cross-reference copy for site display" maxLength={120} hint="Shown on the attached copy. Leave blank to label it as a copy of the original." />
-                <p className="text-meta leading-relaxed text-ink-3">The copy will be attached to <span className="font-semibold text-ink-2">{targetDocResolved.title}</span> with your name and the current time as the uploader stamp. The original attachment stays on its document.</p>
-              </>
-            )}
+            {selectedSource && destinationId && <TextField label="Name for the copy (optional)" value={label} onChange={setLabel} maxLength={120} />}
             <ErrorList issues={issues} />
           </DialogBody>
-          <DialogFooter>
+          <DialogFooter className={stickyFooter}>
             <Button variant="ghost" onClick={onClose} disabled={saving}>Cancel</Button>
-            <Button type="submit" variant="primary" loading={saving} disabled={loading || !selectedSource || !destinationId || selectedSource.attachment.entityId === destinationId} icon={<Copy size={13} />}>Attach copy</Button>
+            <Button type="submit" variant="primary" loading={saving} disabled={loading || !selectedSource || !destinationId || selectedSource.attachment.entityId === destinationId}>Attach copy</Button>
           </DialogFooter>
         </form>
       </DialogContent>
@@ -304,10 +333,7 @@ function CopyAttachmentDialog({ targetDoc, presetSource, projectId, onClose, onD
 
 // ---------- One attached copy ----------
 
-/**
- * An attached copy: View and Download up front; copying and removing sit in the “…” menu so a removal is
- * never one stray tap away (removing still asks for confirmation).
- */
+/** An attached copy: one button to open it, everything else in the menu so a removal is never one stray tap away. */
 function VaultCopyRow({ attachment, busy, onView, onDownload, onCopy, onRemove }: {
   attachment: AttachmentMeta
   busy: boolean
@@ -317,57 +343,42 @@ function VaultCopyRow({ attachment, busy, onView, onDownload, onCopy, onRemove }
   onRemove?: (attachment: AttachmentMeta) => void
 }) {
   const previewable = isInlinePreviewable(attachment.mimeType)
-  const uploader = personLabel(attachment.uploaderName, attachment.uploadedBy, attachment.uploaderRole)
+  const name = attachment.label || attachment.fileName
   return (
-    <div className="border-t border-line-soft py-3 first:border-t-0 first:pt-0 last:pb-0">
-      <div className="flex items-start gap-2.5">
-        <span className="mt-0.5 shrink-0 text-ink-3" aria-hidden="true">
-          {busy ? <Loader2 size={18} className="animate-spin" /> : <FileText size={18} />}
-        </span>
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="min-w-0 break-all text-ui font-semibold leading-snug text-ink">{attachment.label || attachment.fileName}</span>
-            <Badge tone="neutral">{fileTypeLabel(attachment.fileName)}</Badge>
-            <span className="tabular text-meta font-semibold text-ink-3">{formatBytes(attachment.sizeBytes)}</span>
-          </div>
-          {attachment.label && <div className="mt-0.5 break-all text-meta text-ink-3">{attachment.fileName}</div>}
-          <div className="mt-1 text-meta text-ink-3">
-            Uploaded {uploader && <>by <span className="font-semibold text-ink-2">{uploader}</span>, </>}<time dateTime={attachment.createdAt}>{formatDateTime(attachment.createdAt)}</time>
-          </div>
-          <div className="mt-2 flex flex-wrap items-center gap-2">
-            {previewable && (
-              <Button variant="secondary" disabled={busy} onClick={() => onView(attachment)} aria-label={`View ${attachment.fileName} in a new tab`} icon={<Eye size={14} />}>View</Button>
-            )}
-            <Button variant="secondary" disabled={busy} onClick={() => onDownload(attachment)} aria-label={`Download ${attachment.fileName}`} icon={<Download size={14} />}>Download</Button>
-          </div>
-        </div>
-        {(onCopy || onRemove) && (
-          <DropdownMenu modal={false}>
-            <DropdownMenuTrigger asChild>
-              <IconButton label={`More actions for ${attachment.fileName}`} className="-mr-1 -mt-1" disabled={busy}><MoreHorizontal size={16} /></IconButton>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent>
-              {onCopy && <DropdownMenuItem onSelect={() => onCopy(attachment)}><Copy size={14} />Copy to another document</DropdownMenuItem>}
-              {onCopy && onRemove && <DropdownMenuSeparator />}
-              {onRemove && <DropdownMenuItem onSelect={() => onRemove(attachment)} className="text-critical data-[highlighted]:bg-critical-soft data-[highlighted]:text-critical"><Trash2 size={14} />Remove this copy…</DropdownMenuItem>}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        )}
+    <li className="flex items-start gap-1.5 py-2.5">
+      <div className="min-w-0 flex-1 pr-1.5">
+        <div className="break-all text-ui font-semibold leading-snug text-ink">{name}</div>
+        <div className="mt-0.5 break-words text-meta leading-snug text-ink-3">{attachment.label ? `${attachment.fileName}, ` : ''}{copyFacts(attachment)}</div>
       </div>
-    </div>
+      <Button variant="secondary" size="sm" className="h-10" loading={busy} onClick={() => (previewable ? onView(attachment) : onDownload(attachment))} aria-label={`${previewable ? 'View' : 'Download'} ${name}`}>
+        {previewable ? 'View' : 'Download'}
+      </Button>
+      {(previewable || onCopy || onRemove) && (
+        <MoreMenu label={`More actions for ${name}`}>
+          {previewable && <DropdownMenuItem onSelect={() => onDownload(attachment)}>Download</DropdownMenuItem>}
+          {onCopy && <DropdownMenuItem onSelect={() => onCopy(attachment)}>Copy to another document</DropdownMenuItem>}
+          {onRemove && (previewable || onCopy) && <DropdownMenuSeparator />}
+          {onRemove && <DropdownMenuItem onSelect={() => onRemove(attachment)} className={dangerItemClass}>Remove this copy</DropdownMenuItem>}
+        </MoreMenu>
+      )}
+    </li>
   )
 }
 
-// ---------- Document card ----------
+// ---------- Details sheet ----------
 
-function LegalDocumentCard({ doc, storedBy, canManage, canDelete, canRecord, uploading, onEdit, onDelete, onPickFiles, onCopyFrom, onCopyTo, onView, onDownload, onRemoveAttachment, busyAttachmentId }: {
+function DocumentSheet({ doc, storedBy, canManage, canDelete, canRecord, canReuse, uploading, busyAttachmentId, onClose, onEdit, onDelete, onPickFiles, onCopyFrom, onCopyTo, onView, onDownload, onRemoveAttachment }: {
   doc: LegalDocument
   /** Who stored the document, already turned into a name or role (empty when unknown). */
   storedBy: string
   canManage: boolean
   canDelete: boolean
   canRecord: boolean
-  uploading: boolean
+  /** Another document has a copy that could be reused here. */
+  canReuse: boolean
+  uploading: { fileName: string; index: number; total: number } | null
+  busyAttachmentId: string | null
+  onClose: () => void
   onEdit: () => void
   onDelete: () => void
   onPickFiles: () => void
@@ -376,111 +387,122 @@ function LegalDocumentCard({ doc, storedBy, canManage, canDelete, canRecord, upl
   onView: (attachment: AttachmentMeta) => void
   onDownload: (attachment: AttachmentMeta) => void
   onRemoveAttachment: (attachment: AttachmentMeta) => void
-  busyAttachmentId: string | null
 }) {
   const expiry = expiryMeta(doc)
+  const when = expiryWhen(doc)
   const tags = doc.tags.split(',').map((tag) => tag.trim()).filter(Boolean)
+  const busyUploading = Boolean(uploading)
+  const projectHint = !canRecord ? 'Choose one project first' : undefined
   return (
-    <article className="surface flex flex-col p-4 sm:p-5" aria-label={doc.title}>
-      <div className="flex items-start gap-3">
-        <span className="mt-1 shrink-0 text-ink-3" aria-hidden="true">
-          {doc.status === 'Archived' ? <FolderLock size={20} /> : <FolderOpen size={20} />}
-        </span>
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Badge tone="violet">{doc.category}</Badge>
-            <Badge tone={doc.status === 'Active' ? 'success' : 'neutral'} dot>{doc.status}</Badge>
+    <Dialog open onOpenChange={(open) => { if (!open) onClose() }}>
+      <DialogContent variant="sheet" className="flex flex-col">
+        <DialogHeader>
+          <DialogTitle className="text-title sm:text-h3">{doc.title}</DialogTitle>
+          <DialogDescription>
+            {doc.category}{doc.documentNumber ? <>, <span className="tabular">{doc.documentNumber}</span></> : null}, version {doc.version}
+          </DialogDescription>
+          <div className="mt-1 flex flex-wrap items-center gap-1.5">
             <Badge tone={expiry.tone}>{expiry.label}</Badge>
-            <Badge tone={confidentialityTone(doc.confidentiality)}>{doc.confidentiality}</Badge>
+            {when && <span className="text-label font-semibold text-ink-2">{when}</span>}
+            {doc.status === 'Archived' && <Badge tone="neutral">Archived</Badge>}
+            {isGuarded(doc.confidentiality) && <Badge tone="neutral" icon={<Lock size={12} />}>{doc.confidentiality}</Badge>}
           </div>
-          <h3 className="mt-2 font-display text-sub font-semibold leading-snug text-ink">{doc.title}</h3>
-          <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-label text-ink-3">
-            {doc.documentNumber && <span className="rounded-sm bg-surface-3 px-1.5 py-0.5 font-mono text-meta font-semibold text-ink-2">{doc.documentNumber}</span>}
-            <span>Version {doc.version}</span>
-          </div>
-        </div>
-      </div>
+        </DialogHeader>
+        <DialogBody className="flex-1 space-y-5">
+          <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-label">
+            {doc.party && (
+              <div className="col-span-2">
+                <dt className="text-ink-3">Issued by</dt>
+                <dd className="mt-0.5 font-semibold text-ink">{doc.party}</dd>
+              </div>
+            )}
+            {doc.issueDate && (
+              <div>
+                <dt className="text-ink-3">Issued</dt>
+                <dd className="mt-0.5 font-semibold text-ink">{formatDate(doc.issueDate)}</dd>
+              </div>
+            )}
+            {!isGuarded(doc.confidentiality) && (
+              <div>
+                <dt className="text-ink-3">Confidentiality</dt>
+                <dd className="mt-0.5 font-semibold text-ink">{doc.confidentiality}</dd>
+              </div>
+            )}
+            <div className="col-span-2">
+              <dt className="text-ink-3">Stored</dt>
+              <dd className="mt-0.5 font-semibold text-ink">{storedBy ? `${storedBy}, ` : ''}{formatDateTime(doc.createdAt)}{doc.updatedAt !== doc.createdAt ? `. Updated ${formatDateTime(doc.updatedAt)}` : ''}</dd>
+            </div>
+          </dl>
 
-      <dl className="mt-4 grid grid-cols-2 gap-x-3 gap-y-3 border-t border-line-soft pt-4 text-label sm:grid-cols-4">
-        <div>
-          <dt className="font-semibold text-ink-3">Issued</dt>
-          <dd className="mt-0.5 font-semibold text-ink">{doc.issueDate ? formatDate(doc.issueDate) : '—'}</dd>
-        </div>
-        <div>
-          <dt className="font-semibold text-ink-3">Expiry</dt>
-          <dd className="mt-0.5 font-semibold text-ink">{doc.expiryDate ? formatDate(doc.expiryDate) : 'No expiry'}</dd>
-        </div>
-        <div className="col-span-2">
-          <dt className="font-semibold text-ink-3">Issuing authority or party</dt>
-          <dd className="mt-0.5 font-semibold text-ink">{doc.party || '—'}</dd>
-        </div>
-        <div className="col-span-2 sm:col-span-4">
-          <dt className="font-semibold text-ink-3">Stored</dt>
-          <dd className="mt-0.5 font-semibold text-ink">{storedBy ? `${storedBy}, ` : ''}{formatDateTime(doc.createdAt)}{doc.updatedAt !== doc.createdAt ? `. Updated ${formatDateTime(doc.updatedAt)}` : ''}</dd>
-        </div>
-      </dl>
-
-      {tags.length > 0 && (
-        <div className="mt-2.5 flex flex-wrap gap-1.5">
-          {tags.map((tag) => <span key={tag} className="rounded-sm bg-surface-3 px-2 py-1 text-meta font-semibold text-ink-2">#{tag}</span>)}
-        </div>
-      )}
-      {doc.notes && <p className="mt-3 max-w-[70ch] text-ui leading-relaxed text-ink-2">{doc.notes}</p>}
-
-      <div className="mt-4 border-t border-line-soft pt-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h4 className="flex items-center gap-1.5 font-display text-sub font-semibold text-ink"><Paperclip size={16} className="text-ink-3" /> Attached copies ({doc.attachments.length})</h4>
-          {canManage && (
-            <div className="flex flex-wrap items-center gap-2">
-              <Button variant="secondary" size="md" icon={<Upload size={14} />} loading={uploading} disabled={!canRecord || uploading} title={!canRecord ? 'Select a specific project to attach copies' : undefined} onClick={onPickFiles}>Attach copies</Button>
-              <Button variant="secondary" size="md" icon={<Copy size={14} />} disabled={!canRecord || uploading} title={!canRecord ? 'Select a specific project to reuse a copy' : undefined} onClick={onCopyFrom}>Reuse a copy</Button>
+          {(tags.length > 0 || doc.notes) && (
+            <div className="space-y-2.5">
+              {tags.length > 0 && (
+                <ul className="flex flex-wrap gap-1.5" aria-label="Tags">
+                  {tags.map((tag) => <li key={tag} className="rounded-sm bg-surface-3 px-2 py-1 text-meta font-semibold text-ink-2">{tag}</li>)}
+                </ul>
+              )}
+              {doc.notes && <p className="whitespace-pre-wrap break-words text-ui leading-relaxed text-ink-2">{doc.notes}</p>}
             </div>
           )}
-        </div>
-        {doc.attachments.length === 0 ? (
-          <p className="mt-2 max-w-[70ch] text-ui leading-relaxed text-ink-2">
-            No scanned copy yet.{canManage ? ' Use “Attach copies” to upload a PDF or photo (up to 10 MB each), or “Reuse a copy” to take one from another document.' : ''}
-          </p>
-        ) : (
-          <div className="mt-3">
-            {doc.attachments.map((attachment) => (
-              <VaultCopyRow
-                key={attachment.id}
-                attachment={attachment}
-                busy={busyAttachmentId === attachment.id}
-                onView={onView}
-                onDownload={onDownload}
-                onCopy={canManage && canRecord && !uploading ? onCopyTo : undefined}
-                onRemove={canManage && canRecord && !uploading ? onRemoveAttachment : undefined}
-              />
-            ))}
-          </div>
-        )}
-      </div>
 
-      {canManage && (
-        <div className="mt-4 flex flex-wrap items-center justify-end gap-2 border-t border-line-soft pt-3">
-          <Button variant="ghost" size="md" icon={<Pencil size={14} />} disabled={!canRecord} title={!canRecord ? 'Select a specific project to edit documents' : undefined} onClick={onEdit}>Edit details</Button>
-          {canDelete && (
-            <DropdownMenu modal={false}>
-              <DropdownMenuTrigger asChild>
-                <IconButton label={`More actions for ${doc.title}`} disabled={!canRecord}><MoreHorizontal size={16} /></IconButton>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent>
-                <DropdownMenuItem onSelect={onDelete} className="text-critical data-[highlighted]:bg-critical-soft data-[highlighted]:text-critical"><Trash2 size={14} />Delete document…</DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
-        </div>
-      )}
-    </article>
+          <section className="border-t border-line-soft pt-4" aria-labelledby="legal-copies-title">
+            <div className="flex min-h-10 flex-wrap items-center justify-between gap-2">
+              <h3 id="legal-copies-title" className="text-body font-semibold text-ink">
+                Copies{doc.attachments.length > 0 && <span className="tabular ml-2 font-medium text-ink-3">{doc.attachments.length}</span>}
+              </h3>
+              {canManage && (
+                <div className="flex items-center gap-1">
+                  <Button variant="secondary" size="sm" className="h-10" icon={<Upload size={14} />} loading={busyUploading} disabled={!canRecord} title={projectHint} onClick={onPickFiles}>Attach copies</Button>
+                  {canReuse && canRecord && !busyUploading && (
+                    <MoreMenu label="More ways to add a copy">
+                      <DropdownMenuItem onSelect={onCopyFrom}>Reuse a copy from another document</DropdownMenuItem>
+                    </MoreMenu>
+                  )}
+                </div>
+              )}
+            </div>
+            {uploading && (
+              <p className="mt-2 flex items-center gap-2 text-label text-ink-2" role="status" aria-live="polite">
+                <Loader2 size={15} className="shrink-0 animate-spin text-ink-3" aria-hidden="true" />
+                <span className="min-w-0 truncate">Uploading {uploading.index} of {uploading.total}: {uploading.fileName}</span>
+              </p>
+            )}
+            {doc.attachments.length === 0 ? (
+              !uploading && <p className="mt-1 text-ui text-ink-2">No copies yet.</p>
+            ) : (
+              <ul className="mt-1 divide-y divide-line-soft">
+                {doc.attachments.map((attachment) => (
+                  <VaultCopyRow
+                    key={attachment.id}
+                    attachment={attachment}
+                    busy={busyAttachmentId === attachment.id}
+                    onView={onView}
+                    onDownload={onDownload}
+                    onCopy={canManage && canRecord && !busyUploading ? onCopyTo : undefined}
+                    onRemove={canManage && canRecord && !busyUploading ? onRemoveAttachment : undefined}
+                  />
+                ))}
+              </ul>
+            )}
+          </section>
+        </DialogBody>
+        {canManage && (
+          <DialogFooter className={cn(stickyFooter, 'justify-between')}>
+            {canDelete ? (
+              <Button variant="ghost" className="text-critical hover:bg-critical-soft hover:text-critical" disabled={!canRecord} title={projectHint} onClick={onDelete}>Delete</Button>
+            ) : <span />}
+            <Button variant="secondary" disabled={!canRecord} title={projectHint} onClick={onEdit}>Edit</Button>
+          </DialogFooter>
+        )}
+      </DialogContent>
+    </Dialog>
   )
 }
 
 // ---------- Page ----------
 
 export function LegalDocumentsPage() {
-  const { context, projectId, projects, setProjectId, navigate } = useApp()
+  const { context, projectId } = useApp()
   const queryClient = useQueryClient()
   const toast = useToast()
   const canView = Boolean(context?.canViewLegalDocs)
@@ -492,10 +514,10 @@ export function LegalDocumentsPage() {
   const [search, setSearch] = useState('')
   const [category, setCategory] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
-  const [expiryFilter, setExpiryFilter] = useState('')
-  const [sort, setSort] = useState('newest')
+  const [expiryFilter, setExpiryFilter] = useState<ExpiryState | ''>('')
   const [year, setYear] = useState('')
   const [month, setMonth] = useState('')
+  const [openId, setOpenId] = useState<string | null>(null)
   const [formDialog, setFormDialog] = useState<{ editing: LegalDocument | null } | null>(null)
   const [deleting, setDeleting] = useState<LegalDocument | null>(null)
   const [deleteBusy, setDeleteBusy] = useState(false)
@@ -505,42 +527,114 @@ export function LegalDocumentsPage() {
   const [uploading, setUploading] = useState<{ docId: string; fileName: string; index: number; total: number } | null>(null)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const uploadTargetRef = useRef<LegalDocument | null>(null)
-  const debouncedSearch = useDebouncedValue(search.trim(), 250)
   const { busyId: busyAttachmentId, download, view } = useAttachmentActions()
 
-  const currentYear = new Date().getFullYear()
-  const yearOptions = useMemo(() => [currentYear, currentYear - 1, currentYear - 2, currentYear - 3].map(String), [currentYear])
-
+  // Every document in the project in one request (shared with the copy dialog); search and filters work on this list.
   const docsQuery = useQuery({
-    queryKey: ['legal-documents', projectId, debouncedSearch, category, statusFilter, expiryFilter, sort, year, month],
-    queryFn: ({ signal }) => getLegalDocuments({
-      q: debouncedSearch || undefined,
-      category: category || undefined,
-      status: statusFilter || undefined,
-      expiry: expiryFilter || undefined,
-      sort,
-      year: year || undefined,
-      month: month || undefined,
-    }, signal),
+    queryKey: ['legal-documents', projectId, 'all-copies'],
+    queryFn: ({ signal }) => getLegalDocuments({ sort: 'newest' }, signal),
     enabled: canView,
-    placeholderData: (previous) => previous,
   })
-
   const documents = useMemo(() => docsQuery.data?.documents ?? [], [docsQuery.data])
-  const summary = docsQuery.data?.summary ?? { total: 0, active: 0, archived: 0, expiringSoon: 0, expired: 0, copies: 0, categories: [] as string[] }
-  const hasFilters = Boolean(search.trim()) || Boolean(category) || Boolean(statusFilter) || Boolean(expiryFilter) || Boolean(year) || Boolean(month) || sort !== 'newest'
+
+  // What the filters can offer: a filter is shown only when it has at least two choices in these documents.
+  const choices = useMemo(() => ({
+    categories: [...new Set(documents.map((doc) => doc.category).filter(Boolean))].sort((a, b) => a.localeCompare(b)),
+    statuses: [...new Set(documents.map((doc) => doc.status))],
+    states: EXPIRY_ORDER.filter((state) => documents.some((doc) => expiryState(doc) === state)),
+    years: [...new Set(documents.map((doc) => doc.issueDate.slice(0, 4)).filter(Boolean))].sort().reverse(),
+  }), [documents])
+  const months = useMemo(
+    () => (year ? [...new Set(documents.filter((doc) => doc.issueDate.startsWith(year)).map((doc) => Number(doc.issueDate.slice(5, 7))))].filter(Boolean).sort((a, b) => a - b) : []),
+    [documents, year],
+  )
+
+  const rows = useMemo(() => documents.filter((doc) => (
+    (!category || doc.category === category)
+    && (!statusFilter || doc.status === statusFilter)
+    && (!expiryFilter || expiryState(doc) === expiryFilter)
+    && (!year || doc.issueDate.startsWith(year))
+    && (!month || Number(doc.issueDate.slice(5, 7)) === Number(month))
+  )), [documents, category, statusFilter, expiryFilter, year, month])
+
+  const expiryCounts = useMemo(() => {
+    const counts: Record<ExpiryState, number> = { none: 0, expired: 0, expiring: 0, valid: 0 }
+    let next: LegalDocument | null = null
+    for (const doc of documents) {
+      const state = expiryState(doc)
+      counts[state] += 1
+      if (state === 'expiring' && (!next || doc.expiryDate < next.expiryDate)) next = doc
+    }
+    return { ...counts, next }
+  }, [documents])
+
+  const columns = useMemo<LegacyColumnDef<LegalDocument, any>[]>(() => [
+    {
+      id: 'document', header: 'Document', accessorFn: (doc) => doc.title, size: 380, meta: { mobile: 'primary' },
+      cell: ({ row }) => {
+        const doc = row.original
+        const archived = doc.status === 'Archived'
+        const copies = doc.attachments.length
+        return (
+          <div className="min-w-0 py-0.5">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span className={cn('min-w-0 break-words text-ui font-semibold leading-snug', archived ? 'text-ink-2' : 'text-ink')}>{doc.title}</span>
+              {archived && <Badge tone="neutral">Archived</Badge>}
+            </div>
+            <div className="mt-0.5 text-label leading-snug text-ink-2">
+              {doc.category}
+              {doc.documentNumber && <>, <span className="tabular">{doc.documentNumber}</span></>}
+              {isGuarded(doc.confidentiality) && <span className="whitespace-nowrap">, <Lock size={12} className="mb-0.5 inline" aria-hidden="true" /> {doc.confidentiality}</span>}
+              {/* On a phone the copies column is not drawn: the count joins this line. */}
+              {copies > 0 && <span className="whitespace-nowrap md:hidden">, {copies} {copies === 1 ? 'copy' : 'copies'}</span>}
+            </div>
+          </div>
+        )
+      },
+    },
+    {
+      id: 'party', header: 'Issued by', accessorFn: (doc) => doc.party, size: 240, meta: { mobileHidden: true },
+      cell: ({ row }) => {
+        const doc = row.original
+        if (!doc.party && !doc.issueDate) return <span className="text-ink-3">—</span>
+        return (
+          <div className="min-w-0">
+            {doc.party && <div className="truncate text-label text-ink" title={doc.party}>{doc.party}</div>}
+            {doc.issueDate && <div className="whitespace-nowrap text-meta text-ink-3">Issued {formatDate(doc.issueDate)}</div>}
+          </div>
+        )
+      },
+    },
+    {
+      // A document that never expires sorts after every dated one.
+      id: 'expiry', header: 'Expiry', accessorFn: (doc) => doc.expiryDate || '9999-12-31', size: 210, meta: { mobile: 'inline' },
+      cell: ({ row }) => {
+        const expiry = expiryMeta(row.original)
+        const when = expiryWhen(row.original)
+        return (
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+            <Badge tone={expiry.tone}>{expiry.label}</Badge>
+            {when && <span className="whitespace-nowrap text-meta font-semibold text-ink-2">{when}</span>}
+          </div>
+        )
+      },
+    },
+    {
+      id: 'copies', header: 'Copies', accessorFn: (doc) => doc.attachments.length, size: 90, meta: { align: 'right', mobileHidden: true },
+      cell: ({ row }) => (row.original.attachments.length ? <span className="tabular">{row.original.attachments.length}</span> : <span className="text-ink-3">—</span>),
+    },
+  ], [])
+
+  // The open document follows the latest data.
+  const openDoc = openId ? documents.find((doc) => doc.id === openId) ?? null : null
 
   const invalidate = () => {
     void queryClient.invalidateQueries({ queryKey: ['legal-documents'] })
     void queryClient.invalidateQueries({ queryKey: ['audit'] })
   }
-  const clearFilters = () => { setSearch(''); setCategory(''); setStatusFilter(''); setExpiryFilter(''); setSort('newest'); setYear(''); setMonth('') }
-
-  const onSaved = (doc: LegalDocument, created: boolean) => {
-    setFormDialog(null)
-    invalidate()
-    toast.success(created ? `${doc.title} stored in the legal vault` : `${doc.title} updated`, created ? 'Use “Attach copies” on the document card to upload the scanned copy.' : `Version ${doc.version}, ${doc.status}, ${doc.confidentiality}`)
-  }
+  const clearFilters = () => { setSearch(''); setCategory(''); setStatusFilter(''); setExpiryFilter(''); setYear(''); setMonth('') }
+  const showExpiry = (state: ExpiryState) => setExpiryFilter((current) => (current === state ? '' : state))
+  const openAdd = () => setFormDialog({ editing: null })
 
   const pickFiles = (doc: LegalDocument) => {
     if (!canRecord || uploading) return
@@ -553,9 +647,9 @@ export function LegalDocumentsPage() {
     const failed: string[] = []
     for (const file of files) {
       const extension = file.name.includes('.') ? file.name.split('.').pop()!.toLowerCase() : ''
-      if (!ALLOWED_EXTENSIONS.has(extension)) failed.push(`${file.name}: unsupported file type.`)
+      if (!ALLOWED_EXTENSIONS.has(extension)) failed.push(`${file.name}: this kind of file can’t be stored.`)
       else if (file.size === 0) failed.push(`${file.name} is empty.`)
-      else if (file.size > MAX_UPLOAD_BYTES) failed.push(`${file.name} is ${formatBytes(file.size)}. The maximum is 10 MB.`)
+      else if (file.size > MAX_UPLOAD_BYTES) failed.push(`${file.name} is ${formatBytes(file.size)}. The most is 10 MB.`)
       else accepted.push(file)
     }
     let stored = 0
@@ -573,15 +667,23 @@ export function LegalDocumentsPage() {
     setUploading(null)
     if (stored) {
       invalidate()
-      toast.success(`${stored} cop${stored === 1 ? 'y' : 'ies'} attached to ${doc.title}`, 'Each copy is stamped with your name, role and the upload time.')
+      toast.success(`${stored} cop${stored === 1 ? 'y' : 'ies'} attached to ${doc.title}`)
     }
-    if (failed.length) toast.error(`${failed.length} file${failed.length === 1 ? '' : 's'} could not be attached`, failed.join(' '))
+    if (failed.length) toast.error(`${failed.length} file${failed.length === 1 ? '' : 's'} not attached`, failed.join(' '))
+  }
+
+  const onSaved = (doc: LegalDocument, created: boolean, files: File[]) => {
+    setFormDialog(null)
+    invalidate()
+    if (created) setOpenId(doc.id)
+    toast.success(created ? `${doc.title} added` : `${doc.title} updated`)
+    if (files.length) void uploadFiles(doc, files)
   }
 
   const onCopied = (doc: LegalDocument, fileName: string) => {
     setCopyDialog(null)
     invalidate()
-    toast.success(`Copy of ${fileName} attached`, `Added to “${doc.title}”. Stamped with your name and the current time.`)
+    toast.success(`${fileName} copied to ${doc.title}`)
   }
 
   const confirmRemoveAttachment = async () => {
@@ -589,11 +691,11 @@ export function LegalDocumentsPage() {
     setRemoveBusy(true)
     try {
       await deleteLegalAttachment(removing.doc.id, removing.attachment.id)
-      toast.success(`Removed ${removing.attachment.fileName}`, `Detached from “${removing.doc.title}”. Other copies are not affected.`)
+      toast.success(`${removing.attachment.label || removing.attachment.fileName} removed`)
       setRemoving(null)
       invalidate()
     } catch (error) {
-      toast.error('Could not remove the attached copy', (error as Error).message)
+      toast.error('Copy not removed', (error as Error).message)
     } finally {
       setRemoveBusy(false)
     }
@@ -604,11 +706,12 @@ export function LegalDocumentsPage() {
     setDeleteBusy(true)
     try {
       await deleteLegalDocument(deleting.id)
-      toast.success(`${deleting.title} deleted from the legal vault`, `${deleting.attachments.length} attached cop${deleting.attachments.length === 1 ? 'y was' : 'ies were'} deleted with it.`)
+      toast.success(`${deleting.title} deleted`)
+      if (openId === deleting.id) setOpenId(null)
       setDeleting(null)
       invalidate()
     } catch (error) {
-      toast.error('Could not delete the legal document', (error as Error).message)
+      toast.error('Document not deleted', (error as Error).message)
     } finally {
       setDeleteBusy(false)
     }
@@ -616,158 +719,120 @@ export function LegalDocumentsPage() {
 
   if (!canView) {
     return (
-      <div className="space-y-5">
-        <PageHeader title="Legal document vault" description="Store statutory licences, policies and legal documents with attached copies." />
+      <div className="space-y-6">
+        <PageHeader title="Legal document vault" />
         <div className="surface">
-          <EmptyState icon={<FolderLock size={22} />} title="Legal document vault restricted" description="Your role does not include access to the legal document vault. Administrators, the safety manager and safety officers can view, store and attach legal documents." action={<Button variant="secondary" onClick={() => navigate('dashboard')}>Back to dashboard</Button>} />
+          <EmptyState title="Your role can’t open the legal vault" description="Administrators, the safety manager and safety officers keep the legal documents." />
         </div>
       </div>
     )
   }
 
+  const showTools = documents.length >= TOOLS_FROM
+  const nextDays = expiryCounts.next ? daysFromToday(expiryCounts.next.expiryDate) : null
+  const kpis: KpiItem[] = [
+    {
+      id: 'expired', label: 'Expired', value: expiryCounts.expired, icon: CalendarX2, tone: 'critical',
+      onClick: () => showExpiry('expired'), active: expiryFilter === 'expired', actionLabel: `Show only the ${expiryCounts.expired} expired documents`,
+    },
+    {
+      id: 'expiring', label: `Expiring within ${RENEWAL_DAYS} days`, value: expiryCounts.expiring, icon: CalendarClock, tone: 'warning',
+      hint: expiryCounts.next && nextDays !== null ? `Next: ${expiryCounts.next.title}, ${relativeDays(nextDays)}` : undefined,
+      onClick: () => showExpiry('expiring'), active: expiryFilter === 'expiring', actionLabel: `Show only the ${expiryCounts.expiring} documents expiring within ${RENEWAL_DAYS} days`,
+    },
+    {
+      id: 'valid', label: 'Valid', value: expiryCounts.valid, icon: ShieldCheck, tone: 'success',
+      onClick: () => showExpiry('valid'), active: expiryFilter === 'valid', actionLabel: `Show only the ${expiryCounts.valid} valid documents`,
+    },
+  ]
+
+  // A figure that stands at zero is also a filter with nothing behind it, so it is left out.
+  const shownKpis = kpis.filter((item) => item.value !== 0)
+
+  const filtersOn = Boolean(search.trim() || category || statusFilter || expiryFilter || year || month)
+  const filters = showTools ? (
+    <>
+      {choices.categories.length > 1 && (
+        <select value={category} onChange={(event) => setCategory(event.target.value)} className={filterClass} aria-label="Filter by category">
+          <option value="">All categories</option>
+          {choices.categories.map((item) => <option key={item} value={item}>{item}</option>)}
+        </select>
+      )}
+      {choices.states.length > 1 ? (
+        <select value={expiryFilter} onChange={(event) => setExpiryFilter(event.target.value as ExpiryState | '')} className={filterClass} aria-label="Filter by expiry">
+          <option value="">Any expiry</option>
+          {choices.states.map((state) => <option key={state} value={state}>{EXPIRY_LABEL[state]}</option>)}
+        </select>
+      ) : expiryFilter ? (
+        <button type="button" onClick={() => setExpiryFilter('')} className="inline-flex h-10 items-center gap-2 rounded-lg border border-action bg-info-soft px-3 text-label font-semibold text-ink transition-colors hover:bg-surface-3" aria-label={`Stop showing only: ${EXPIRY_LABEL[expiryFilter]}`}>
+          {EXPIRY_LABEL[expiryFilter]}
+          <X size={15} className="text-ink-2" aria-hidden="true" />
+        </button>
+      ) : null}
+      {choices.statuses.length > 1 && (
+        <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} className={filterClass} aria-label="Filter by status">
+          <option value="">Active and archived</option>
+          <option value="Active">Active</option>
+          <option value="Archived">Archived</option>
+        </select>
+      )}
+      {choices.years.length > 1 && (
+        <select value={year} onChange={(event) => { setYear(event.target.value); setMonth('') }} className={filterClass} aria-label="Filter by issue year">
+          <option value="">Issued any year</option>
+          {choices.years.map((option) => <option key={option} value={option}>Issued in {option}</option>)}
+        </select>
+      )}
+      {year && months.length > 1 && (
+        <select value={month} onChange={(event) => setMonth(event.target.value)} className={filterClass} aria-label="Filter by issue month">
+          <option value="">Any month</option>
+          {months.map((number) => <option key={number} value={String(number)}>{MONTHS[number - 1]}</option>)}
+        </select>
+      )}
+    </>
+  ) : undefined
+
   return (
     <div className="space-y-6">
       <PageHeader
         title="Legal document vault"
-        description="One safe place for licences, insurance policies and other legal papers. Attach scanned copies, keep versions, and see what expires soon."
         actions={
           <>
-            <Button variant="secondary" icon={<RefreshCw size={14} className={docsQuery.isFetching ? 'animate-spin' : ''} />} onClick={() => { void docsQuery.refetch() }}>Refresh</Button>
+            <RefreshButton onClick={() => { void docsQuery.refetch() }} busy={docsQuery.isFetching} />
             {canManage && (
-              <Button variant="primary" icon={<Plus size={15} />} disabled={needsProject} title={needsProject ? 'Select a specific project before storing a legal document.' : undefined} onClick={() => setFormDialog({ editing: null })}>Store legal document</Button>
+              <Button variant="primary" icon={<Plus size={15} />} disabled={needsProject} title={needsProject ? 'Choose one project first' : undefined} onClick={openAdd}>Add document</Button>
             )}
           </>
         }
       />
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <KpiCard label="Legal documents" value={summary.total} icon={<FolderLock size={16} />} tone="gold" hint={`${summary.active} active, ${summary.archived} archived`} loading={docsQuery.isLoading && !docsQuery.data} />
-        <KpiCard label="Expiring within 60 days" value={summary.expiringSoon} icon={<CalendarDays size={16} />} tone="warning" hint="Renewal action needed soon" loading={docsQuery.isLoading && !docsQuery.data} />
-        <KpiCard label="Expired" value={summary.expired} icon={<FileText size={16} />} tone="critical" hint="Past the recorded expiry date" loading={docsQuery.isLoading && !docsQuery.data} />
-        <KpiCard label="Stored copies" value={summary.copies} icon={<HardDrive size={16} />} tone="info" hint="Attached files across the vault" loading={docsQuery.isLoading && !docsQuery.data} />
-      </div>
+      {canManage && needsProject && <InlineAlert tone="warning">Choose one project in the top bar to add documents or copies.</InlineAlert>}
 
-      {canManage && needsProject && (
-        <InlineAlert tone="warning" title="You are viewing all projects">
-          Choose a project to store documents or attach copies.
-          <div className="mt-3 flex flex-wrap gap-2">
-            {projects.slice(0, 4).map((project) => (
-              <Button key={project.id} size="md" variant="secondary" onClick={() => setProjectId(project.id)}>{project.name}</Button>
-            ))}
-          </div>
-        </InlineAlert>
-      )}
-      {!canManage && (
-        <InlineAlert tone="info" title="View only">
-          You can search and open documents and their copies. Only administrators and the safety team can store, attach or change them.
-        </InlineAlert>
-      )}
-      {canManage && summary.total > 0 && <InlineAlert tone="info" title="Attaching copies"><span className="font-semibold">Attach copies</span> takes PDF, photo, Office, text, CSV and ZIP files up to 10 MB each, several at once. <span className="font-semibold">Reuse a copy</span> takes a file already stored on another document. Every change is saved with your name and the time.</InlineAlert>}
+      {showTools && <KpiStrip items={shownKpis} hideWhenEmpty label="Legal documents by expiry" />}
 
-      <div className="surface space-y-3 p-4">
-        <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-6">
-          <label className="relative block sm:col-span-2 lg:col-span-2 xl:col-span-2">
-            <span className={cn(formLabelClass, 'sr-only')}>Search legal documents</span>
-            <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-3" aria-hidden="true" />
-            <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search title, number, party, tags or notes" className={cn(formInputClass, 'h-9 w-full py-0 pl-9 pr-16 text-ui')} aria-label="Search legal documents" />
-            {search && <button type="button" onClick={() => setSearch('')} className="absolute right-1 top-1/2 h-8 -translate-y-1/2 rounded-md px-2 text-label font-semibold text-ink-3 hover:bg-surface-3 hover:text-ink" aria-label="Clear search">Clear</button>}
-          </label>
-          <SelectField label="Category" value={category} onChange={setCategory} hideLabel>
-            <option value="">All categories</option>
-            {summary.categories.map((item) => <option key={item} value={item}>{item}</option>)}
-          </SelectField>
-          <SelectField label="Status" value={statusFilter} onChange={setStatusFilter} hideLabel>
-            <option value="">All statuses</option>
-            <option value="Active">Active</option>
-            <option value="Archived">Archived</option>
-          </SelectField>
-          <SelectField label="Expiry" value={expiryFilter} onChange={setExpiryFilter} hideLabel>
-            <option value="">Any expiry state</option>
-            <option value="expiring">Expiring within 60 days</option>
-            <option value="expired">Expired</option>
-            <option value="valid">Valid</option>
-            <option value="none">No expiry date</option>
-          </SelectField>
-          <SelectField label="Sort order" value={sort} onChange={setSort} hideLabel>
-            <option value="newest">Newest stored first</option>
-            <option value="oldest">Oldest stored first</option>
-            <option value="issue-desc">Issue date, newest first</option>
-            <option value="issue-asc">Issue date, oldest first</option>
-            <option value="expiry-asc">Expiry date, soonest first</option>
-            <option value="title">Title (A–Z)</option>
-          </SelectField>
-          <SelectField label="Issue year" value={year} onChange={(value) => { setYear(value); if (!value) setMonth('') }} hideLabel>
-            <option value="">All issue years</option>
-            {yearOptions.map((option) => <option key={option} value={option}>{option}</option>)}
-          </SelectField>
-          <SelectField label="Issue month" value={month} onChange={setMonth} hideLabel>
-            <option value="">All issue months</option>
-            {MONTHS.map((name, index) => <option key={name} value={String(index + 1)}>{name}</option>)}
-          </SelectField>
-          <div className="flex items-end">
-            <Button variant="secondary" className="w-full" disabled={!hasFilters} onClick={clearFilters}>Clear filters</Button>
-          </div>
-        </div>
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-label text-ink-3">
-          <span>Showing <span className="font-semibold text-ink-2">{documents.length}</span> of <span className="font-semibold text-ink-2">{summary.total}</span> legal documents</span>
-          {year && <span>Issued {year}</span>}
-          {month && <span>{MONTHS[Number(month) - 1]}</span>}
-        </div>
-      </div>
-
-      {docsQuery.isLoading && !docsQuery.data ? (
-        <div className="grid gap-4 xl:grid-cols-2">
-          {[0, 1, 2, 3].map((index) => (
-            <div key={index} className="surface p-5">
-              <div className="flex gap-3"><Skeleton className="size-10" /><div className="flex-1 space-y-2"><Skeleton className="h-4 w-64" /><Skeleton className="h-3 w-40" /></div></div>
-              <Skeleton className="mt-4 h-16 w-full" />
-              <Skeleton className="mt-3 h-24 w-full" />
-            </div>
-          ))}
-        </div>
-      ) : docsQuery.isError && !docsQuery.data ? (
-        <div className="surface"><ErrorState message={(docsQuery.error as Error).message} onRetry={() => { void docsQuery.refetch() }} /></div>
-      ) : documents.length === 0 && (summary.total === 0 || !hasFilters) ? (
-        <div className="surface">
-          <EmptyState
-            icon={<FolderLock size={22} />}
-            title="No legal documents yet"
-            description={canRecord ? 'Store your first licence, insurance policy or certificate, then attach the scanned copy.' : canManage ? 'Choose a project in the top bar, then store your first document.' : 'The safety team or an administrator stores legal documents here.'}
-            action={canRecord ? <Button variant="secondary" icon={<Plus size={14} />} onClick={() => setFormDialog({ editing: null })}>Store legal document</Button> : undefined}
-          />
-        </div>
-      ) : documents.length === 0 ? (
-        <div className="surface">
-          <EmptyState
-            icon={<FolderLock size={22} />}
-            title="No documents match these filters"
-            description="Try a different search, category, status, expiry or issue date."
-            action={<Button variant="secondary" onClick={clearFilters}>Clear filters</Button>}
-          />
-        </div>
+      {docsQuery.isError && !docsQuery.data ? (
+        <ErrorState message={(docsQuery.error as Error).message} onRetry={() => { void docsQuery.refetch() }} />
       ) : (
-        <div className="grid items-start gap-4 xl:grid-cols-2">
-          {documents.map((doc) => (
-            <LegalDocumentCard
-              key={doc.id}
-              doc={doc}
-              storedBy={personLabel(doc.createdByName, doc.createdBy, doc.createdBy && doc.createdBy === context?.actorId ? context?.role : undefined)}
-              canManage={canManage}
-              canDelete={canDelete}
-              canRecord={canRecord}
-              uploading={uploading?.docId === doc.id}
-              busyAttachmentId={busyAttachmentId}
-              onEdit={() => setFormDialog({ editing: doc })}
-              onDelete={() => setDeleting(doc)}
-              onPickFiles={() => pickFiles(doc)}
-              onCopyFrom={() => setCopyDialog({ target: doc, source: null })}
-              onCopyTo={(attachment) => setCopyDialog({ target: null, source: attachment })}
-              onView={(attachment) => { void view(attachment) }}
-              onDownload={(attachment) => { void download(attachment) }}
-              onRemoveAttachment={(attachment) => setRemoving({ doc, attachment })}
-            />
-          ))}
-        </div>
+        <DataTable<LegalDocument>
+          tableId="legal-documents"
+          className={cn(WHOLE_TABLE, !showTools && BARE_TABLE)}
+          data={rows}
+          columns={columns}
+          getRowId={(doc) => doc.id}
+          loading={docsQuery.isLoading}
+          blank={documents.length === 0}
+          search={search}
+          onSearchChange={setSearch}
+          searchPlaceholder="Search documents"
+          hideSearch={!showTools}
+          filters={filters}
+          onRowClick={(doc) => setOpenId(doc.id)}
+          initialPageSize={25}
+          emptyTitle={documents.length === 0 ? 'No legal documents yet' : 'No documents match'}
+          emptyDescription={documents.length > 0 ? undefined : canRecord ? 'Keep licences, insurance policies and certificates here with their scanned copies.' : canManage ? 'Choose one project in the top bar, then add the first document.' : 'The safety team or an administrator adds legal documents here.'}
+          emptyAction={documents.length === 0
+            ? (canRecord ? <Button variant="secondary" icon={<Plus size={15} />} onClick={openAdd}>Add document</Button> : undefined)
+            : (filtersOn ? <Button size="sm" variant="secondary" onClick={clearFilters}>Clear filters</Button> : undefined)}
+        />
       )}
 
       <input
@@ -787,19 +852,36 @@ export function LegalDocumentsPage() {
         }}
       />
 
-      {uploading && (
-        <div className="fixed bottom-24 left-1/2 z-[70] w-[calc(100vw-2rem)] max-w-md -translate-x-1/2 rounded-xl border border-line bg-surface px-4 py-3 shadow-pop lg:bottom-6" role="status" aria-live="polite">
-          <div className="flex items-center gap-2.5">
-            <Loader2 size={16} className="shrink-0 animate-spin text-ink-3" />
-            <div className="min-w-0 flex-1">
-              <div className="text-ui font-semibold text-ink">Uploading copy {uploading.index} of {uploading.total}…</div>
-              <div className="truncate text-meta text-ink-3">{uploading.fileName}</div>
-            </div>
-          </div>
+      {uploading && !openDoc && (
+        <div className="fixed bottom-24 left-1/2 z-[70] flex w-[calc(100vw-2rem)] max-w-md -translate-x-1/2 items-center gap-2.5 rounded-xl border border-line bg-surface px-4 py-3 shadow-pop lg:bottom-6" role="status" aria-live="polite">
+          <Loader2 size={16} className="shrink-0 animate-spin text-ink-3" aria-hidden="true" />
+          <span className="min-w-0 truncate text-ui text-ink">Uploading {uploading.index} of {uploading.total}: {uploading.fileName}</span>
         </div>
       )}
 
-      {formDialog && <LegalFormDialog editing={formDialog.editing} knownCategories={summary.categories} onClose={() => setFormDialog(null)} onSaved={onSaved} />}
+      {openDoc && (
+        <DocumentSheet
+          doc={openDoc}
+          storedBy={personLabel(openDoc.createdByName, openDoc.createdBy, openDoc.createdBy && openDoc.createdBy === context?.actorId ? context?.role : undefined)}
+          canManage={canManage}
+          canDelete={canDelete}
+          canRecord={canRecord}
+          canReuse={documents.some((doc) => doc.id !== openDoc.id && doc.attachments.length > 0)}
+          uploading={uploading && uploading.docId === openDoc.id ? uploading : null}
+          busyAttachmentId={busyAttachmentId}
+          onClose={() => setOpenId(null)}
+          onEdit={() => setFormDialog({ editing: openDoc })}
+          onDelete={() => setDeleting(openDoc)}
+          onPickFiles={() => pickFiles(openDoc)}
+          onCopyFrom={() => setCopyDialog({ target: openDoc, source: null })}
+          onCopyTo={(attachment) => setCopyDialog({ target: null, source: attachment })}
+          onView={(attachment) => { void view(attachment) }}
+          onDownload={(attachment) => { void download(attachment) }}
+          onRemoveAttachment={(attachment) => setRemoving({ doc: openDoc, attachment })}
+        />
+      )}
+
+      {formDialog && <LegalFormDialog editing={formDialog.editing} knownCategories={choices.categories} onClose={() => setFormDialog(null)} onSaved={onSaved} />}
 
       {copyDialog && <CopyAttachmentDialog targetDoc={copyDialog.target} presetSource={copyDialog.source} projectId={projectId} onClose={() => setCopyDialog(null)} onDone={onCopied} />}
 
@@ -808,11 +890,11 @@ export function LegalDocumentsPage() {
           <DialogContent>
             <DialogHeader>
               <DialogTitle>Remove this copy?</DialogTitle>
-              <DialogDescription><span className="break-all font-semibold text-ink">{removing.attachment.label || removing.attachment.fileName}</span> will be taken off “{removing.doc.title}” and deleted. Copies of the same file on other documents stay. This cannot be undone.</DialogDescription>
+              <DialogDescription><span className="break-all font-semibold text-ink">{removing.attachment.label || removing.attachment.fileName}</span> is deleted from this document. This cannot be undone.</DialogDescription>
             </DialogHeader>
             <DialogFooter>
               <Button variant="ghost" onClick={() => setRemoving(null)} disabled={removeBusy}>Cancel</Button>
-              <Button variant="danger" loading={removeBusy} icon={<Trash2 size={13} />} onClick={() => { void confirmRemoveAttachment() }}>Remove copy</Button>
+              <Button variant="danger" loading={removeBusy} onClick={() => { void confirmRemoveAttachment() }}>Remove copy</Button>
             </DialogFooter>
           </DialogContent>
         )}
@@ -822,16 +904,14 @@ export function LegalDocumentsPage() {
         {deleting && (
           <DialogContent>
             <DialogHeader>
-              <DialogTitle className="pr-6">Delete “{deleting.title}” from the vault?</DialogTitle>
+              <DialogTitle className="pr-6">Delete “{deleting.title}”?</DialogTitle>
               <DialogDescription>
-                {deleting.attachments.length
-                  ? `${deleting.attachments.length} attached cop${deleting.attachments.length === 1 ? 'y' : 'ies'} will be deleted with the document. Copies that were reused on other documents stay there.`
-                  : 'This register entry has no attached copies and will be removed.'} This cannot be undone.
+                {deleting.attachments.length > 0 && `Its ${deleting.attachments.length === 1 ? 'copy is' : `${deleting.attachments.length} copies are`} deleted with it. `}This cannot be undone.
               </DialogDescription>
             </DialogHeader>
             <DialogFooter>
               <Button variant="ghost" onClick={() => setDeleting(null)} disabled={deleteBusy}>Cancel</Button>
-              <Button variant="danger" loading={deleteBusy} icon={<Trash2 size={13} />} onClick={() => { void confirmDelete() }}>Delete document</Button>
+              <Button variant="danger" loading={deleteBusy} onClick={() => { void confirmDelete() }}>Delete document</Button>
             </DialogFooter>
           </DialogContent>
         )}

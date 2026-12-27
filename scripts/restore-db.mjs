@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Restore a SENTRAVA SQLite backup after validating it. Stop the API server before restoring.
+ * Restore a SANTRA SQLite backup after validating it. Stop the API server before restoring.
  *
  * Usage:
  *   npm run restore:db -- path/to/sentrava-backup-20261222T101530Z.sqlite          (validate only)
@@ -62,7 +62,7 @@ function validate(path) {
     const tables = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((row) => row.name))
     const required = ['projects', 'records', 'users', 'sessions', 'attachments']
     const missing = required.filter((name) => !tables.has(name))
-    if (missing.length) throw new Error(`not a SENTRAVA database backup (missing tables: ${missing.join(', ')})`)
+    if (missing.length) throw new Error(`not a SANTRA database backup (missing tables: ${missing.join(', ')})`)
     const counts = {
       users: db.prepare('SELECT COUNT(*) AS count FROM users').get().count,
       records: db.prepare('SELECT COUNT(*) AS count FROM records').get().count,

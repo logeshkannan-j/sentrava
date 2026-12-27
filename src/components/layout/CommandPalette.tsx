@@ -4,17 +4,20 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { useApp } from '../../lib/app-context'
 import { searchRecords } from '../../lib/api'
 import { useDebounced } from '../../lib/hooks'
-import { canCreateType, canViewNavItem, navByKey, navGroupLabel, navItemMatches, navKeyForRecord, quickCreateNavItems, visibleNavItems } from '../../lib/navigation'
+import { canCreateType, canViewNavItem, navByKey, navItemMatches, navKeyForRecord, navLocation, navWorkspaces, quickCreateNavItems, visibleNavItems, type NavItem } from '../../lib/navigation'
 import { useTheme, type TextSize } from '../../lib/theme'
 import { cn, statusTone } from '../../lib/utils'
 import { Badge, IconButton, Kbd } from '../ui/primitives'
 import { Dialog, DialogClose, DialogContent, DialogTitle } from '../ui/dialog'
 
-type GroupName = 'Recently visited' | 'Actions' | 'Pages' | 'Records'
-
+/**
+ * Results come in groups: recently visited, actions, pages (one group per workspace of the side menu, named as on
+ * the rail) and records.
+ */
 interface PaletteEntry {
   id: string
-  group: GroupName
+  /** The group's heading: "Recently visited", "Actions", a workspace's name ("Safety") or "Records". */
+  group: string
   label: string
   hint?: string
   /** A reference number shown before the hint, for records that are real documents. */
@@ -27,7 +30,16 @@ interface PaletteEntry {
   status?: string
 }
 
-const groupOrder: GroupName[] = ['Recently visited', 'Actions', 'Pages', 'Records']
+const groupOrder: string[] = ['Recently visited', 'Actions', ...navWorkspaces.map((workspace) => workspace.label), 'Records']
+
+/** How well a page's name fits the words typed: the start of the name first, then anywhere in the name, then other words. */
+function pageRank(item: NavItem, q: string) {
+  if (!q) return 0
+  const label = item.label.toLowerCase()
+  if (label.startsWith(q)) return 0
+  if (label.includes(q)) return 1
+  return 2
+}
 
 /** Real documents keep their reference number in results; other records lead with their name only. */
 const isDocumentType = (type?: string) => /permit|ncr|incident|gate_pass|^access$|^visitor$/.test(type ?? '')
@@ -96,7 +108,7 @@ function PaletteBody({ seed }: { seed: string }) {
       { id: 'action-lock', group: 'Actions', label: 'Hide screen', hint: 'Hides this screen from people nearby', icon: EyeOff, onSelect: lockWorkspace },
     ]
     if (q) {
-      // Text size is found by searching; the Display menu in the top bar shows all three choices.
+      // Text size is found by searching; the account menu shows all three choices.
       (['normal', 'large', 'larger'] as TextSize[]).filter((size) => size !== textSize).forEach((size) => {
         actions.push({ id: `action-text-${size}`, group: 'Actions', label: `Use ${textSizeNames[size]} text`, hint: 'Display, text size, bigger or smaller letters', icon: Type, onSelect: () => setTextSize(size) })
       })
@@ -107,11 +119,16 @@ function PaletteBody({ seed }: { seed: string }) {
     }
     result.push(...actions.filter((entry) => matches(entry.label, entry.hint)).slice(0, q ? 8 : 5))
 
-    // Pages this person can open.
+    // Pages this person can open, the best fits first, each listed under its workspace.
     visibleNavItems(context)
       .filter((item) => navItemMatches(item, q))
+      .map((item, order) => ({ item, order, rank: pageRank(item, q) }))
+      .sort((a, b) => a.rank - b.rank || a.order - b.order)
       .slice(0, q ? 8 : 5)
-      .forEach((item) => result.push({ id: `nav-${item.key}`, group: 'Pages', label: item.label, hint: q ? item.description : navGroupLabel(item.group), icon: item.icon, pageKey: item.key, onSelect: () => navigate(item.key) }))
+      .forEach(({ item }) => {
+        const where = navLocation(item.key)
+        result.push({ id: `nav-${item.key}`, group: where.workspaceLabel, label: item.label, hint: q ? item.description : where.sectionLabel, icon: item.icon, pageKey: item.key, onSelect: () => navigate(item.key) })
+      })
 
     if (validQuery && recordSearch.data?.records.length) {
       recordSearch.data.records.slice(0, 6).forEach((record) => {
@@ -130,6 +147,7 @@ function PaletteBody({ seed }: { seed: string }) {
   const grouped = useMemo(() => groupOrder
     .map((group) => ({ group, items: entries.filter((entry) => entry.group === group) }))
     .filter((section) => section.items.length > 0), [entries])
+  const groupId = (group: string) => `palette-group-${group.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`
   const ordered = useMemo(() => grouped.flatMap((section) => section.items), [grouped])
   const activeEntry = ordered[Math.min(activeIndex, ordered.length - 1)] as PaletteEntry | undefined
 
@@ -191,12 +209,14 @@ function PaletteBody({ seed }: { seed: string }) {
           </div>
         )}
         {grouped.map((section) => (
-          <div key={section.group} role="group" aria-labelledby={`palette-group-${section.group.replace(/\s+/g, '-')}`} className="mb-1 last:mb-0">
-            <div id={`palette-group-${section.group.replace(/\s+/g, '-')}`} className="px-2.5 pb-1 pt-2.5 text-meta font-semibold text-ink-3">{section.group}</div>
+          <div key={section.group} role="group" aria-labelledby={groupId(section.group)} className="mb-1 last:mb-0">
+            <div id={groupId(section.group)} className="px-2.5 pb-1 pt-2.5 text-meta font-semibold text-ink-3">{section.group}</div>
             {section.items.map((entry) => {
               const index = ordered.indexOf(entry)
               const active = entry === activeEntry
               const Icon = entry.icon
+              // Only a record needs a second line (its number and register): a page or an action is its name.
+              const detail = entry.group === 'Records' && Boolean(entry.hint || entry.code)
               return (
                 <div
                   key={entry.id}
@@ -206,12 +226,12 @@ function PaletteBody({ seed }: { seed: string }) {
                   onPointerMove={() => { if (!active) setActiveIndex(index) }}
                   onPointerDown={() => { if (entry.pageKey) warmPage(entry.pageKey) }}
                   onClick={() => run(entry)}
-                  className={cn('flex min-h-12 cursor-pointer items-center gap-3 rounded-md px-2.5 py-1.5', active && 'bg-surface-3')}
+                  className={cn('flex cursor-pointer items-center gap-3 rounded-md px-2.5', detail ? 'min-h-12 py-1.5' : 'min-h-10 py-1', active && 'bg-surface-3')}
                 >
                   <Icon size={18} className="shrink-0 text-ink-3" aria-hidden="true" />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-ui font-semibold text-ink">{entry.label}</span>
-                    {(entry.hint || entry.code) && (
+                    {detail && (
                       <span className="flex min-w-0 gap-2 text-meta text-ink-2">
                         {entry.code && <span className="tabular shrink-0 font-semibold">{entry.code}</span>}
                         {entry.hint && <span className="truncate">{entry.hint}</span>}
@@ -233,13 +253,10 @@ function PaletteBody({ seed }: { seed: string }) {
         )}
       </div>
 
-      <div className="flex shrink-0 items-center justify-between gap-3 border-t border-line bg-surface-2 px-4 py-2.5 text-meta text-ink-2">
-        <span className="hidden items-center gap-4 sm:flex">
-          <span className="flex items-center gap-1.5"><Kbd>↑</Kbd><Kbd>↓</Kbd>Move</span>
-          <span className="flex items-center gap-1.5"><Kbd>Enter</Kbd>Open</span>
-        </span>
-        <span className="min-w-0 truncate">Searching in {scopeName}</span>
-      </div>
+      {/* Which project is being searched matters only when there is more than one. */}
+      {projects.length > 1 && (
+        <div className="shrink-0 truncate border-t border-line-soft px-4 py-2.5 text-meta text-ink-3">Searching in {scopeName}</div>
+      )}
     </DialogContent>
   )
 }

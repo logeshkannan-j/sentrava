@@ -166,7 +166,7 @@ before(async () => {
     if (request.method === 'GET' && request.url.includes('?fields=')) {
       // Phone-number lookup used by the WhatsApp health check.
       response.writeHead(200, { 'content-type': 'application/json' })
-      response.end(JSON.stringify({ display_phone_number: '+1 555-000-1234', verified_name: 'SENTRAVA Test', webhook_configuration: { application: 'https://sentrava.example/api/whatsapp/webhook' }, id: '1234567890' }))
+      response.end(JSON.stringify({ display_phone_number: '+1 555-000-1234', verified_name: 'SANTRA Test', webhook_configuration: { application: 'https://sentrava.example/api/whatsapp/webhook' }, id: '1234567890' }))
       return
     }
     response.writeHead(200, { 'content-type': 'application/json' })
@@ -205,7 +205,7 @@ before(async () => {
   main = await startServer('main', { DEEPSEEK_API_KEY: '', DEEPSEEK_MODEL: '', DEEPSEEK_BASE_URL: '' })
   restricted = await startServer('restricted', { SENTRAVA_DEV_ROLE: 'gate_operator', SENTRAVA_DEV_PROJECTS: 'PR-2026-001', SENTRAVA_DEV_ACTOR_ID: 'gate.http-test', DEEPSEEK_API_KEY: '' })
   authServer = await startServer('auth', { SENTRAVA_AUTH_REQUIRED: 'true', SENTRAVA_SHOW_DEMO_CREDENTIALS: 'true', DEEPSEEK_API_KEY: '' })
-  // Scripted stand-in for a local Ollama model: it calls SENTRAVA tools and only repeats what they return.
+  // Scripted stand-in for a local Ollama model: it calls SANTRA tools and only repeats what they return.
   mockOllamaServer = createHttpServer(async (request, response) => {
     const chunks = []
     for await (const chunk of request) chunks.push(chunk)
@@ -468,6 +468,15 @@ test('gate scan and gate actions enforce eligibility, direction and project scop
   const deniedVisitor = await api(main.baseUrl, '/api/gate/action', { method: 'POST', projectId: 'PR-2026-001', body: { code: 'VIS-0209', direction: 'IN', logDenied: true } })
   assert.equal(deniedVisitor.status, 403)
   assert.equal(deniedVisitor.data.scan.eligible, false)
+  // The gate register says who was refused: a known pass keeps its own name and kind.
+  const afterRefusal = await api(main.baseUrl, '/api/gate', { projectId: 'PR-2026-001' })
+  const refusedVisitor = afterRefusal.data.events.find((event) => event.code === 'VIS-0209' && event.result === 'Denied')
+  assert.ok(refusedVisitor, 'the refused visitor is in the gate register')
+  assert.equal(refusedVisitor.kind, 'visitor')
+  assert.equal(refusedVisitor.name, pendingVisitor.data.name)
+  assert.notEqual(refusedVisitor.name, 'Unregistered credential')
+  const refusedUnknown = afterRefusal.data.events.find((event) => event.code === 'UNKNOWN-8841' && event.result === 'Denied')
+  assert.equal(refusedUnknown?.name, 'Unregistered credential', 'a card the site has never seen is still logged as unregistered')
 
   const unknownAction = await api(main.baseUrl, '/api/gate/action', { method: 'POST', projectId: 'PR-2026-001', body: { code: 'NOPE-0000', direction: 'IN' } })
   assert.equal(unknownAction.status, 404)
@@ -664,11 +673,11 @@ test('notifications, audit trail, system info and settings work end to end', asy
 
   const settings = await api(main.baseUrl, '/api/settings', { projectId: 'PR-2026-001' })
   assert.equal(settings.status, 200)
-  assert.equal(settings.data.settings.orgName, 'SENTRAVA Infra Projects')
+  assert.equal(settings.data.settings.orgName, 'SANTRA Infra Projects')
 
-  const updated = await api(main.baseUrl, '/api/settings', { method: 'PATCH', projectId: 'PR-2026-001', body: { orgName: 'SENTRAVA HTTP Test Org', unknownKey: 'ignored' } })
+  const updated = await api(main.baseUrl, '/api/settings', { method: 'PATCH', projectId: 'PR-2026-001', body: { orgName: 'SANTRA HTTP Test Org', unknownKey: 'ignored' } })
   assert.equal(updated.status, 200)
-  assert.equal(updated.data.settings.orgName, 'SENTRAVA HTTP Test Org')
+  assert.equal(updated.data.settings.orgName, 'SANTRA HTTP Test Org')
 
   const unsupported = await api(main.baseUrl, '/api/settings', { method: 'PATCH', projectId: 'PR-2026-001', body: { unknownKey: 'ignored' } })
   assert.equal(unsupported.status, 400)
@@ -824,7 +833,7 @@ test('configured WhatsApp Cloud API verifies webhooks, answers from authorized r
   assert.equal(questionReply.body.messaging_product, 'whatsapp')
   assert.equal(questionReply.body.to, '919876543210')
   assert.equal(questionReply.body.type, 'text')
-  assert.match(questionReply.body.text.body, /SENTRAVA · Metro Rail Depot · Meera \(WhatsApp\)/)
+  assert.match(questionReply.body.text.body, /SANTRA · Metro Rail Depot · Meera \(WhatsApp\)/)
   assert.match(questionReply.body.text.body, /Observation — live records for Metro Rail Depot/)
   assert.match(questionReply.body.text.body, /OBS-2026-\d+/)
   assert.equal(/WRK-\d|INC-\d|Visitor/i.test(questionReply.body.text.body), false, 'safety officer reply must not contain register types outside their permission')
@@ -841,7 +850,7 @@ test('configured WhatsApp Cloud API verifies webhooks, answers from authorized r
 
   // Unknown sender is refused and receives no record data.
   const unknownReply = await askWhatsApp(whatsappServer.baseUrl, RULES_PHONE_ID, { from: '919999999999', id: 'wamid.unknown', text: 'Show observation register' })
-  assert.match(unknownReply, /not authorised to use SENTRAVA/i)
+  assert.match(unknownReply, /not authorised to use SANTRA/i)
   assert.equal(/OBS-2026-\d+/.test(unknownReply), false)
 
   // Gate operator asking for incidents is refused (cross-department isolation).
@@ -874,7 +883,7 @@ test('configured WhatsApp Cloud API verifies webhooks, answers from authorized r
 
   // Gate operator switching to a project outside their WhatsApp scope is refused.
   const switchReply = await askWhatsApp(whatsappServer.baseUrl, RULES_PHONE_ID, { from: '919000000001', id: 'wamid.switch', text: 'project PR-2026-014' })
-  assert.match(switchReply, /not assigned to your SENTRAVA account/i)
+  assert.match(switchReply, /not assigned to your SANTRA account/i)
 
   // REST-triggered notification attached to a real record uses the real record content.
   const send = await api(whatsappServer.baseUrl, '/api/whatsapp/send', { method: 'POST', projectId: 'PR-2026-001', body: { to: '+91 90000 00001', recordId: found.data.records[0].id, intro: 'Observation alert' } })
@@ -974,7 +983,7 @@ test('WhatsApp agent talks freely, grounds answers in tools, saves drafts only a
   assert.match(gateReply, /Incident records are not available to a Security & Gate Officer/)
   assert.equal(/INC-2026-\d+/.test(gateReply), false)
 
-  // Status changes are prepared by SENTRAVA itself (no model call) and applied only after YES.
+  // Status changes are prepared by SANTRA itself (no model call) and applied only after YES.
   const beforeStatus = mockOllama.requests.length
   const statusCard = await askWhatsApp(base, AGENT_PHONE_ID, { from: '919876543210', id: 'wamid.agent.status', text: 'start work on NCR-2026-018' })
   assert.match(statusCard, /\*Status change — not applied yet\*/)
@@ -1002,12 +1011,12 @@ test('WhatsApp agent talks freely, grounds answers in tools, saves drafts only a
   mockOllama.mode = 'hallucinate'
   const guarded = await askWhatsApp(base, AGENT_PHONE_ID, { from: '919876543210', id: 'wamid.agent.halluc', text: 'Which open observations are worst?' })
   assert.equal(guarded.includes('OBS-2026-999'), false)
-  assert.match(guarded, /SENTRAVA · Metro Rail Depot · Meera \(WhatsApp\)/)
+  assert.match(guarded, /SANTRA · Metro Rail Depot · Meera \(WhatsApp\)/)
 
   // If the model is down the sender still gets a reply.
   mockOllama.mode = 'error'
   const fallback = await askWhatsApp(base, AGENT_PHONE_ID, { from: '919876543210', id: 'wamid.agent.down', text: 'open observations please' })
-  assert.match(fallback, /SENTRAVA · Metro Rail Depot · Meera \(WhatsApp\)/)
+  assert.match(fallback, /SANTRA · Metro Rail Depot · Meera \(WhatsApp\)/)
   mockOllama.mode = 'normal'
 
   // "reset" forgets the conversation.
@@ -1485,13 +1494,23 @@ test('workforce controls: staff directory, security team, ID card rejection, leg
   assert.equal(adminCtx.canDeleteLegalDocs, true)
   assert.equal(adminCtx.canUploadInductionDocs, true)
   assert.equal(adminCtx.canReviewInductionDocs, true)
+  assert.equal(adminCtx.canViewDownloadDocs, true)
+  assert.equal(adminCtx.canUploadDownloadDocs, true)
+  assert.equal(adminCtx.canDeleteDownloadDocs, true)
   assert.equal(adminCtx.capabilities.canManageStaff, true)
+  assert.equal(adminCtx.capabilities.canUploadDownloadDocs, true)
   const safetyCtx = await ctx(tokens.safetyManager)
   assert.equal(safetyCtx.canManageStaff, false)
   assert.equal(safetyCtx.canManageSecurityTeam, true)
   assert.equal(safetyCtx.canControlIdCards, true)
   assert.equal(safetyCtx.canManageLegalDocs, true)
   assert.equal(safetyCtx.canReviewInductionDocs, true)
+  assert.equal(safetyCtx.canUploadDownloadDocs, true)
+  assert.equal(safetyCtx.canDeleteDownloadDocs, true)
+  const safetyOfficerCtx = await ctx(tokens.safetyOfficer)
+  assert.equal(safetyOfficerCtx.canViewDownloadDocs, true)
+  assert.equal(safetyOfficerCtx.canUploadDownloadDocs, true)
+  assert.equal(safetyOfficerCtx.canDeleteDownloadDocs, false)
   const hrCtx = await ctx(tokens.hr)
   assert.equal(hrCtx.canManageStaff, true)
   assert.equal(hrCtx.canManageSecurityTeam, false)
@@ -1499,22 +1518,32 @@ test('workforce controls: staff directory, security team, ID card rejection, leg
   assert.equal(hrCtx.canViewIdCardControl, true)
   assert.equal(hrCtx.canViewLegalDocs, false)
   assert.equal(hrCtx.canReviewInductionDocs, true)
+  assert.equal(hrCtx.canViewDownloadDocs, true)
+  assert.equal(hrCtx.canUploadDownloadDocs, false)
+  assert.equal(hrCtx.canDeleteDownloadDocs, false)
   const gateCtx = await ctx(tokens.gate)
   assert.equal(gateCtx.canViewSecurityTeam, true)
   assert.equal(gateCtx.canManageSecurityTeam, false)
   assert.equal(gateCtx.canViewIdCardControl, true)
   assert.equal(gateCtx.canControlIdCards, false)
   assert.equal(gateCtx.canViewLegalDocs, false)
+  assert.equal(gateCtx.canViewDownloadDocs, true)
+  assert.equal(gateCtx.canUploadDownloadDocs, false)
   const contractorCtx = await ctx(tokens.contractor)
   assert.equal(contractorCtx.role, 'contractor')
   assert.equal(contractorCtx.canUploadInductionDocs, true)
   assert.equal(contractorCtx.canReviewInductionDocs, false)
   assert.equal(contractorCtx.canManageStaff, false)
+  assert.equal(contractorCtx.canViewDownloadDocs, true)
+  assert.equal(contractorCtx.canUploadDownloadDocs, false)
+  assert.equal(contractorCtx.canDeleteDownloadDocs, false)
   assert.deepEqual(contractorCtx.createTypes, [])
   const qualityCtx = await ctx(tokens.quality)
   assert.equal(qualityCtx.canViewLegalDocs, false)
   assert.equal(qualityCtx.canViewInductionDocs, false)
   assert.equal(qualityCtx.canManageStaff, false)
+  assert.equal(qualityCtx.canViewDownloadDocs, true)
+  assert.equal(qualityCtx.canUploadDownloadDocs, false)
 
   // ---------- Staff directory (employees & contractors) with IN / OUT movements ----------
   const seededStaff = await api(authServer.baseUrl, '/api/staff', { projectId, headers: bearer(tokens.contractor) })
@@ -1545,7 +1574,7 @@ test('workforce controls: staff directory, security team, ID card rejection, leg
 
   const newEmployee = await api(authServer.baseUrl, '/api/staff', {
     method: 'POST', projectId, headers: bearer(tokens.admin),
-    body: { staffType: 'employee', name: 'Rahul Verma', department: 'Safety', roleTitle: 'Safety Steward', phone: '+91 98111 44556', email: 'rahul.verma@sentrava.in', idNumber: 'ID-DL-22019', joinedOn: '2025-03-15', notes: 'Joined NCR safety team.' },
+    body: { staffType: 'employee', name: 'Rahul Verma', department: 'Safety', roleTitle: 'Safety Steward', phone: '+91 98111 44556', email: 'rahul.verma@santra.example', idNumber: 'ID-DL-22019', joinedOn: '2025-03-15', notes: 'Joined NCR safety team.' },
   })
   assert.equal(newEmployee.status, 201)
   assert.match(newEmployee.data.staff.code, /^EMP-\d{4}$/)
@@ -1922,10 +1951,137 @@ test('workforce controls: staff directory, security team, ID card rejection, leg
   const contractorDeleteDenied = await api(authServer.baseUrl, `/api/induction-documents/${inductionDoc.id}`, { method: 'DELETE', projectId, headers: bearer(tokens.contractor) })
   assert.equal(contractorDeleteDenied.status, 403)
 
+  // ---------- Downloads library uploads per section ----------
+  const downloadsList = await api(authServer.baseUrl, '/api/download-documents?sectionId=checklists', { projectId, headers: bearer(tokens.contractor) })
+  assert.equal(downloadsList.status, 200)
+  assert.deepEqual(downloadsList.data.documents, [])
+  assert.equal(downloadsList.data.canUpload, false)
+  assert.equal(downloadsList.data.canDelete, false)
+  const downloadsBadSection = await api(authServer.baseUrl, '/api/download-documents?sectionId=not-a-section', { projectId, headers: bearer(tokens.contractor) })
+  assert.equal(downloadsBadSection.status, 400)
+
+  const checklistPdf = Buffer.from('%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n', 'utf8')
+  const permitSheet = Buffer.from('PK\u0003\u0004 pretend xlsx checklist bytes', 'utf8')
+  for (const [label, token] of [['hr', tokens.hr], ['gate', tokens.gate], ['contractor', tokens.contractor], ['quality', tokens.quality]]) {
+    const denied = await api(authServer.baseUrl, '/api/download-documents', {
+      method: 'POST', projectId, headers: bearer(token),
+      body: { sectionId: 'checklists', fileName: `${label}.pdf`, dataBase64: checklistPdf.toString('base64') },
+    })
+    assert.equal(denied.status, 403, `${label} should not upload downloads documents`)
+  }
+  const uploadInvalidSection = await api(authServer.baseUrl, '/api/download-documents', {
+    method: 'POST', projectId, headers: bearer(tokens.safetyOfficer),
+    body: { sectionId: 'unknown', fileName: 'check.pdf', dataBase64: checklistPdf.toString('base64') },
+  })
+  assert.equal(uploadInvalidSection.status, 400)
+  const uploadBadType = await api(authServer.baseUrl, '/api/download-documents', {
+    method: 'POST', projectId, headers: bearer(tokens.safetyOfficer),
+    body: { sectionId: 'checklists', fileName: 'payload.exe', dataBase64: checklistPdf.toString('base64') },
+  })
+  assert.equal(uploadBadType.status, 400)
+  const uploadEmpty = await api(authServer.baseUrl, '/api/download-documents', {
+    method: 'POST', projectId, headers: bearer(tokens.safetyOfficer),
+    body: { sectionId: 'checklists', fileName: 'empty.pdf', dataBase64: '' },
+  })
+  assert.equal(uploadEmpty.status, 400)
+  const uploadLongTitle = await api(authServer.baseUrl, '/api/download-documents', {
+    method: 'POST', projectId, headers: bearer(tokens.safetyOfficer),
+    body: { sectionId: 'checklists', title: 'x'.repeat(161), fileName: 'check.pdf', dataBase64: checklistPdf.toString('base64') },
+  })
+  assert.equal(uploadLongTitle.status, 400)
+  const uploadAllProjects = await api(authServer.baseUrl, '/api/download-documents', {
+    method: 'POST', projectId: 'all', headers: bearer(tokens.safetyOfficer),
+    body: { sectionId: 'checklists', fileName: 'check.pdf', dataBase64: checklistPdf.toString('base64') },
+  })
+  assert.equal(uploadAllProjects.status, 409)
+
+  const uploadedChecklist = await api(authServer.baseUrl, '/api/download-documents', {
+    method: 'POST', projectId, headers: bearer(tokens.safetyOfficer),
+    body: { sectionId: 'checklists', title: 'Gondola daily checklist', description: 'Blank checklist for site use', fileName: 'Gondola_Checklist.pdf', dataBase64: checklistPdf.toString('base64') },
+  })
+  assert.equal(uploadedChecklist.status, 201)
+  const checklistDoc = uploadedChecklist.data.document
+  assert.equal(checklistDoc.sectionId, 'checklists')
+  assert.equal(checklistDoc.projectId, projectId)
+  assert.equal(checklistDoc.title, 'Gondola daily checklist')
+  assert.equal(checklistDoc.description, 'Blank checklist for site use')
+  assert.equal(checklistDoc.fileName, 'Gondola_Checklist.pdf')
+  assert.equal(checklistDoc.mimeType, 'application/pdf')
+  assert.equal(checklistDoc.sizeBytes, checklistPdf.length)
+  assert.equal(checklistDoc.uploadedBy, 'safety.officer')
+  assert.equal(checklistDoc.uploaderName, 'Meera S.')
+  assert.equal(checklistDoc.uploaderRole, 'safety_officer')
+  assert.equal('attachmentId' in checklistDoc, false)
+
+  const uploadedPermit = await api(authServer.baseUrl, '/api/download-documents', {
+    method: 'POST', projectId, headers: bearer(tokens.safetyManager),
+    body: { sectionId: 'work-permits', fileName: 'Lifting_Permit_Template.xlsx', dataBase64: permitSheet.toString('base64') },
+  })
+  assert.equal(uploadedPermit.status, 201)
+  const permitDoc = uploadedPermit.data.document
+  assert.equal(permitDoc.sectionId, 'work-permits')
+  assert.equal(permitDoc.title, 'Lifting Permit Template')
+  assert.equal(permitDoc.description, '')
+  assert.equal(permitDoc.mimeType, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+
+  const checklistsOnly = await api(authServer.baseUrl, '/api/download-documents?sectionId=checklists', { projectId, headers: bearer(tokens.hr) })
+  assert.equal(checklistsOnly.status, 200)
+  assert.deepEqual(checklistsOnly.data.documents.map((doc) => doc.id), [checklistDoc.id])
+  assert.equal(checklistsOnly.data.canUpload, false)
+  const permitsOnly = await api(authServer.baseUrl, '/api/download-documents?sectionId=work-permits', { projectId, headers: bearer(tokens.contractor) })
+  assert.deepEqual(permitsOnly.data.documents.map((doc) => doc.id), [permitDoc.id])
+  const allUploads = await api(authServer.baseUrl, '/api/download-documents', { projectId, headers: bearer(tokens.admin) })
+  assert.deepEqual(new Set(allUploads.data.documents.map((doc) => doc.id)), new Set([checklistDoc.id, permitDoc.id]))
+  assert.equal(allUploads.data.canUpload, true)
+  assert.equal(allUploads.data.canDelete, true)
+  const otherProjectUploads = await api(authServer.baseUrl, '/api/download-documents', { projectId: 'PR-2026-014', headers: bearer(tokens.safetyManager) })
+  assert.equal(otherProjectUploads.status, 200)
+  assert.equal(otherProjectUploads.data.documents.length, 0)
+
+  const pdfDownload = await fetch(`${authServer.baseUrl}/api/download-documents/${checklistDoc.id}/download?disposition=inline`, {
+    headers: { 'x-project-id': projectId, ...bearer(tokens.hr) },
+  })
+  assert.equal(pdfDownload.status, 200)
+  assert.equal(pdfDownload.headers.get('content-type'), 'application/pdf')
+  assert.match(pdfDownload.headers.get('content-disposition'), /^inline; filename="Gondola_Checklist.pdf"/)
+  assert.deepEqual(Buffer.from(await pdfDownload.arrayBuffer()), checklistPdf)
+  const sheetDownload = await fetch(`${authServer.baseUrl}/api/download-documents/${permitDoc.id}/download?disposition=inline`, {
+    headers: { 'x-project-id': projectId, ...bearer(tokens.contractor) },
+  })
+  assert.equal(sheetDownload.status, 200)
+  assert.equal(sheetDownload.headers.get('content-type'), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+  assert.match(sheetDownload.headers.get('content-disposition'), /^attachment; filename="Lifting_Permit_Template.xlsx"/)
+  assert.deepEqual(Buffer.from(await sheetDownload.arrayBuffer()), permitSheet)
+  const downloadOutOfScopeDoc = await fetch(`${authServer.baseUrl}/api/download-documents/${checklistDoc.id}/download`, {
+    headers: { 'x-project-id': 'PR-2026-014', ...bearer(tokens.safetyManager) },
+  })
+  assert.equal(downloadOutOfScopeDoc.status, 404)
+  const downloadMissingDoc = await fetch(`${authServer.baseUrl}/api/download-documents/no-such-doc/download`, {
+    headers: { 'x-project-id': projectId, ...bearer(tokens.safetyManager) },
+  })
+  assert.equal(downloadMissingDoc.status, 404)
+
+  const officerDeleteDenied = await api(authServer.baseUrl, `/api/download-documents/${checklistDoc.id}`, { method: 'DELETE', projectId, headers: bearer(tokens.safetyOfficer) })
+  assert.equal(officerDeleteDenied.status, 403)
+  const deleteAllProjects = await api(authServer.baseUrl, `/api/download-documents/${checklistDoc.id}`, { method: 'DELETE', projectId: 'all', headers: bearer(tokens.safetyManager) })
+  assert.equal(deleteAllProjects.status, 409)
+  const deleteOutOfScope = await api(authServer.baseUrl, `/api/download-documents/${checklistDoc.id}`, { method: 'DELETE', projectId: 'PR-2026-014', headers: bearer(tokens.safetyManager) })
+  assert.equal(deleteOutOfScope.status, 404)
+  const deletedChecklist = await api(authServer.baseUrl, `/api/download-documents/${checklistDoc.id}`, { method: 'DELETE', projectId, headers: bearer(tokens.safetyManager) })
+  assert.equal(deletedChecklist.status, 200)
+  const afterChecklistDelete = await api(authServer.baseUrl, '/api/download-documents?sectionId=checklists', { projectId, headers: bearer(tokens.safetyOfficer) })
+  assert.deepEqual(afterChecklistDelete.data.documents, [])
+  const deletedDownload = await fetch(`${authServer.baseUrl}/api/download-documents/${checklistDoc.id}/download`, {
+    headers: { 'x-project-id': projectId, ...bearer(tokens.safetyManager) },
+  })
+  assert.equal(deletedDownload.status, 404)
+  const adminDeletesPermit = await api(authServer.baseUrl, `/api/download-documents/${permitDoc.id}`, { method: 'DELETE', projectId, headers: bearer(tokens.admin) })
+  assert.equal(adminDeletesPermit.status, 200)
+
   // Audit trail records the workforce-control actions for roles that have the matching capability.
   const audit = await api(authServer.baseUrl, '/api/audit?limit=200', { projectId, headers: bearer(tokens.admin) })
   const auditActions = audit.data.events.map((event) => event.action)
-  for (const expected of ['staff_created', 'staff_checked_in', 'staff_checked_out', 'security_team_added', 'security_team_removed', 'id_card_rejected', 'id_card_approved', 'id_card_reset', 'legal_document_stored', 'legal_copy_attached', 'induction_document_uploaded', 'induction_document_screened']) {
+  for (const expected of ['staff_created', 'staff_checked_in', 'staff_checked_out', 'security_team_added', 'security_team_removed', 'id_card_rejected', 'id_card_approved', 'id_card_reset', 'legal_document_stored', 'legal_copy_attached', 'induction_document_uploaded', 'induction_document_screened', 'download_document_uploaded', 'download_document_deleted']) {
     assert.ok(auditActions.includes(expected), `audit includes ${expected}`)
   }
   const safetyAudit = await api(authServer.baseUrl, '/api/audit?limit=200', { projectId, headers: bearer(tokens.safetyManager) })
@@ -1940,6 +2096,199 @@ test('workforce controls: staff directory, security team, ID card rejection, leg
   assert.equal(afterInductionDelete.data.documents.length, 0)
 })
 
+test('Biggie searches uploaded Downloads documents, answers from their extracted text and returns usable references', async () => {
+  const projectId = 'PR-2026-001'
+  const tokenFor = async (username) => {
+    const login = await loginAs(authServer.baseUrl, username)
+    assert.equal(login.status, 200, `${username} should sign in`)
+    return login.data.token
+  }
+  const tokens = {
+    safetyManager: await tokenFor('safety.manager'), safetyOfficer: await tokenFor('safety.officer'),
+    hr: await tokenFor('hr.manager'), contractor: await tokenFor('contractor'),
+  }
+  const reportText = Buffer.from(
+    'Monthly Safety Report - November 2026\nTotal observations: 200\nClosed: 180\nOpen: 20\nTraining sessions: 14\nToolbox talks: 32\nAverage manpower: 140',
+    'utf8',
+  )
+  const reportUpload = await api(authServer.baseUrl, '/api/download-documents', {
+    method: 'POST', projectId, headers: bearer(tokens.safetyOfficer),
+    body: {
+      sectionId: 'monthly', title: 'Monthly Safety Report November 2026', description: 'November monthly safety report',
+      fileName: 'Monthly_Safety_Report_Nov_2026.txt', dataBase64: reportText.toString('base64'),
+    },
+  })
+  assert.equal(reportUpload.status, 201)
+  const reportDoc = reportUpload.data.document
+  assert.equal(reportDoc.mimeType, 'text/plain')
+  for (const hidden of ['text', 'extractedText', 'extracted_text', 'textFormat', 'textNote', 'extractionNote', 'attachmentId']) {
+    assert.equal(hidden in reportDoc, false, `upload response omits ${hidden}`)
+  }
+
+  const scanPdf = Buffer.from('%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n', 'utf8')
+  const scanUpload = await api(authServer.baseUrl, '/api/download-documents', {
+    method: 'POST', projectId, headers: bearer(tokens.safetyOfficer),
+    body: { sectionId: 'monthly', title: 'October 2026 scan', description: 'Scanned monthly report', fileName: 'October_2026_scan.pdf', dataBase64: scanPdf.toString('base64') },
+  })
+  assert.equal(scanUpload.status, 201)
+  const scanDoc = scanUpload.data.document
+
+  const list = await api(authServer.baseUrl, '/api/download-documents?sectionId=monthly', { projectId, headers: bearer(tokens.hr) })
+  assert.equal(list.status, 200)
+  assert.deepEqual(new Set(list.data.documents.map((doc) => doc.id)), new Set([reportDoc.id, scanDoc.id]))
+  for (const doc of list.data.documents) {
+    for (const hidden of ['attachmentId', 'text', 'extractedText', 'extracted_text', 'textFormat', 'textNote']) {
+      assert.equal(hidden in doc, false, `list omits ${hidden}`)
+    }
+  }
+
+  // An HR manager cannot upload downloads documents but can ask Biggie, which reads the uploaded report's text.
+  const contentQuestion = await api(authServer.baseUrl, '/api/ai/chat', {
+    method: 'POST', projectId, headers: bearer(tokens.hr),
+    body: { message: 'What does the uploaded monthly report say about total observations and closed', language: 'en' },
+  })
+  assert.equal(contentQuestion.status, 200)
+  const answer = contentQuestion.data.reply
+  assert.match(answer.content, /^From the uploaded document "Monthly Safety Report November 2026" \(Monthly_Safety_Report_Nov_2026\.txt\):/)
+  assert.match(answer.content, /Total observations: 200/)
+  assert.match(answer.content, /Closed: 180/)
+  assert.equal(answer.meta.context.intent, 'document')
+  assert.equal(answer.meta.steps[0].kind, 'document')
+  const reference = answer.meta.references[0]
+  assert.equal(reference.kind, 'document')
+  assert.equal(reference.documentId, reportDoc.id)
+  assert.equal(reference.fileName, 'Monthly_Safety_Report_Nov_2026.txt')
+  assert.equal(reference.mimeType, 'text/plain')
+  assert.equal(reference.sectionId, 'monthly')
+  assert.ok(answer.meta.suggestedActions.some((action) => action.action === 'navigate' && action.target === 'downloads-monthly'))
+
+  // The reference opens the stored file through the existing document endpoint, in any signed-in role's project scope.
+  const opened = await fetch(`${authServer.baseUrl}/api/download-documents/${reference.documentId}/download?disposition=inline`, {
+    headers: { 'x-project-id': projectId, ...bearer(tokens.contractor) },
+  })
+  assert.equal(opened.status, 200)
+  assert.equal(opened.headers.get('content-type'), 'text/plain')
+  assert.deepEqual(Buffer.from(await opened.arrayBuffer()), reportText)
+
+  // "I need the monthly safety report" resolves by title/section, never needing the exact file name.
+  const handover = await api(authServer.baseUrl, '/api/ai/chat', {
+    method: 'POST', projectId, headers: bearer(tokens.contractor),
+    body: { message: 'I need the monthly safety report', language: 'en' },
+  })
+  assert.equal(handover.status, 200)
+  const handoverReply = handover.data.reply
+  assert.equal(handoverReply.meta.context.intent, 'document')
+  assert.equal(handoverReply.meta.context.mode, 'handover')
+  assert.equal(handoverReply.meta.references[0].documentId, reportDoc.id)
+  assert.match(handoverReply.content, /Monthly Safety Report November 2026 — Monthly_Safety_Report_Nov_2026\.txt/)
+  assert.match(handoverReply.content, /Use Open to preview it, or Download to save a copy\./)
+
+  // A follow-up in the same conversation hands over the same document.
+  const sendThis = await api(authServer.baseUrl, '/api/ai/chat', {
+    method: 'POST', projectId, headers: bearer(tokens.contractor),
+    body: { conversationId: handover.data.conversation.id, message: 'Send me this document', language: 'en' },
+  })
+  assert.equal(sendThis.status, 200)
+  assert.equal(sendThis.data.reply.meta.references[0].documentId, reportDoc.id)
+  assert.match(sendThis.data.reply.content, /Use Open to preview it, or Download to save a copy\./)
+
+  // Search by words inside the file rather than its name.
+  const byContent = await api(authServer.baseUrl, '/api/ai/chat', {
+    method: 'POST', projectId, headers: bearer(tokens.hr),
+    body: { message: 'I need a document about toolbox talks', language: 'en' },
+  })
+  assert.equal(byContent.status, 200)
+  assert.equal(byContent.data.reply.meta.references[0].documentId, reportDoc.id)
+
+  // A scanned PDF has no text layer: Biggie says it could not read the text and still returns the file to open.
+  const scan = await api(authServer.baseUrl, '/api/ai/chat', {
+    method: 'POST', projectId, headers: bearer(tokens.contractor),
+    body: { message: 'Summarise the October scan', language: 'en' },
+  })
+  assert.equal(scan.status, 200)
+  assert.match(scan.data.reply.content, /could not read its text: This PDF has no readable text layer \(it may be a scan or image\)\./)
+  assert.match(scan.data.reply.content, /You can still open or download the file below\./)
+  assert.equal(scan.data.reply.meta.references[0].documentId, scanDoc.id)
+  assert.equal(scan.data.reply.meta.steps[0].kind, 'document')
+
+  // Project scope: the same question in another project does not see this project's uploads.
+  const otherProject = await api(authServer.baseUrl, '/api/ai/chat', {
+    method: 'POST', projectId: 'PR-2026-014', headers: bearer(tokens.safetyManager),
+    body: { message: 'What does the uploaded monthly report say about total observations', language: 'en' },
+  })
+  assert.equal(otherProject.status, 200)
+  assert.match(otherProject.data.reply.content, /^No documents have been uploaded to this project's Downloads library yet\. Upload the file in Downloads → Monthly Reporting, then ask me again\./)
+  assert.deepEqual(otherProject.data.reply.meta.references ?? [], [])
+  assert.equal(otherProject.data.reply.meta.steps[0].kind, 'document')
+  assert.ok(otherProject.data.reply.meta.suggestedActions.some((action) => action.action === 'navigate' && action.target === 'downloads-monthly'))
+
+  // Static built-in Downloads forms are handed over with a direct Open/Download URL, in every project.
+  const confinedUrl = '/downloads/work-permits/CG-ORG-SFT-P-08-00_Confined_Space_Work_Permit.pdf'
+  for (const message of ['Show me the confined space permit', 'Show me the confindd space permit']) {
+    const staticPermit = await api(authServer.baseUrl, '/api/ai/chat', {
+      method: 'POST', projectId, headers: bearer(tokens.contractor),
+      body: { message, language: 'en' },
+    })
+    assert.equal(staticPermit.status, 200, message)
+    const reply = staticPermit.data.reply
+    assert.equal(reply.meta.context.intent, 'document', message)
+    assert.equal(reply.meta.context.mode, 'handover', message)
+    assert.equal(reply.meta.references.length, 1, message)
+    assert.equal(reply.meta.references[0].kind, 'document', message)
+    assert.equal(reply.meta.references[0].title, 'Confined Space Work Permit', message)
+    assert.equal(reply.meta.references[0].url, confinedUrl, message)
+    assert.equal(reply.meta.references[0].documentId, undefined, message)
+    assert.match(reply.content, /^I found this Downloads document in Work Permits:/, message)
+    assert.match(reply.content, /Use Open to preview it, or Download to save a copy\./, message)
+  }
+  const otherStatic = await api(authServer.baseUrl, '/api/ai/chat', {
+    method: 'POST', projectId: 'PR-2026-014', headers: bearer(tokens.safetyManager),
+    body: { message: 'Show the confined space permit PDF', language: 'en' },
+  })
+  assert.equal(otherStatic.status, 200)
+  assert.equal(otherStatic.data.reply.meta.references[0].url, confinedUrl)
+  assert.equal(otherStatic.data.reply.meta.references[0].documentId, undefined)
+  const otherListing = await api(authServer.baseUrl, '/api/ai/chat', {
+    method: 'POST', projectId: 'PR-2026-014', headers: bearer(tokens.safetyManager),
+    body: { message: 'Show me the uploaded documents', language: 'en' },
+  })
+  assert.equal(otherListing.status, 200)
+  assert.match(otherListing.data.reply.content, /^No documents have been uploaded to this project's Downloads library yet\./)
+  assert.deepEqual(otherListing.data.reply.meta.references ?? [], [])
+
+  // Built-in COSHH and monthly spreadsheets are searchable too, while an explicit "uploaded" request never falls back to them.
+  const coshhBuiltin = await api(authServer.baseUrl, '/api/ai/chat', {
+    method: 'POST', projectId, headers: bearer(tokens.contractor),
+    body: { message: 'Send me the COSHH assessment', language: 'en' },
+  })
+  assert.equal(coshhBuiltin.status, 200)
+  assert.equal(coshhBuiltin.data.reply.meta.references[0].title, 'COSHH Risk Assessment Sheet')
+  assert.equal(coshhBuiltin.data.reply.meta.references[0].url, '/downloads/coshh/COSHH_ASSESSMENT_SHEET.xlsx')
+  assert.equal(coshhBuiltin.data.reply.meta.references[0].documentId, undefined)
+  const missingUpload = await api(authServer.baseUrl, '/api/ai/chat', {
+    method: 'POST', projectId, headers: bearer(tokens.contractor),
+    body: { message: 'Send me the uploaded COSHH assessment', language: 'en' },
+  })
+  assert.equal(missingUpload.status, 200)
+  assert.match(missingUpload.data.reply.content, /^I could not find an uploaded document matching that request in Hazardous Substances \(COSHH\) for this project\./)
+  assert.deepEqual(missingUpload.data.reply.meta.references ?? [], [])
+  const dataSheet = await api(authServer.baseUrl, '/api/ai/chat', {
+    method: 'POST', projectId, headers: bearer(tokens.contractor),
+    body: { message: 'What does the monthly safety data sheet say about man-hours?', language: 'en' },
+  })
+  assert.equal(dataSheet.status, 200)
+  assert.equal(dataSheet.data.reply.meta.context.mode, 'content')
+  assert.match(dataSheet.data.reply.content, /^From the Downloads document "Monthly Project Safety Data Sheet – Dec 2026" \(CG-ORG-SFT-F-42-02_Monthly_Project_Safety_Data_Sheet_Dec\.xlsm\):/)
+  assert.equal(dataSheet.data.reply.meta.references[0].url, '/downloads/monthly/CG-ORG-SFT-F-42-02_Monthly_Project_Safety_Data_Sheet_Dec.xlsm')
+  assert.equal(dataSheet.data.reply.meta.references[0].documentId, undefined)
+  const liveQuestion = await api(authServer.baseUrl, '/api/ai/chat', {
+    method: 'POST', projectId, headers: bearer(tokens.contractor),
+    body: { message: 'Show open permits', language: 'en' },
+  })
+  assert.equal(liveQuestion.status, 200)
+  assert.notEqual(liveQuestion.data.reply.meta.context?.intent, 'document')
+})
+
 test('WhatsApp health shows whether Meta accepts the token, where it delivers, and the free replies used this month', async () => {
   const projectId = 'PR-2026-001'
   const lookups = () => mockGraph.requests.filter((request) => request.method === 'GET' && request.url.includes('?fields='))
@@ -1947,7 +2296,7 @@ test('WhatsApp health shows whether Meta accepts the token, where it delivers, a
   assert.equal(first.status, 200)
   assert.equal(first.data.meta.state, 'ok')
   assert.equal(first.data.meta.number, '+15550001234')
-  assert.equal(first.data.meta.name, 'SENTRAVA Test')
+  assert.equal(first.data.meta.name, 'SANTRA Test')
   assert.equal(first.data.meta.testNumber, true)
   assert.equal(first.data.meta.deliveringTo, 'https://sentrava.example/api/whatsapp/webhook')
   assert.match(lookups().at(-1).url, /\/1234567890\?fields=display_phone_number,verified_name,webhook_configuration$/)

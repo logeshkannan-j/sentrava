@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { agentConfig, agentStatus, customProvider, deepSeekProvider, extractWithModel, ollamaProvider, runAgent, toWhatsAppText } from './agent.mjs'
 import { allowedTypesForRole } from './access.mjs'
+import { builtinDownloadDocuments } from './download-catalogue.mjs'
 import { registers } from './registers.mjs'
 import { createStore } from './store.mjs'
 import { getWorkflowActions } from './workflows.mjs'
@@ -112,7 +113,7 @@ test('a failing provider falls back to the next one, and total failure returns n
 })
 
 test('WhatsApp formatting and confirmation phrases', () => {
-  assert.equal(toWhatsAppText('## Summary\n**3 open** permits\n- PTW-1\n- PTW-2\n\n\n\nSee [SENTRAVA](https://example.test)'), '*Summary*\n*3 open* permits\n• PTW-1\n• PTW-2\n\nSee SENTRAVA (https://example.test)')
+  assert.equal(toWhatsAppText('## Summary\n**3 open** permits\n- PTW-1\n- PTW-2\n\n\n\nSee [SANTRA](https://example.test)'), '*Summary*\n*3 open* permits\n• PTW-1\n• PTW-2\n\nSee SANTRA (https://example.test)')
   for (const yes of ['yes', 'YES', 'ok', 'Confirm', 'go ahead', 'seri', 'ஆம்', 'save it', '👍']) assert.ok(CONFIRM_PATTERN.test(yes), yes)
   for (const no of ['no', 'Cancel', 'vendam', 'வேண்டாம்']) assert.ok(CANCEL_PATTERN.test(no), no)
   for (const other of ['yes but change the priority', 'nothing', 'okay show permits']) {
@@ -348,6 +349,136 @@ test('WhatsApp agent drafts reports from one structured call and status changes 
   const yesFetch = async () => jsonResponse(200, { message: { content: 'PTW-2026-196 is pending approval. Just say YES when ready.' } })
   const yes = await runWhatsAppAgent({ ...common, text: 'hello there', config, fetchImpl: yesFetch })
   assert.equal(yes.reply, 'PTW-2026-196 is pending approval.')
+  store.close()
+})
+
+test('the WhatsApp agent is infused with the safety knowledge base and can look guidance up independently', async () => {
+  const store = createStore(':memory:', { seed: true })
+  const identity = { actorId: 'wa.guide', name: 'Meera S.', role: 'safety_officer' }
+  const common = { store, identity, projectId: 'PR-2026-001', permittedProjects: ['PR-2026-001'], allowedTypes: allowedTypesForRole('safety_officer'), scopedDashboard: passThroughDashboard, today: '2026-12-21' }
+  const session = createAgentSession(common)
+  const direct = await session.execute('search_safety_guidance', { query: 'confined space gas limits' })
+  assert.equal(direct.results[0].kind, 'guidance')
+  assert.equal(direct.results[0].source, 'Company permit checklist')
+  assert.ok(direct.results.some((hit) => hit.kind === 'checklist' && hit.title && hit.required.length > 0))
+  assert.match(JSON.stringify(direct.results), /oxygen 19\.5 % to 23\.5 %/)
+  const procedure = await session.execute('search_safety_guidance', { query: 'NCR procedure close', limit: 3 })
+  assert.ok(procedure.results.some((hit) => hit.kind === 'procedure' && hit.source === 'SANTRA procedure' && hit.steps.length > 0))
+  assert.deepEqual(await session.execute('search_safety_guidance', {}), { error: 'query is required.' })
+
+  // The live loop: the model looks the guidance up, gets sourced results, and answers from them.
+  const config = agentConfig({ OLLAMA_MODEL: 'tiny' })
+  const bodies = []
+  let calls = 0
+  const fetchImpl = async (url, init) => {
+    const body = JSON.parse(init.body)
+    bodies.push(body)
+    calls += 1
+    if (calls === 1) return jsonResponse(200, { message: { role: 'assistant', content: '<tool_call>{"name": "search_safety_guidance", "arguments": {"query": "confined space gas limits"}}</tool_call>' } })
+    return jsonResponse(200, { message: { role: 'assistant', content: 'For confined space entry, check the gas readings: oxygen 19.5 % to 23.5 %, flammable gas not above 10 % LEL, hydrogen sulphide not above 10 ppm and carbon monoxide not above 25 ppm. Source: company permit checklist.' } })
+  }
+  const result = await runWhatsAppAgent({ ...common, text: 'What are the gas limits before entering a confined space?', config, fetchImpl })
+  assert.deepEqual(result.toolsUsed, ['search_safety_guidance'])
+  assert.equal(result.provider, 'ollama')
+  assert.match(result.reply, /19\.5 % to 23\.5 %/)
+  assert.equal(bodies.length, 2)
+  const system = bodies[0].messages[0].content
+  assert.match(system, /Think independently:/)
+  assert.match(system, /Safety knowledge index \(87 topics; call search_safety_guidance for the details\):/)
+  assert.match(system, /Gas testing and safe air limits/)
+  assert.match(system, /Live snapshot of/)
+  assert.ok(bodies[0].tools.some((tool) => tool.function.name === 'search_safety_guidance'))
+  assert.match(bodies[0].tools.find((tool) => tool.function.name === 'search_safety_guidance').function.description, /safety knowledge base/)
+  const toolMessage = bodies[1].messages.find((message) => message.role === 'tool' && message.tool_name === 'search_safety_guidance')
+  const output = JSON.parse(toolMessage.content)
+  assert.equal(output.results[0].source, 'Company permit checklist')
+  assert.match(JSON.stringify(output.results), /oxygen 19\.5 % to 23\.5 %/)
+  store.close()
+})
+
+test('the WhatsApp agent runs ultra safety tools: risk analysis, toolbox talk, permit review and Downloads reading', async () => {
+  const store = createStore(':memory:', { seed: true })
+  const identity = { actorId: 'wa.ultra', name: 'Meera S.', role: 'safety_officer' }
+  const documents = [{
+    id: 'doc-nov', projectId: 'PR-2026-001', sectionId: 'monthly', title: 'Monthly Safety Report November 2026',
+    description: 'November monthly safety report', fileName: 'monthly-report-nov.txt', mimeType: 'text/plain', sizeBytes: 180,
+    createdAt: '2026-12-01T00:00:00.000Z', textFormat: 'text', textNote: '',
+    text: 'Monthly Safety Report - November 2026\nTotal observations: 200\nClosed: 180\nOpen: 20\nTraining sessions: 14',
+  }, ...builtinDownloadDocuments()]
+  const common = {
+    store, identity, projectId: 'PR-2026-001', permittedProjects: ['PR-2026-001'], allowedTypes: allowedTypesForRole('safety_officer'),
+    scopedDashboard: passThroughDashboard, today: '2026-12-21',
+  }
+  const session = createAgentSession({ ...common, loadDocuments: async () => documents })
+
+  const intel = await session.execute('site_risk_intel', {})
+  assert.ok(intel.totals.open > 0)
+  assert.ok(intel.watchlist.some((item) => item.code === 'PTW-2026-179' && /past its valid-until date/.test(item.why) && item.action))
+  assert.ok(intel.watchlist.some((item) => item.code === 'PTW-2026-196' && /waiting for approval/.test(item.why)))
+  assert.ok(intel.hotspots.every((spot) => spot.area && spot.area !== 'Metro Rail Depot' && spot.area !== 'All zones'))
+  assert.doesNotMatch(JSON.stringify(intel.hotspots), /Organization|Local node|Cloud|SharePoint/)
+
+  const talk = await session.execute('toolbox_talk', { topic: 'confined space' })
+  assert.equal(talk.kind, 'toolbox_talk')
+  assert.equal(talk.topicId, 'confined-space')
+  assert.equal(talk.source, 'Company permit checklist')
+  assert.equal(talk.checklist.form, 'Confined Space Entry Permit (form CG-ORG-SFT-P-08-00)')
+  assert.match(JSON.stringify(talk.beforeStart), /Oxygen is checked and is above 19\.5 %/)
+  const unknownTalk = await session.execute('toolbox_talk', { topic: 'xyzzy nonsense' })
+  assert.match(unknownTalk.error, /No safety topic matches/)
+
+  const permit = await session.execute('review_permit', { code: 'PTW-2026-196' })
+  assert.equal(permit.permit.code, 'PTW-2026-196')
+  assert.equal(permit.permitType, 'Confined space')
+  assert.equal(permit.statusCheck.waitingForApproval, true)
+  assert.match(permit.statusCheck.notes.join(' '), /Waiting for approval/)
+  assert.equal(permit.checklist.source, 'Company permit checklist')
+  assert.ok(permit.guidance.stopWork.length > 0)
+  assert.match((await session.execute('review_permit', { code: 'OBS-2026-066' })).error, /logged as Observation, not a permit/)
+  assert.match((await session.execute('review_permit', { code: 'PTW-2026-999' })).error, /No record PTW-2026-999/)
+
+  const found = await session.execute('search_download_documents', { query: 'monthly report closed observations', section: 'Monthly Reporting' })
+  assert.equal(found.documents[0].id, 'doc-nov')
+  assert.match(JSON.stringify(found.documents[0].matchingLines), /Closed: 180/)
+  const read = await session.execute('read_download_document', { document: 'doc-nov', query: 'training sessions' })
+  assert.match(read.text, /Training sessions: 14/)
+  assert.match(JSON.stringify(read.matchingLines), /Training sessions: 14/)
+  const builtIn = await session.execute('search_download_documents', { query: 'confined space permit' })
+  assert.ok(builtIn.documents.some((doc) => doc.builtin === true && doc.section === 'Work Permits'))
+
+  // Without a document loader the Downloads tools refuse instead of guessing; other tools still work.
+  const plain = createAgentSession(common)
+  assert.match((await plain.execute('search_download_documents', { query: 'permit' })).error, /not available/)
+  assert.ok((await plain.execute('site_risk_intel', {})).totals.records > 0)
+
+  // The live loop: the model reviews the permit with the tool and answers from the checked result.
+  const config = agentConfig({ OLLAMA_MODEL: 'tiny' })
+  const bodies = []
+  let calls = 0
+  const fetchImpl = async (url, init) => {
+    const body = JSON.parse(init.body)
+    bodies.push(body)
+    calls += 1
+    if (calls === 1) return jsonResponse(200, { message: { role: 'assistant', content: '<tool_call>{"name": "review_permit", "arguments": {"code": "PTW-2026-196"}}</tool_call>' } })
+    return jsonResponse(200, { message: { role: 'assistant', content: 'PTW-2026-196 is waiting for approval and its date 2026-12-18 has passed. Complete the safety check and approval before work starts; stop work if it has already started.' } })
+  }
+  const result = await runWhatsAppAgent({ ...common, text: 'Review permit PTW-2026-196 before the crew starts', config, fetchImpl, loadDocuments: async () => documents })
+  assert.deepEqual(result.toolsUsed, ['review_permit'])
+  assert.match(result.reply, /waiting for approval/)
+  assert.match(result.reply, /Complete the safety check/)
+  const system = bodies[0].messages[0].content
+  assert.match(system, /Use site_risk_intel/)
+  assert.match(system, /toolbox_talk for a toolbox talk/)
+  assert.match(system, /review_permit before advising/)
+  assert.match(system, /call search_download_documents/)
+  assert.ok(bodies[0].tools.some((tool) => tool.function.name === 'site_risk_intel'))
+  assert.ok(bodies[0].tools.some((tool) => tool.function.name === 'toolbox_talk'))
+  assert.ok(bodies[0].tools.some((tool) => tool.function.name === 'review_permit'))
+  assert.ok(bodies[0].tools.some((tool) => tool.function.name === 'search_download_documents'))
+  const toolMessage = bodies[1].messages.find((message) => message.role === 'tool' && message.tool_name === 'review_permit')
+  const output = JSON.parse(toolMessage.content)
+  assert.equal(output.permit.code, 'PTW-2026-196')
+  assert.equal(output.checklist.source, 'Company permit checklist')
   store.close()
 })
 

@@ -1,9 +1,9 @@
 {
   "version": 1,
-  "about": "Safety guidance Biggie answers from. Company permit checklist lines are quoted word for word from server/permit-catalog.mjs, SENTRAVA procedure lines from shared/procedures.json and shared/workflows.json; everything else is general good practice. Built by a script: edit the parts and rebuild rather than editing by hand.",
+  "about": "Safety guidance Biggie answers from. Company permit checklist lines are quoted word for word from server/permit-catalog.mjs, SANTRA procedure lines from shared/procedures.json and shared/workflows.json; everything else is general good practice. Built by a script: edit the parts and rebuild rather than editing by hand.",
   "sources": {
     "Company permit checklist": "Quoted from the company permit forms in server/permit-catalog.mjs.",
-    "SENTRAVA procedure": "Taken from the register procedures in shared/procedures.json and shared/workflows.json.",
+    "SANTRA procedure": "Taken from the register procedures in shared/procedures.json and shared/workflows.json.",
     "General good practice": "General construction good practice. Your site procedure and permit come first."
   },
   "topics": [
@@ -390,7 +390,7 @@
       "source": "Company permit checklist",
       "extra": [
         {
-          "source": "SENTRAVA procedure",
+          "source": "SANTRA procedure",
           "from": "LOTO register",
           "points": [
             "Try to start the equipment and test for voltage to prove zero energy.",
@@ -640,7 +640,7 @@
       "source": "Company permit checklist",
       "extra": [
         {
-          "source": "SENTRAVA procedure",
+          "source": "SANTRA procedure",
           "from": "Lifting plan procedure",
           "points": [
             "Check the load weight against the crane’s SWL at the working radius on the load chart.",
@@ -1028,7 +1028,7 @@
       },
       "extra": [
         {
-          "source": "SENTRAVA procedure",
+          "source": "SANTRA procedure",
           "from": "PPE register",
           "points": [
             "Issue PPE of the right type and size; write down who got it, the date and quantity.",
@@ -1149,7 +1149,7 @@
       ],
       "permitType": "",
       "register": "permit",
-      "source": "SENTRAVA procedure",
+      "source": "SANTRA procedure",
       "list": {
         "title": "Permit types in the company list",
         "items": [
@@ -1211,7 +1211,7 @@
       "stopWork": [],
       "permitType": "",
       "register": "observation",
-      "source": "SENTRAVA procedure",
+      "source": "SANTRA procedure",
       "list": {
         "title": "Observation categories in the register",
         "items": [
@@ -1271,7 +1271,7 @@
       "stopWork": [],
       "permitType": "",
       "register": "ncr",
-      "source": "SENTRAVA procedure",
+      "source": "SANTRA procedure",
       "related": [
         "capa",
         "five-whys",
@@ -1312,7 +1312,7 @@
       "stopWork": [],
       "permitType": "",
       "register": "capa",
-      "source": "SENTRAVA procedure",
+      "source": "SANTRA procedure",
       "list": {
         "title": "Where a CAPA can come from (register options)",
         "items": [
@@ -1376,7 +1376,7 @@
       "stopWork": [],
       "permitType": "",
       "register": "incident",
-      "source": "SENTRAVA procedure",
+      "source": "SANTRA procedure",
       "list": {
         "title": "Incident categories in the register",
         "items": [
@@ -1429,7 +1429,7 @@
       "stopWork": [],
       "permitType": "",
       "register": "near_miss",
-      "source": "SENTRAVA procedure",
+      "source": "SANTRA procedure",
       "list": {
         "title": "Potential severity recorded in the register",
         "items": [
@@ -1484,7 +1484,7 @@
       "stopWork": [],
       "permitType": "",
       "register": "inspection",
-      "source": "SENTRAVA procedure",
+      "source": "SANTRA procedure",
       "list": {
         "title": "Inspection types in the register",
         "items": [
@@ -1533,7 +1533,7 @@
       "stopWork": [],
       "permitType": "",
       "register": "audit",
-      "source": "SENTRAVA procedure",
+      "source": "SANTRA procedure",
       "list": {
         "title": "Audit types in the register",
         "items": [
@@ -1590,7 +1590,7 @@
       ],
       "permitType": "Work at height",
       "register": "scaffolding",
-      "source": "SENTRAVA procedure",
+      "source": "SANTRA procedure",
       "list": {
         "title": "Tag colours in the register",
         "items": [
@@ -1651,7 +1651,7 @@
       ],
       "permitType": "",
       "register": "equipment",
-      "source": "SENTRAVA procedure",
+      "source": "SANTRA procedure",
       "related": [
         "tpi",
         "maintenance-isolation",
@@ -1704,7 +1704,7 @@
       ],
       "permitType": "Lifting",
       "register": "lifting",
-      "source": "SENTRAVA procedure",
+      "source": "SANTRA procedure",
       "related": [
         "lifting-cranes",
         "slings-rigging",
@@ -1749,7 +1749,7 @@
       ],
       "permitType": "",
       "register": "tpi",
-      "source": "SENTRAVA procedure",
+      "source": "SANTRA procedure",
       "list": {
         "title": "Equipment types in the TPI register",
         "items": [
@@ -1817,7 +1817,7 @@
       ],
       "permitType": "",
       "register": "medical_fitness",
-      "source": "SENTRAVA procedure",
+      "source": "SANTRA procedure",
       "extra": [
         {
           "source": "Company permit checklist",
@@ -1875,7 +1875,7 @@
       ],
       "permitType": "",
       "register": "contractor",
-      "source": "SENTRAVA procedure",
+      "source": "SANTRA procedure",
       "related": [
         "safety-induction",
         "medical-fitness"
@@ -1919,7 +1919,7 @@
       "stopWork": [],
       "permitType": "",
       "register": "ppe",
-      "source": "SENTRAVA procedure",
+      "source": "SANTRA procedure",
       "related": [
         "ppe-by-task",
         "harness"
@@ -1972,7 +1972,7 @@
       ],
       "permitType": "Electrical",
       "register": "loto",
-      "source": "SENTRAVA procedure",
+      "source": "SANTRA procedure",
       "extra": [
         {
           "source": "Company permit checklist",
@@ -2028,7 +2028,7 @@
       "stopWork": [],
       "permitType": "",
       "register": "emergency",
-      "source": "SENTRAVA procedure",
+      "source": "SANTRA procedure",
       "related": [
         "emergency-response",
         "mock-drills",
@@ -2068,7 +2068,7 @@
       "stopWork": [],
       "permitType": "",
       "register": "mock_drill",
-      "source": "SENTRAVA procedure",
+      "source": "SANTRA procedure",
       "list": {
         "title": "Drill types in the register",
         "items": [
@@ -2130,7 +2130,7 @@
       "stopWork": [],
       "permitType": "",
       "register": "safety_committee",
-      "source": "SENTRAVA procedure",
+      "source": "SANTRA procedure",
       "related": [
         "inspections",
         "safety-statistics-register"
@@ -2178,7 +2178,7 @@
       ],
       "permitType": "",
       "register": "risk_assessment",
-      "source": "SENTRAVA procedure",
+      "source": "SANTRA procedure",
       "list": {
         "title": "What the register records",
         "items": [
@@ -2231,7 +2231,7 @@
       "stopWork": [],
       "permitType": "",
       "register": "training",
-      "source": "SENTRAVA procedure",
+      "source": "SANTRA procedure",
       "related": [
         "safety-induction",
         "toolbox-talks"
@@ -2261,7 +2261,7 @@
         "induction mudinjirucha",
         "pudhu thozhilaali"
       ],
-      "summary": "Nobody works on site before a safety induction. The induction covers the site hazards, site rules, PPE, emergency exits and the assembly point, and the worker signs the attendance sheet. In SENTRAVA a worker is cleared for site only after identity, eligibility and induction are checked.",
+      "summary": "Nobody works on site before a safety induction. The induction covers the site hazards, site rules, PPE, emergency exits and the assembly point, and the worker signs the attendance sheet. In SANTRA a worker is cleared for site only after identity, eligibility and induction are checked.",
       "before": [
         "Enter the worker’s details, photo, blood group and emergency contact.",
         "Check the ID proof against the original, and that the worker is 18 or older.",
@@ -2280,7 +2280,7 @@
       ],
       "permitType": "",
       "register": "induction",
-      "source": "SENTRAVA procedure",
+      "source": "SANTRA procedure",
       "related": [
         "medical-fitness",
         "contractor-management",
@@ -2328,7 +2328,7 @@
       "stopWork": [],
       "permitType": "",
       "register": "visitor",
-      "source": "SENTRAVA procedure",
+      "source": "SANTRA procedure",
       "related": [
         "safety-induction",
         "emergency-response"
@@ -2377,7 +2377,7 @@
       "stopWork": [],
       "permitType": "",
       "register": "vehicle",
-      "source": "SENTRAVA procedure",
+      "source": "SANTRA procedure",
       "list": {
         "title": "Vehicle types in the register",
         "items": [
@@ -2430,7 +2430,7 @@
       "stopWork": [],
       "permitType": "",
       "register": "fire_extinguisher",
-      "source": "SENTRAVA procedure",
+      "source": "SANTRA procedure",
       "list": {
         "title": "What the register records for each extinguisher",
         "items": [
@@ -2487,7 +2487,7 @@
       "permitType": "",
       "permitNote": "Take the company permit that matches the job, for example Electrical for electrical isolation or Hot work if welding or cutting is needed, as your site procedure states.",
       "register": "maintenance",
-      "source": "SENTRAVA procedure",
+      "source": "SANTRA procedure",
       "related": [
         "loto-register",
         "equipment-tagging"
@@ -2534,7 +2534,7 @@
       "stopWork": [],
       "permitType": "",
       "register": "toolbox_talk",
-      "source": "SENTRAVA procedure",
+      "source": "SANTRA procedure",
       "list": {
         "title": "Ready topics (ask for a talk on any of them)",
         "items": [
@@ -2620,7 +2620,7 @@
       "stopWork": [],
       "permitType": "",
       "register": "safety_statistics",
-      "source": "SENTRAVA procedure",
+      "source": "SANTRA procedure",
       "related": [
         "safe-man-hours",
         "frequency-rate",
@@ -2664,7 +2664,7 @@
       "stopWork": [],
       "permitType": "",
       "register": "environment",
-      "source": "SENTRAVA procedure",
+      "source": "SANTRA procedure",
       "related": [
         "noise",
         "dust-silica",
@@ -2699,7 +2699,7 @@
       "stopWork": [],
       "permitType": "",
       "register": "safety_statistics",
-      "source": "SENTRAVA procedure",
+      "source": "SANTRA procedure",
       "formula": "Points lost on each item = count × weight. The report adds the points and sets the month’s score and its band as your company’s report format states.",
       "related": [
         "closure-rate",
@@ -2725,14 +2725,14 @@
         "compliance percentage evlo",
         "inakkam"
       ],
-      "summary": "The safety compliance figure on the SENTRAVA dashboard is the average of the monthly compliance scores recorded for the project, shown against the target. For a role that sees only some registers, it is worked out from that role’s own records as the share that are not overdue.",
+      "summary": "The safety compliance figure on the SANTRA dashboard is the average of the monthly compliance scores recorded for the project, shown against the target. For a role that sees only some registers, it is worked out from that role’s own records as the share that are not overdue.",
       "before": [],
       "controls": [],
       "ppe": [],
       "stopWork": [],
       "permitType": "",
       "register": "safety_statistics",
-      "source": "SENTRAVA procedure",
+      "source": "SANTRA procedure",
       "formula": "Compliance % = sum of the monthly compliance scores ÷ number of months. For a role that sees only some registers: (records − overdue records) ÷ records × 100.",
       "related": [
         "safety-score",
@@ -3277,7 +3277,7 @@
       "source": "General good practice",
       "extra": [
         {
-          "source": "SENTRAVA procedure",
+          "source": "SANTRA procedure",
           "from": "Lifting plan and lifting tools procedures",
           "points": [
             "Check the rigging arrangement, slings and shackles, and the named lift supervisor.",
@@ -3312,7 +3312,7 @@
         "hoist la pogalama",
         "passenger lift"
       ],
-      "summary": "Tower cranes and passenger or material hoists work over and beside people every day, so their safety devices and inspections matter. In SENTRAVA each one has a planned inspection and is tagged safe or unsafe. An unsafe tag means it is out of use until it is repaired and re-inspected.",
+      "summary": "Tower cranes and passenger or material hoists work over and beside people every day, so their safety devices and inspections matter. In SANTRA each one has a planned inspection and is tagged safe or unsafe. An unsafe tag means it is out of use until it is repaired and re-inspected.",
       "before": [
         "Check the third-party inspection certificate is valid.",
         "Do the operator’s daily check: brakes, limit switches, overload device, gates and interlocks, ropes and hooks.",
@@ -3348,7 +3348,7 @@
           ]
         },
         {
-          "source": "SENTRAVA procedure",
+          "source": "SANTRA procedure",
           "from": "Crane and hoist inspection procedure",
           "points": [
             "Inspect the item using the checklist.",
@@ -3520,7 +3520,7 @@
           ]
         },
         {
-          "source": "SENTRAVA procedure",
+          "source": "SANTRA procedure",
           "from": "Vehicle gate procedure",
           "points": [
             "Check brakes, lights, horn, reverse alarm and tyres.",
@@ -4089,7 +4089,7 @@
           ]
         },
         {
-          "source": "SENTRAVA procedure",
+          "source": "SANTRA procedure",
           "from": "Fire extinguisher register",
           "points": [
             "Extinguisher types in the register: ABC powder, CO₂, Foam, Water, Clean agent."
@@ -4417,7 +4417,7 @@
           ]
         },
         {
-          "source": "SENTRAVA procedure",
+          "source": "SANTRA procedure",
           "from": "Environment check procedure",
           "points": [
             "Take the reading or check the condition on the planned date.",
@@ -4618,7 +4618,7 @@
           ]
         },
         {
-          "source": "SENTRAVA procedure",
+          "source": "SANTRA procedure",
           "from": "Lifting plan procedure",
           "points": [
             "Stop the lift at once if wind, ground or signals become unsafe."
@@ -4764,7 +4764,7 @@
       "source": "General good practice",
       "extra": [
         {
-          "source": "SENTRAVA procedure",
+          "source": "SANTRA procedure",
           "from": "Emergency and worker procedures",
           "points": [
             "Check that alarms, first-aid kits and the assembly point are ready.",
@@ -4831,7 +4831,7 @@
       },
       "extra": [
         {
-          "source": "SENTRAVA procedure",
+          "source": "SANTRA procedure",
           "from": "Incident investigation procedure",
           "points": [
             "Find the root cause — ask “why” until you reach the real reason.",
@@ -5094,7 +5094,7 @@
       "source": "General good practice",
       "extra": [
         {
-          "source": "SENTRAVA procedure",
+          "source": "SANTRA procedure",
           "from": "Observation, permit and site activity procedures",
           "points": [
             "Make the area safe first: stop the work or put up a barricade.",
@@ -5236,7 +5236,7 @@
       "source": "General good practice",
       "extra": [
         {
-          "source": "SENTRAVA procedure",
+          "source": "SANTRA procedure",
           "from": "Welfare facility and welfare check procedures",
           "points": [
             "Check it on the planned dates and record the check.",

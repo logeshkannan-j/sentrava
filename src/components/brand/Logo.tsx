@@ -1,9 +1,9 @@
 import { cn } from '../../lib/utils'
 
-const MARK_SRC = '/brand/sentrava-mark.png'
+const MARK_SRC = '/brand/santra-mark.png'
 
 /**
- * SENTRAVA brand mark: the yellow hard-hat "S". The yellow never changes.
+ * SANTRA brand mark: the yellow hard-hat "S". The yellow never changes.
  * `tone` gives a one-colour version for the few places that need it (for example tiny badges).
  */
 export function ShieldMark({ size = 36, className, tone = 'gold', animated = false }: { size?: number; className?: string; tone?: 'gold' | 'mono' | 'light'; animated?: boolean }) {
@@ -36,12 +36,12 @@ export function Wordmark({ className, compact = false, light = false }: { classN
       // The negative margin takes back the space that letter-spacing adds after the last letter.
       style={{ letterSpacing: '0.2em', marginRight: '-0.2em' }}
     >
-      SENTRAVA
+      SANTRA
     </span>
   )
 }
 
-/** The mark with the name beside it and, where there is room for it, one line saying what SENTRAVA is for. */
+/** The mark with the name beside it and, where there is room for it, one line saying what SANTRA is for. */
 export function BrandLockup({ compact = false, light = false, size = 34, subtitle = false, animated = true, className }: { compact?: boolean; light?: boolean; size?: number; subtitle?: boolean; animated?: boolean; className?: string }) {
   return (
     <div data-theme={light ? 'dark' : undefined} className={cn('flex min-w-0 items-center gap-2.5', className)}>
@@ -49,23 +49,6 @@ export function BrandLockup({ compact = false, light = false, size = 34, subtitl
       <div className="flex min-w-0 flex-col justify-center">
         <Wordmark compact={compact} className="self-start" />
         {subtitle && !compact && <span className="mt-1 truncate text-meta font-medium leading-tight text-ink-3">Construction safety</span>}
-      </div>
-    </div>
-  )
-}
-
-/** A full-page "please wait" for the few seconds before the app can draw anything. */
-export function BrandedLoader({ label = 'Opening SENTRAVA', sublabel = 'This takes a few seconds.' }: { label?: string; sublabel?: string }) {
-  return (
-    <div className="fixed inset-0 z-[100] grid place-items-center bg-canvas p-6 text-ink" role="status" aria-live="polite">
-      <div className="flex flex-col items-center text-center">
-        <ShieldMark size={72} />
-        <Wordmark className="mt-5 text-h3" />
-        <div className="mt-8 h-1 w-44 overflow-hidden rounded-xs bg-line" aria-hidden="true">
-          <div className="h-full w-1/3 bg-ink-2" style={{ animation: 'splash-bar 1.1s ease-in-out infinite' }} />
-        </div>
-        <div className="mt-4 text-body font-medium text-ink">{label}…</div>
-        <div className="mt-1 text-label text-ink-3">{sublabel}</div>
       </div>
     </div>
   )

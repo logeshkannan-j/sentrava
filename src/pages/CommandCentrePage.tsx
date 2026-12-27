@@ -1,482 +1,297 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import {
-  Activity, AlertTriangle, ArrowRight, CheckCircle2, ClipboardCheck, Clock3, DoorOpen, Eye, FileBarChart, HardHat, Layers, Map,
-  RefreshCw, ScanLine, ShieldAlert, ShieldCheck, Sparkles, UserCheck, Users,
-} from 'lucide-react'
-import type { ReactNode } from 'react'
+import { AlertTriangle, CircleCheck, Eye, ScanLine, ShieldCheck } from 'lucide-react'
+import { useState } from 'react'
 import { useApp } from '../lib/app-context'
-import { getDashboard, getGate, getNotifications, getOverview } from '../lib/api'
-import { canCreateType, navByKey } from '../lib/navigation'
-import type { GateData, MonthlyReport, NotificationRow, OverviewData, RecordRow } from '../lib/types'
-import { cn, formatDate, formatRelative, humanizeAction, isOverdue, priorityTone, roleLabel, severityTone, statusTone } from '../lib/utils'
-import { Badge, Button, PageHeader, SignMark } from '../components/ui/primitives'
-import { EmptyState, ErrorState, KpiSkeleton, Skeleton } from '../components/ui/states'
-import { closedPercent, formatCount, latestScore, longMonth } from '../components/analytics/report-format'
+import { getDashboard, getGate, getOverview } from '../lib/api'
+import { canViewNavItem, navByKey, titleLabel } from '../lib/navigation'
+import type { AuditEvent, DashboardData, GateData, RecordRow, SiteZone } from '../lib/types'
+import { cn, formatDate, formatRelative, isOverdue, priorityTone, statusTone } from '../lib/utils'
+import { Badge, Button, PageHeader, Panel, RefreshButton } from '../components/ui/primitives'
+import { KpiStrip, type KpiItem } from '../components/ui/kpi'
+import { SegmentedControl } from '../components/ui/tabs'
+import { EmptyState, ErrorState, Skeleton } from '../components/ui/states'
+import { activityActor, activitySentence, isDocumentType, isSiteActivity } from '../components/analytics/activity-format'
 
+type AttentionTab = 'alerts' | 'approvals'
+
+/** Where the project overview looks for the zone to open first (set when a zone is pressed here). */
+const ZONE_KEY = 'sentrava.overview.zone'
+/** Rows of recent activity shown here; the audit log has the rest. */
+const ACTIVITY_ROWS = 6
+
+const plural = (count: number, word: string) => `${count.toLocaleString('en-IN')} ${word}${count === 1 ? '' : 's'}`
+/** A list row that is one button: the focus ring stays inside the panel's edge. */
+const rowButton = 'w-full text-left transition-colors hover:bg-surface-2 focus-visible:-outline-offset-2'
+
+/**
+ * What needs a decision now, and who is on site now. Everything else about the site is on the dashboard, the
+ * registers and the gate pages.
+ */
 export function CommandCentrePage() {
-  const { projectId, projects, navigate, openRecord, openAI, openQuickCreate, context } = useApp()
+  const { projectId, navigate, openRecord, context } = useApp()
   const canUseGate = Boolean(context?.canUseGate)
-  const ppeRequestCreate = navByKey['purchase-request']?.create
-  const canRaisePpeRequest = Boolean(ppeRequestCreate) && canCreateType('purchase_request', context)
   const queryClient = useQueryClient()
-  const activeProject = projects.find((project) => project.id === projectId)
-  const scopeName = projectId === 'all' ? 'All authorised projects' : activeProject?.name ?? 'Active project'
+  const [chosenTab, setChosenTab] = useState<AttentionTab | null>(null)
 
   const dashboardQuery = useQuery({ queryKey: ['dashboard', projectId], queryFn: ({ signal }) => getDashboard(signal) })
   const gateQuery = useQuery({ queryKey: ['gate', projectId], queryFn: ({ signal }) => getGate(signal) })
-  const notificationsQuery = useQuery({ queryKey: ['notifications', projectId], queryFn: ({ signal }) => getNotifications(signal) })
   const overviewQuery = useQuery({ queryKey: ['overview', projectId], queryFn: ({ signal }) => getOverview(signal) })
-
   const dashboard = dashboardQuery.data
-  const gate = gateQuery.data
-  const overview = overviewQuery.data
-  const notifications = notificationsQuery.data?.notifications ?? []
-  const report = dashboard?.monthlyReport ?? null
 
-  const refreshing = dashboardQuery.isFetching || gateQuery.isFetching || notificationsQuery.isFetching || overviewQuery.isFetching
+  const refreshing = dashboardQuery.isFetching || gateQuery.isFetching || overviewQuery.isFetching
   const refresh = () => {
-    void queryClient.invalidateQueries({ queryKey: ['dashboard', projectId] })
-    void queryClient.invalidateQueries({ queryKey: ['gate', projectId] })
-    void queryClient.invalidateQueries({ queryKey: ['notifications', projectId] })
-    void queryClient.invalidateQueries({ queryKey: ['overview', projectId] })
+    for (const key of ['dashboard', 'gate', 'overview']) void queryClient.invalidateQueries({ queryKey: [key, projectId] })
   }
+
+  const header = (
+    <PageHeader
+      title="Command centre"
+      note={projectId === 'all' ? 'Showing all projects together. Pick one project to act on alerts and approvals.' : undefined}
+      actions={
+        <>
+          <RefreshButton onClick={refresh} busy={refreshing} />
+          {canUseGate && <Button variant="primary" icon={<ScanLine size={16} />} onClick={() => navigate('worker-entry')}>Open gate terminal</Button>}
+        </>
+      }
+    />
+  )
 
   if (dashboardQuery.isLoading && !dashboard) {
     return (
-      <div className="space-y-5">
-        <PageHeader title="Command centre" description="Gates, alerts, approvals and site activity in one place." />
-        <KpiSkeleton count={4} />
-        <div className="grid gap-4 xl:grid-cols-12">
-          <div className="space-y-4 xl:col-span-8">{[...Array(3)].map((_, index) => <div key={index} className="surface p-5"><Skeleton className="h-4 w-44" /><div className="mt-4 space-y-2.5">{[...Array(3)].map((__, i) => <Skeleton key={i} className="h-14 rounded-lg" />)}</div></div>)}</div>
-          <div className="space-y-4 xl:col-span-4">{[...Array(3)].map((_, index) => <div key={index} className="surface p-5"><Skeleton className="h-4 w-36" /><div className="mt-4 space-y-2.5">{[...Array(3)].map((__, i) => <Skeleton key={i} className="h-10 rounded-lg" />)}</div></div>)}</div>
+      <div className="space-y-6">
+        {header}
+        <div className="grid gap-5 xl:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]" aria-busy="true">
+          <div className="surface space-y-3 p-5"><Skeleton className="h-5 w-40" />{[0, 1, 2].map((index) => <Skeleton key={index} className="h-12" />)}</div>
+          <div className="surface space-y-3 self-start p-5"><Skeleton className="h-5 w-28" /><Skeleton className="h-16" /></div>
         </div>
       </div>
     )
   }
   if (dashboardQuery.isError || !dashboard) {
     return (
-      <div className="space-y-5">
-        <PageHeader title="Command centre" description="Gates, alerts, approvals and site activity in one place." />
+      <div className="space-y-6">
+        {header}
         <ErrorState message={(dashboardQuery.error as Error)?.message ?? 'The command centre could not be loaded.'} onRetry={() => { void dashboardQuery.refetch() }} />
       </div>
     )
   }
 
+  const open = (record: { id: string; type?: string; module?: string }) => openRecord({ id: record.id, type: record.type, module: record.module })
+  const openZone = (zoneId: string) => {
+    try { sessionStorage.setItem(ZONE_KEY, zoneId) } catch { /* storage is off: the map opens on its first zone */ }
+    navigate('project-overview')
+  }
+  const zones = overviewQuery.data?.zones ?? []
+  const activity = dashboard.activityFeed.filter(isSiteActivity)
+
   return (
-    <div className="space-y-5">
-      <PageHeader
-        title="Command centre"
-        description={`Gate occupancy, alerts, approvals and site activity for ${scopeName}.`}
-        actions={
-          <>
-            <Button variant="secondary" size="sm" icon={<RefreshCw size={14} className={refreshing ? 'animate-spin' : undefined} />} onClick={refresh} disabled={refreshing}>Refresh</Button>
-            <Button variant="secondary" size="sm" icon={<Sparkles size={14} />} onClick={() => openAI()}>Ask Biggie</Button>
-            {canUseGate && <Button variant="primary" size="sm" icon={<ScanLine size={14} />} onClick={() => navigate('worker-entry')}>Open gate terminal</Button>}
-          </>
-        }
-      />
+    <div className="space-y-6">
+      {header}
 
-      {projectId === 'all' && (
-        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-line bg-warning-soft px-3.5 py-2.5 text-label text-ink">
-          <ShieldAlert size={16} className="text-warning" />
-          You are viewing all projects, so gate movements and new records are read-only. Pick one project to act on alerts and approvals.
+      <KpiStrip items={openWork(dashboard, navigate, context)} columns={3} hideWhenEmpty label="Open work" />
+
+      {/* Two columns on a wide screen; on a phone one list in the order of the numbers below. */}
+      <div className="flex flex-col gap-5 xl:grid xl:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)] xl:items-start">
+        <div className="contents xl:flex xl:flex-col xl:gap-5">
+          <NeedsAttention className="order-1" alerts={dashboard.alerts} approvals={dashboard.approvals} chosen={chosenTab} onChoose={setChosenTab} onOpen={open} />
+          {zones.length > 0 && <SiteZones className="order-4" zones={zones} onOpen={openZone} />}
         </div>
-      )}
-
-      {/* Key figures from the monthly safety report, when there is one */}
-      {report && <ReportFigures report={report} onOpen={() => navigate('monthly-report')} />}
-
-      {/* Status tiles */}
-      <div className="space-y-2.5">
-      {report && <SourceLabel>From the live registers, as of today</SourceLabel>}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        {report ? (
-          <StatusTile
-            label="Waiting for approval"
-            value={String(dashboard.stats.pendingApprovals)}
-            hint={dashboard.approvals.length ? [...new Set(dashboard.approvals.map((record) => record.module))].slice(0, 3).join(', ') : 'Nothing waiting'}
-            tone={dashboard.stats.pendingApprovals > 0 ? 'warning' : 'success'}
-          />
-        ) : (
-          <StatusTile
-            label="Safety compliance"
-            value={`${dashboard.stats.compliance}%`}
-            hint={`${dashboard.stats.complianceDelta >= 0 ? '+' : ''}${dashboard.stats.complianceDelta} pts vs previous, target ${dashboard.stats.complianceTarget}%`}
-            tone={dashboard.stats.compliance >= dashboard.stats.complianceTarget ? 'success' : 'warning'}
-            onClick={() => navigate('analytics')}
-          />
-        )}
-        <StatusTile
-          label="Workforce on site"
-          value={`${gate?.stats.insideWorkers ?? dashboard.stats.workforceInside}`}
-          suffix={`/ ${gate?.stats.totalWorkforce ?? dashboard.stats.totalWorkforce}`}
-          hint={`${gate?.stats.insideVisitors ?? 0} visitor${(gate?.stats.insideVisitors ?? 0) === 1 ? '' : 's'} inside, ${gate?.stats.vehiclesInside ?? 0} vehicle${(gate?.stats.vehiclesInside ?? 0) === 1 ? '' : 's'} inside`}
-          tone="info"
-          onClick={canUseGate ? () => navigate('gate-dashboard') : undefined}
-        />
-        <StatusTile
-          label="Active permits"
-          value={String(dashboard.stats.activePermits)}
-          hint={`${dashboard.stats.pendingPermitApprovals} awaiting approval, ${dashboard.stats.expiringPermits} expiring soon`}
-          tone={dashboard.stats.pendingPermitApprovals > 0 ? 'warning' : 'success'}
-          onClick={() => navigate('permits')}
-        />
-        <StatusTile
-          label="Open observations"
-          value={String(dashboard.stats.openObservations)}
-          hint={`${dashboard.stats.openObservationsOverdue} overdue, ${dashboard.stats.openIncidents} open incident${dashboard.stats.openIncidents === 1 ? '' : 's'}, ${dashboard.stats.openNcr} open NCR${dashboard.stats.openNcr === 1 ? '' : 's'}`}
-          tone={dashboard.stats.openObservationsOverdue > 0 ? 'critical' : 'gold'}
-          onClick={() => navigate('observations')}
-        />
-      </div>
-      </div>
-
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
-        {/* Left column */}
-        <div className="min-w-0 space-y-4 xl:col-span-8">
-          {/* Alerts */}
-          <section className="surface overflow-hidden">
-            <SectionBar title="Alerts requiring attention" hint={dashboard.alerts.length ? `${plural(dashboard.alerts.length, 'item')} due, expiring, overdue or low on stock` : 'Nothing due, expiring, overdue or low on stock'} />
-            {dashboard.alerts.length === 0 ? (
-              <EmptyState icon={<CheckCircle2 size={21} />} title="No active alerts" description="Expiring permits, low stock and overdue items will appear here." className="py-8" />
-            ) : (
-              <ul className="divide-y divide-line-soft">
-                {dashboard.alerts.slice(0, 6).map((record) => <AlertRow key={record.id} record={record} onOpen={() => openRecord({ id: record.id, type: record.type, module: record.module })} onOpenModule={() => navigate(moduleNav(record))} />)}
-              </ul>
-            )}
-          </section>
-
-          {/* Approvals */}
-          <section className="surface overflow-hidden">
-            <SectionBar title="Approvals and pending decisions" hint={dashboard.approvals.length ? `${plural(dashboard.approvals.length, 'item')} waiting for approval or checks` : 'Nothing waiting'} />
-            {dashboard.approvals.length === 0 ? (
-              <EmptyState icon={<CheckCircle2 size={21} />} title="Nothing awaiting approval" description="Pending permits, visitors and observations needing decision will appear here." className="py-8" />
-            ) : (
-              <ul className="divide-y divide-line-soft">
-                {dashboard.approvals.slice(0, 6).map((record) => <ApprovalRow key={record.id} record={record} onOpen={() => openRecord({ id: record.id, type: record.type, module: record.module })} />)}
-              </ul>
-            )}
-          </section>
-
-          {/* Activity */}
-          <section className="surface overflow-hidden">
-            <SectionBar title="Recent activity" hint="Latest submissions, approvals and closures" />
-            {dashboard.activityFeed.length === 0 ? (
-              <EmptyState icon={<Activity size={21} />} title="No activity yet" description="Submitting, approving or closing records will show up here." className="py-8" />
-            ) : (
-              <ol className="divide-y divide-line-soft">
-                {dashboard.activityFeed.slice(0, 8).map((event) => (
-                  <li key={event.id} className="flex items-start gap-3 px-4 py-3 sm:px-5">
-                    <Activity size={16} className="mt-1 shrink-0 text-ink-3" />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-ui">
-                        <span className="font-bold text-ink">{humanizeAction(event.action)}:</span>
-                        {event.recordId ? (
-                          <button type="button" onClick={() => openRecord({ id: event.recordId as string, type: event.recordType, module: event.module })} className="min-w-0 truncate font-semibold text-action hover:underline">{event.recordName ?? 'Open record'}</button>
-                        ) : <span className="min-w-0 truncate text-ink-2">{event.recordName ?? 'Record'}</span>}
-                      </div>
-                      <div className="mt-0.5 truncate text-meta text-ink-3">
-                        {event.actorId === context?.actorId ? 'You' : roleLabel(event.actorRole)}, {event.fromStatus ? `${event.fromStatus} to ${event.toStatus}` : event.toStatus}{event.reason ? `, ${event.reason}` : ''}
-                      </div>
-                    </div>
-                    <span className="shrink-0 whitespace-nowrap font-mono text-meta text-ink-3">{formatRelative(event.createdAt)}</span>
-                  </li>
-                ))}
-              </ol>
-            )}
-            <div className="border-t border-line-soft px-4 py-2.5 sm:px-5">
-              <Button variant="ghost" size="xs" onClick={() => navigate('audit-logs')}>View full history</Button>
-            </div>
-          </section>
-        </div>
-
-        {/* Right column */}
-        <div className="min-w-0 space-y-4 xl:col-span-4">
-          <GateSnapshot gate={gate} loading={gateQuery.isLoading} projectId={projectId} canUseGate={canUseGate} onOpen={() => navigate('gate-dashboard')} onTerminal={() => navigate('worker-entry')} />
-          <NotificationsSnapshot notifications={notifications} loading={notificationsQuery.isLoading} error={notificationsQuery.isError ? (notificationsQuery.error as Error).message : null} onOpen={() => navigate('notifications')} />
-          <ZonesSnapshot overview={overview} loading={overviewQuery.isLoading} onOpen={() => navigate('project-overview')} />
-          <section className="surface p-4">
-            <h2 className="mb-3 font-display text-sub font-semibold text-ink">Quick actions</h2>
-            <div className="grid grid-cols-2 gap-2">
-              <Button variant="secondary" size="sm" className="justify-start" icon={<Sparkles size={14} />} onClick={() => openAI()}>Ask Biggie</Button>
-              {canRaisePpeRequest && ppeRequestCreate && (
-                <Button variant="secondary" size="sm" className="justify-start" icon={<HardHat size={14} />} onClick={() => openQuickCreate(ppeRequestCreate)}>PPE request</Button>
-              )}
-              <Button variant="secondary" size="sm" className="justify-start" icon={<Eye size={14} />} onClick={() => openQuickCreate(null)}>New observation</Button>
-              <Button variant="secondary" size="sm" className="justify-start" icon={<Map size={14} />} onClick={() => navigate('project-overview')}>Site map</Button>
-              <Button variant="secondary" size="sm" className="justify-start" icon={<FileBarChart size={14} />} onClick={() => navigate('reports')}>Reports</Button>
-            </div>
-          </section>
+        <div className="contents xl:flex xl:flex-col xl:gap-5">
+          <GatesNow className="order-2" gate={gateQuery.data} loading={gateQuery.isLoading} />
+          {activity.length > 0 && (
+            <RecentActivity className="order-3" events={activity} currentActorId={context?.actorId} onOpen={open} onOpenHistory={canViewNavItem(navByKey['audit-logs'], context) ? () => navigate('audit-logs') : undefined} />
+          )}
         </div>
       </div>
     </div>
   )
 }
 
-/** Real documents keep their reference number in lists; other records lead with their name only. */
-const isDocumentType = (type?: string) => /permit|ncr|incident|gate_pass|^access$|^visitor$/.test(type ?? '')
-const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`
-
-/** Same colour rule as the Site safety score card on the dashboard. */
-const scoreTone = (score: number): 'success' | 'gold' | 'critical' => (score >= 81 ? 'success' : score >= 71 ? 'gold' : 'critical')
-
-function SourceLabel({ children }: { children: ReactNode }) {
-  return <div className="text-meta font-semibold text-ink-2">{children}</div>
+/** Open work that is not listed further down the page. Each figure opens its register. */
+function openWork(dashboard: DashboardData, navigate: (key: string) => void, context: ReturnType<typeof useApp>['context']): KpiItem[] {
+  const stats = dashboard.stats
+  const opens = (key: string, label: string, value: number) => (canViewNavItem(navByKey[key], context)
+    ? { onClick: () => navigate(key), actionLabel: `${label}: ${value}. Open the register` }
+    : {})
+  const permitNotes = [
+    stats.pendingPermitApprovals > 0 && `${stats.pendingPermitApprovals.toLocaleString('en-IN')} waiting for approval`,
+    stats.expiringPermits > 0 && `${stats.expiringPermits.toLocaleString('en-IN')} expiring soon`,
+  ].filter(Boolean).join(', ')
+  return [
+    {
+      id: 'permits', label: 'Active permits', value: stats.activePermits, icon: ShieldCheck, tone: stats.expiringPermits > 0 ? 'warning' : 'violet',
+      hint: permitNotes || undefined, ...opens('permits', 'Active permits', stats.activePermits),
+    },
+    {
+      id: 'observations', label: 'Open observations', value: stats.openObservations, icon: Eye, tone: stats.openObservationsOverdue > 0 ? 'critical' : 'info',
+      hint: stats.openObservationsOverdue > 0 ? `${stats.openObservationsOverdue.toLocaleString('en-IN')} overdue` : undefined,
+      ...opens('observations', 'Open observations', stats.openObservations),
+    },
+    {
+      id: 'incidents', label: 'Open incidents', value: stats.openIncidents, icon: AlertTriangle, tone: 'critical',
+      ...opens('incidents', 'Open incidents', stats.openIncidents),
+    },
+  ]
 }
 
-function ReportFigures({ report, onOpen }: { report: MonthlyReport; onOpen: () => void }) {
-  const data = report.data
-  const obs = data.observations?.month
-  const stats = data.statistics ?? {}
-  const score = latestScore(data)
-  const figures = [
-    obs && { label: 'Observations raised', value: formatCount(obs.total), hint: `${closedPercent(obs.closed, obs.total)}% closed` },
-    obs && { label: 'Still open', value: formatCount(obs.open), hint: obs.open === 0 ? 'Nothing open' : 'Observations' },
-    stats.safeManHours && { label: 'Safe man-hours', value: formatCount(stats.safeManHours.month), hint: 'This month' },
-    stats.firstAid && { label: 'First-aid cases', value: formatCount(stats.firstAid.month), hint: `${formatCount(stats.firstAid.cumulative)} since start` },
-    stats.nearHits && { label: 'Near hits', value: formatCount(stats.nearHits.month), hint: `${formatCount(stats.nearHits.cumulative)} since start` },
-    typeof data.averageManpower === 'number' && { label: 'Average manpower', value: formatCount(data.averageManpower), hint: data.daysWorked ? `${data.daysWorked} days worked` : 'Workers a day' },
-  ].filter(Boolean) as Array<{ label: string; value: string; hint: string }>
+/** Alerts and approvals in one panel. The switch between them shows only when both lists have something. */
+function NeedsAttention({ alerts, approvals, chosen, onChoose, onOpen, className }: {
+  alerts: RecordRow[]; approvals: RecordRow[]; chosen: AttentionTab | null; onChoose: (tab: AttentionTab) => void; onOpen: (record: RecordRow) => void; className?: string
+}) {
+  const both = alerts.length > 0 && approvals.length > 0
+  const tab: AttentionTab = both ? chosen ?? 'alerts' : alerts.length ? 'alerts' : 'approvals'
+  const rows = tab === 'alerts' ? alerts : approvals
   return (
-    <section className="surface overflow-hidden" aria-label={`From the ${longMonth(report.month)} monthly report`}>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line-soft px-4 py-3 sm:px-5">
-        <div className="min-w-0 flex-1 basis-[230px]">
-          <h2 className="font-display text-lead font-semibold text-ink">From the {longMonth(report.month)} monthly report</h2>
-          <p className="mt-0.5 text-meta leading-snug text-ink-2">Figures for the whole month, as reported. Live registers below show what is open today.</p>
-        </div>
-        {score && (
-          <span className="inline-flex items-center gap-1.5 text-label font-semibold text-ink-2">Site safety score <Badge tone={scoreTone(score.score)}>{score.score}{score.band ? `, ${score.band}` : ''}</Badge><span className="text-ink-3">{longMonth(score.month)}</span></span>
-        )}
-        <Button variant="secondary" size="xs" onClick={onOpen}>Open report</Button>
-      </div>
-      <dl className="grid grid-cols-2 gap-px bg-line-soft sm:grid-cols-3 xl:grid-cols-6">
-        {figures.map((item) => (
-          <div key={item.label} className="bg-surface px-4 py-3">
-            <dt className="text-meta font-semibold text-ink-2">{item.label}</dt>
-            <dd className="tabular mt-1 font-display text-h3 font-bold leading-none text-ink">{item.value}</dd>
-            <dd className="mt-1 text-meta text-ink-2">{item.hint}</dd>
-          </div>
-        ))}
-      </dl>
-    </section>
-  )
-}
-
-function moduleNav(record: RecordRow): string {
-  if (record.type === 'permit') return 'permits'
-  if (record.type === 'observation') return 'observations'
-  if (record.type === 'incident') return 'incidents'
-  if (record.type === 'ncr') return 'ncr'
-  if (record.type === 'ppe') return 'ppe'
-  if (record.type === 'equipment') return 'equipment'
-  if (record.type === 'visitor') return 'visitors'
-  return 'dashboard'
-}
-
-function StatusTile({ label, value, suffix, hint, tone, onClick }: { label: string; value: string; suffix?: string; hint: string; tone: 'success' | 'warning' | 'info' | 'critical' | 'gold'; onClick?: () => void }) {
-  const body = (
-    <>
-      <span className="min-w-0 flex-1">
-        <span className="flex items-center gap-2 text-label font-semibold text-ink-2"><SignMark tone={tone} />{label}</span>
-        <span className="mt-2 flex items-baseline gap-1.5">
-          <span className="tabular font-display text-d3 font-bold leading-none text-ink">{value}</span>
-          {suffix && <span className="text-label font-bold text-ink-3">{suffix}</span>}
-        </span>
-        <span className="mt-1.5 block text-meta leading-snug text-ink-2">{hint}</span>
-      </span>
-    </>
-  )
-  if (!onClick) return <div className="surface flex items-start gap-3 p-4 text-left">{body}</div>
-  return (
-    <button type="button" onClick={onClick} className="surface flex items-start gap-3 p-4 text-left hover:border-line-strong">
-      {body}
-    </button>
-  )
-}
-
-function SectionBar({ title, hint }: { title: string; hint: string }) {
-  return (
-    <div className="flex items-start gap-3 border-b border-line-soft px-4 py-3.5 sm:px-5">
-      <div className="min-w-0">
-        <h2 className="font-display text-lead font-semibold text-ink">{title}</h2>
-        <p className="mt-0.5 text-meta leading-snug text-ink-2">{hint}</p>
-      </div>
-    </div>
-  )
-}
-
-function AlertRow({ record, onOpen, onOpenModule }: { record: RecordRow; onOpen: () => void; onOpenModule: () => void }) {
-  const overdue = isOverdue(record.date, record.status)
-  return (
-    <li className="flex flex-wrap items-center gap-3 px-4 py-3 transition-colors hover:bg-surface-2 sm:px-5">
-      <span className="grid size-9 shrink-0 place-items-center text-ink-3">
-        {record.type === 'permit' ? <ShieldCheck size={18} /> : record.type === 'observation' ? <Eye size={18} /> : <AlertTriangle size={18} />}
-      </span>
-      <div className="min-w-0 flex-1 basis-[180px]">
-        <div className="flex min-w-0 items-center gap-x-2">
-          <span className="min-w-0 truncate text-ui font-bold text-ink">{record.name}</span>
-          {isDocumentType(record.type) && <span className="font-mono text-meta font-bold text-action">{record.code}</span>}
-        </div>
-        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-meta text-ink-3">
-          <span>{record.module}</span><span>{record.owner}</span>
-          <span className={cn('inline-flex items-center gap-1', overdue && 'font-bold text-critical')}><Clock3 size={12} />{formatDate(record.date)}{overdue ? ', overdue' : ''}</span>
-        </div>
-      </div>
-      <div className="ml-auto flex shrink-0 items-center gap-1.5">
-        <Badge tone={priorityTone(record.priority)}>{record.priority ?? 'Medium'}</Badge>
-        <Badge tone={statusTone(record.status)} dot>{record.status}</Badge>
-        <Button variant="secondary" size="xs" onClick={onOpen}>Open</Button>
-        <Button variant="ghost" size="xs" onClick={onOpenModule} aria-label={`Open ${record.module} module`}><ArrowRight size={14} /></Button>
-      </div>
-    </li>
-  )
-}
-
-function ApprovalRow({ record, onOpen }: { record: RecordRow; onOpen: () => void }) {
-  return (
-    <li className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 hover:bg-surface-2 sm:px-5">
-      <span className="grid size-9 shrink-0 place-items-center text-ink-3"><ClipboardCheck size={18} /></span>
-      <div className="min-w-0 flex-1 basis-[180px]">
-        <div className="flex min-w-0 items-center gap-x-2">
-          <span className="min-w-0 truncate text-ui font-bold text-ink">{record.name}</span>
-          {isDocumentType(record.type) && <span className="shrink-0 font-mono text-meta font-bold text-action">{record.code}</span>}
-        </div>
-        <div className="mt-0.5 truncate text-meta text-ink-3">{record.module}, {record.owner}, {record.date ? formatDate(record.date) : 'No due date'}{record.location ? `, ${record.location}` : ''}</div>
-      </div>
-      <div className="ml-auto flex shrink-0 items-center gap-2">
-        <Badge tone={statusTone(record.status)} dot>{record.status}</Badge>
-        <Button variant="secondary" size="xs" onClick={onOpen}>Review</Button>
-      </div>
-    </li>
-  )
-}
-
-function GateSnapshot({ gate, loading, projectId, canUseGate, onOpen, onTerminal }: { gate: GateData | undefined; loading: boolean; projectId: string; canUseGate: boolean; onOpen: () => void; onTerminal: () => void }) {
-  return (
-    <section className="surface overflow-hidden">
-      <div className="flex items-center gap-3 border-b border-line-soft px-4 py-3.5">
-        <div className="min-w-0 flex-1">
-          <h2 className="font-display text-lead font-semibold text-ink">Gate snapshot</h2>
-          <p className="mt-0.5 text-meta text-ink-2">Who is on site now and today’s gate movements</p>
-        </div>
-        {gate && <Badge tone={gate.stats.deniedToday > 0 ? 'warning' : 'success'} dot>{gate.stats.deniedToday > 0 ? `${gate.stats.deniedToday} denied today` : 'Gates clear'}</Badge>}
-      </div>
-      {loading && !gate ? (
-        <div className="grid grid-cols-2 gap-2 p-4">{[...Array(4)].map((_, index) => <Skeleton key={index} className="h-14 rounded-lg" />)}</div>
-      ) : !gate ? (
-        <div className="px-4 py-5 text-label text-ink-2">Gate data is not available right now.</div>
-      ) : (
-        <>
-          <div className="grid grid-cols-2 gap-2 p-4">
-            {[
-              { label: 'Workers inside', value: `${gate.stats.insideWorkers}/${gate.stats.totalWorkforce}`, icon: Users },
-              { label: 'Visitors inside', value: String(gate.stats.insideVisitors), icon: UserCheck },
-              { label: 'Vehicles inside', value: String(gate.stats.vehiclesInside), icon: DoorOpen },
-              { label: 'Pending approvals', value: String(gate.stats.pendingApprovals), icon: ClipboardCheck },
-            ].map((item) => {
-              const Icon = item.icon
-              return (
-                <div key={item.label} className="rounded-lg border border-line-soft bg-surface-2 px-3 py-2.5">
-                  <div className="flex items-center justify-between gap-1"><span className="text-meta font-semibold text-ink-2">{item.label}</span><Icon size={14} className="text-ink-3" /></div>
-                  <div className="tabular mt-1 font-display text-h3 font-bold leading-none text-ink">{item.value}</div>
-                </div>
-              )
-            })}
-          </div>
-          <ul className="space-y-1.5 px-4 pb-3">
-            {gate.gateLocations.map((location) => (
-              <li key={location.id} className="flex items-center gap-2 text-label">
-                <span className={cn('size-1.5 rounded-full', location.status === 'Open' ? 'bg-success' : 'bg-warning')} aria-hidden="true" />
-                <span className="min-w-0 flex-1 truncate font-semibold text-ink-2">{location.name}</span>
-                <span className="text-meta text-ink-3">{location.type}</span>
-                <Badge tone={statusTone(location.status)}>{location.status}</Badge>
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-      {canUseGate && (
-        <div className="flex flex-wrap gap-2 border-t border-line-soft px-4 py-3">
-          <Button variant="secondary" size="sm" icon={<DoorOpen size={14} />} onClick={onOpen} className="flex-1">Control room</Button>
-          <Button variant="secondary" size="sm" icon={<ScanLine size={14} />} onClick={onTerminal} disabled={projectId === 'all'} className="flex-1">Gate terminal</Button>
-        </div>
-      )}
-    </section>
-  )
-}
-
-function NotificationsSnapshot({ notifications, loading, error, onOpen }: { notifications: NotificationRow[]; loading: boolean; error: string | null; onOpen: () => void }) {
-  const sorted = [...notifications].sort((a, b) => Number(a.read) - Number(b.read)).slice(0, 4)
-  const unread = notifications.filter((item) => !item.read).length
-  return (
-    <section className="surface overflow-hidden">
-      <div className="flex items-center gap-3 border-b border-line-soft px-4 py-3.5">
-        <div className="min-w-0 flex-1">
-          <h2 className="font-display text-lead font-semibold text-ink">Notifications</h2>
-          <p className="mt-0.5 text-meta text-ink-2">{unread > 0 ? `${unread} unread of ${notifications.length}` : notifications.length ? 'All read' : 'None right now'}</p>
-        </div>
-        {unread > 0 && <Badge tone="gold" dot>{unread} new</Badge>}
-      </div>
-      {loading ? (
-        <div className="space-y-2 p-4">{[...Array(3)].map((_, index) => <Skeleton key={index} className="h-11 rounded-lg" />)}</div>
-      ) : error ? (
-        <div className="px-4 py-4 text-label text-critical">{error}</div>
-      ) : sorted.length === 0 ? (
-        <div className="px-4 py-5 text-label text-ink-2">Nothing new. Alerts and approval requests will show here.</div>
+    <Panel
+      title="Needs attention"
+      count={!both && rows.length ? rows.length : undefined}
+      flush={rows.length > 0}
+      className={className}
+      action={both ? (
+        <SegmentedControl
+          value={tab}
+          onChange={onChoose}
+          options={[{ value: 'alerts', label: plural(alerts.length, 'alert') }, { value: 'approvals', label: plural(approvals.length, 'approval') }]}
+        />
+      ) : undefined}
+    >
+      {rows.length === 0 ? (
+        <EmptyState icon={<CircleCheck size={22} strokeWidth={1.7} />} title="Nothing needs a decision" description="Expiring permits, overdue items and approvals show here." className="py-8" />
       ) : (
         <ul className="divide-y divide-line-soft">
-          {sorted.map((item) => (
-            <li key={item.id} className={cn('px-4 py-2.5', !item.read && 'bg-info-soft')}>
-              <div className="flex items-center gap-2">
-                <Badge tone={severityTone(item.severity)} dot>{item.severity}</Badge>
-                {!item.read && <span className="size-1.5 rounded-full bg-action" aria-label="Unread" />}
-                <span className="ml-auto shrink-0 font-mono text-meta text-ink-3">{formatRelative(item.createdAt)}</span>
-              </div>
-              <div className="mt-1 truncate text-ui font-bold text-ink">{item.title}</div>
-              <div className="mt-0.5 line-clamp-2 text-meta leading-snug text-ink-2">{item.body}</div>
-            </li>
-          ))}
+          {rows.map((record) => <AttentionRow key={record.id} record={record} due={tab === 'alerts'} onOpen={() => onOpen(record)} />)}
         </ul>
       )}
-      <div className="border-t border-line-soft px-4 py-2.5">
-        <Button variant="ghost" size="xs" icon={<ArrowRight size={12} />} onClick={onOpen}>Open notification centre</Button>
-      </div>
-    </section>
+    </Panel>
   )
 }
 
-function ZonesSnapshot({ overview, loading, onOpen }: { overview: OverviewData | undefined; loading: boolean; onOpen: () => void }) {
+/** One item to decide on. The whole row opens the record; "Review" marks it as the thing to press. */
+function AttentionRow({ record, due, onOpen }: { record: RecordRow; due: boolean; onOpen: () => void }) {
+  const overdue = due && isOverdue(record.date, record.status)
+  const urgent = /^(critical|high)$/i.test(record.priority ?? '')
+  const facts = [titleLabel(record.module), record.owner, isDocumentType(record.type) && record.code].filter(Boolean).join(', ')
   return (
-    <section className="surface overflow-hidden">
-      <div className="flex items-center gap-3 border-b border-line-soft px-4 py-3.5">
-        <div className="min-w-0 flex-1">
-          <h2 className="font-display text-lead font-semibold text-ink">Site zones</h2>
-          <p className="mt-0.5 truncate text-meta text-ink-2">{overview?.project ? `${overview.project.name}, people and open items by zone` : 'Project site map'}</p>
-        </div>
-      </div>
-      {loading ? (
-        <div className="space-y-2 p-4">{[...Array(3)].map((_, index) => <Skeleton key={index} className="h-10 rounded-lg" />)}</div>
-      ) : !overview ? (
-        <div className="px-4 py-5 text-label text-ink-2">Site map data is not available right now.</div>
-      ) : overview.zones.length === 0 ? (
-        <EmptyState icon={<Layers size={20} />} title="No site zones yet" description="Zones show here once the site layout is added. Permits, observations and incidents are in their own registers meanwhile." className="py-7" />
+    <li>
+      <button type="button" onClick={onOpen} className={cn(rowButton, 'group flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 sm:px-5')}>
+        <span className="min-w-0 flex-1 basis-56">
+          <span className="block truncate text-ui font-semibold text-ink">{record.name}</span>
+          <span className="mt-0.5 block text-meta leading-snug text-ink-3">
+            {facts}
+            {due && record.date && (
+              <span className={cn(overdue && 'font-semibold text-critical')}>{facts ? ', ' : ''}{overdue ? 'overdue since' : 'due'} {formatDate(record.date)}</span>
+            )}
+          </span>
+        </span>
+        <span className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-1.5">
+          {urgent && <Badge tone={priorityTone(record.priority)}>{record.priority}</Badge>}
+          <Badge tone={statusTone(record.status)}>{record.status}</Badge>
+          <span className="inline-flex h-8 items-center rounded-lg border border-line-control bg-surface px-2.5 text-label font-semibold text-ink transition-colors group-hover:border-line-strong">Review</span>
+        </span>
+      </button>
+    </li>
+  )
+}
+
+/** Who is inside the gate right now. The gate pages have the lists behind these counts. */
+function GatesNow({ gate, loading, className }: { gate: GateData | undefined; loading: boolean; className?: string }) {
+  const stats = gate?.stats
+  const counts = stats ? [
+    { label: 'Workers inside', value: stats.insideWorkers, of: stats.totalWorkforce },
+    { label: 'Visitors inside', value: stats.insideVisitors },
+    { label: 'Vehicles inside', value: stats.vehiclesInside },
+    { label: 'Waiting at the gate', value: stats.pendingApprovals },
+  ] : []
+  return (
+    <Panel
+      title="Gates now"
+      className={className}
+      action={stats && stats.deniedToday > 0 ? <Badge tone="warning">{stats.deniedToday.toLocaleString('en-IN')} refused today</Badge> : undefined}
+    >
+      {!gate ? (
+        loading
+          ? <div className="grid grid-cols-2 gap-4" aria-busy="true">{[0, 1, 2, 3].map((index) => <Skeleton key={index} className="h-11" />)}</div>
+          : <p className="text-label text-ink-2">The gate figures did not load. Press refresh to try again.</p>
       ) : (
-        <ul className="space-y-1.5 p-3">
-          {overview.zones.map((zone) => (
-            <li key={zone.id} className="flex items-center gap-2.5 rounded-lg border border-line-soft bg-surface-2 px-3 py-2">
-              <span className="size-2.5 shrink-0 rounded-sm" style={{ background: zone.color }} aria-hidden="true" />
-              <div className="min-w-0 flex-1">
-                <div className="truncate text-label font-bold text-ink">{zone.name}</div>
-                <div className="text-meta text-ink-3">{plural(zone.permits, 'permit')}, {plural(zone.observations, 'observation')}, {plural(zone.incidents, 'incident')}</div>
+        <>
+          <dl className="grid grid-cols-2 gap-x-4 gap-y-4">
+            {counts.map((item) => (
+              <div key={item.label} className="min-w-0">
+                <dt className="text-label text-ink-2">{item.label}</dt>
+                <dd className={cn('tabular mt-0.5 font-display text-h3 font-bold leading-tight', item.value > 0 ? 'text-ink' : 'text-ink-3')}>
+                  {item.value.toLocaleString('en-IN')}
+                  {item.of ? <span className="ml-1.5 text-label font-semibold text-ink-2">of {item.of.toLocaleString('en-IN')}</span> : null}
+                </dd>
               </div>
-              <span className="inline-flex shrink-0 items-center gap-1 font-mono text-meta font-bold text-ink-2"><Users size={14} />{zone.workforce}</span>
-            </li>
-          ))}
-        </ul>
+            ))}
+          </dl>
+          {gate.gateLocations.length > 0 && (
+            <ul className="mt-4 divide-y divide-line-soft border-t border-line-soft">
+              {gate.gateLocations.map((location) => (
+                <li key={location.id} className="flex min-h-10 items-center justify-between gap-3 py-1.5 last:pb-0">
+                  <span className="min-w-0 truncate text-label font-semibold text-ink">{location.name}</span>
+                  <Badge tone="neutral">{location.status}</Badge>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
       )}
-      <div className="border-t border-line-soft px-4 py-2.5">
-        <Button variant="ghost" size="xs" onClick={onOpen}>Open site map</Button>
-      </div>
-    </section>
+    </Panel>
+  )
+}
+
+function RecentActivity({ events, currentActorId, onOpen, onOpenHistory, className }: {
+  events: AuditEvent[]; currentActorId?: string; onOpen: (record: { id: string; type?: string; module?: string }) => void; onOpenHistory?: () => void; className?: string
+}) {
+  const row = 'block px-4 py-2.5 sm:px-5'
+  return (
+    <Panel
+      title="Recent activity"
+      flush
+      className={className}
+      action={onOpenHistory && events.length > ACTIVITY_ROWS ? <Button variant="ghost" size="xs" onClick={onOpenHistory}>Full history</Button> : undefined}
+    >
+      <ol className="divide-y divide-line-soft">
+        {events.slice(0, ACTIVITY_ROWS).map((event) => {
+          const text = (
+            <>
+              <span className="block break-words text-ui leading-snug text-ink">{activitySentence(event, activityActor(event, currentActorId))}</span>
+              <span className="mt-0.5 block text-meta text-ink-3">{formatRelative(event.createdAt)}</span>
+            </>
+          )
+          return (
+            <li key={event.id}>
+              {event.recordId
+                ? <button type="button" onClick={() => onOpen({ id: event.recordId as string, type: event.recordType, module: event.module })} className={cn(rowButton, row)}>{text}</button>
+                : <div className={row}>{text}</div>}
+            </li>
+          )
+        })}
+      </ol>
+    </Panel>
+  )
+}
+
+/** People and open items in each zone. Pressing a zone opens it on the site map. */
+function SiteZones({ zones, onOpen, className }: { zones: SiteZone[]; onOpen: (zoneId: string) => void; className?: string }) {
+  return (
+    <Panel title="Site zones" flush className={className}>
+      <ul className="divide-y divide-line-soft">
+        {zones.map((zone) => {
+          const items = [zone.permits > 0 && plural(zone.permits, 'permit'), zone.observations > 0 && plural(zone.observations, 'observation')].filter(Boolean).join(', ')
+          return (
+            <li key={zone.id}>
+              <button type="button" onClick={() => onOpen(zone.id)} className={cn(rowButton, 'flex min-h-12 flex-wrap items-center gap-x-4 gap-y-0.5 px-4 py-2.5 sm:px-5')}>
+                <span className="min-w-0 flex-1 basis-56 truncate text-ui font-semibold text-ink">{zone.name}</span>
+                {zone.incidents > 0 && <span className="text-label font-semibold text-critical">{plural(zone.incidents, 'incident')}</span>}
+                {items && <span className="text-label text-ink-2">{items}</span>}
+                {zone.workforce > 0 && <span className="tabular text-label text-ink-2">{plural(zone.workforce, 'worker')} inside</span>}
+              </button>
+            </li>
+          )
+        })}
+      </ul>
+    </Panel>
   )
 }

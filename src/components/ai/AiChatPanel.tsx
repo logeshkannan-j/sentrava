@@ -1,14 +1,14 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Check, ChevronRight, Copy, FileText, Loader2, Mic, Paperclip, Pencil, Send, Square, Volume2, X } from 'lucide-react'
+import { Check, ChevronRight, Copy, Download, Eye, FileText, Loader2, Mic, Paperclip, Pencil, Send, Square, Volume2, X } from 'lucide-react'
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { aiLanguages, type AiLanguage } from '../../lib/ai-presets'
-import { createRecord, getAiBriefing, getAiStatus } from '../../lib/api'
+import { createRecord, downloadDownloadDocument, getAiBriefing, getAiStatus, isInlinePreviewable, openAttachmentTab, viewDownloadDocument } from '../../lib/api'
 import { useApp } from '../../lib/app-context'
 import { useCopyToClipboard, useMediaQuery } from '../../lib/hooks'
 import { getNav } from '../../lib/navigation'
 import type { AiAsk, AiBriefing, AiMessage, AiProposal, AiReference, AiStatus, AiStep, CreateRecordInput, PromptAction, SourceRef } from '../../lib/types'
 import { cn, formatDate, formatTime, statusTone } from '../../lib/utils'
-import { Badge, Button, IconButton, SignMark } from '../ui/primitives'
+import { Badge, Button, ButtonLink, IconButton, SignMark } from '../ui/primitives'
 import { DetailGrid } from '../ui/tabs'
 import { InlineAlert, Skeleton } from '../ui/states'
 import { useToast } from '../ui/toast'
@@ -29,23 +29,23 @@ function words(value?: string | null): string {
 }
 
 const STEP_WORD: Record<string, string> = {
-  records: 'Records', report: 'Report', guidance: 'Safety guidance', procedure: 'Procedure', checklist: 'Checklist', calculation: 'Worked out',
+  records: 'Records', report: 'Report', guidance: 'Safety guidance', procedure: 'Procedure', checklist: 'Checklist', calculation: 'Worked out', document: 'Uploaded document',
 }
 const REFERENCE_WORD: Record<string, string> = {
-  procedure: 'Procedure', checklist: 'Checklist', guidance: 'Safety guidance', report: 'Report',
+  procedure: 'Procedure', checklist: 'Checklist', guidance: 'Safety guidance', report: 'Report', document: 'Uploaded document',
 }
 
 /** The plain line that says which brain writes the answers. */
 function brainLine(status?: AiStatus): string {
   const model = status && (status.engine === 'model' || (status.engine === undefined && status.configured))
   if (model) return `Answers are written by ${status.label?.trim() || status.model}, from this site’s records.`
-  return 'Answers come from this site’s records and SENTRAVA’s safety knowledge.'
+  return 'Answers come from this site’s records and SANTRA’s safety knowledge.'
 }
 
 /** What went wrong with a message, in words for site staff, with what to do next. */
 function friendlyError(message: string): string {
   if (/fetch|network|ECONN|unavailable|did not respond|timed? ?out|offline|server isn/i.test(message)) {
-    return 'SENTRAVA’s server could not be reached. Check your connection, then send it again.'
+    return 'SANTRA’s server could not be reached. Check your connection, then send it again.'
   }
   if (/\b(401|403)\b|sign in|signed in|session|not allowed|permission/i.test(message)) {
     return 'Your sign-in may have ended. Sign in again, then send it again.'
@@ -217,22 +217,112 @@ function Checked({ steps }: { steps: AiStep[] }) {
 }
 
 function From({ references }: { references: AiReference[] }) {
+  const toast = useToast()
+  const [busyId, setBusyId] = useState<string | null>(null)
+
+  const open = async (reference: AiReference) => {
+    if (!reference.documentId || busyId) return
+    const tab = openAttachmentTab()
+    setBusyId(reference.documentId)
+    try {
+      const result = await viewDownloadDocument(reference.documentId, reference.fileName || reference.title, tab)
+      if (result === 'downloaded') {
+        toast.toast({ title: 'Preview saved as a download', description: 'Your browser blocked the new tab, so the file was downloaded instead.', variant: 'info' })
+      }
+    } catch (caught) {
+      try { tab?.close() } catch { /* tab may already be closed */ }
+      toast.error('Could not open the document', (caught as Error).message)
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  const download = async (reference: AiReference) => {
+    if (!reference.documentId || busyId) return
+    setBusyId(reference.documentId)
+    try {
+      await downloadDownloadDocument(reference.documentId, reference.fileName || reference.title)
+      toast.success('Download started', reference.fileName || reference.title)
+    } catch (caught) {
+      toast.error('Download failed', (caught as Error).message)
+    } finally {
+      setBusyId(null)
+    }
+  }
+
   return (
     <div>
       <p className="text-label font-semibold text-ink-2">From</p>
       <ul className="mt-1 space-y-1.5">
-        {references.map((reference, index) => (
-          <li key={`${reference.title}-${index}`} className="flex gap-2 text-label">
-            <FileText size={16} className="mt-0.5 shrink-0 text-ink-3" aria-hidden="true" />
-            <span className="min-w-0">
-              <span className="flex flex-wrap items-baseline gap-x-2">
-                <span className="text-ink">{reference.title}</span>
-                {REFERENCE_WORD[reference.kind] && <span className="text-meta text-ink-3">{REFERENCE_WORD[reference.kind]}</span>}
+        {references.map((reference, index) => {
+          const busy = Boolean(reference.documentId) && busyId === reference.documentId
+          const canOpen = Boolean(reference.documentId) && isInlinePreviewable(reference.mimeType ?? '')
+          const staticHref = !reference.documentId && reference.url ? reference.url : null
+          const referenceWord = reference.kind === 'document' && staticHref ? 'Downloads form' : REFERENCE_WORD[reference.kind]
+          return (
+            <li key={`${reference.documentId ?? reference.title}-${index}`} className="flex gap-2 text-label">
+              <FileText size={16} className="mt-0.5 shrink-0 text-ink-3" aria-hidden="true" />
+              <span className="min-w-0">
+                <span className="flex flex-wrap items-baseline gap-x-2">
+                  <span className="text-ink">{reference.title}</span>
+                  {referenceWord && <span className="text-meta text-ink-3">{referenceWord}</span>}
+                </span>
+                {reference.note && <span className="block text-ink-2">{reference.note}</span>}
+                {reference.documentId && (
+                  <span className="mt-1.5 flex flex-wrap items-center gap-2">
+                    {canOpen && (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        disabled={busy}
+                        onClick={() => void open(reference)}
+                        aria-label={`Open ${reference.fileName || reference.title}`}
+                        icon={busy ? <Loader2 size={14} className="animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <Eye size={14} aria-hidden="true" />}
+                      >
+                        Open
+                      </Button>
+                    )}
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={busy}
+                      onClick={() => void download(reference)}
+                      aria-label={`Download ${reference.fileName || reference.title}`}
+                      icon={busy ? <Loader2 size={14} className="animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <Download size={14} aria-hidden="true" />}
+                    >
+                      Download
+                    </Button>
+                  </span>
+                )}
+                {staticHref && (
+                  <span className="mt-1.5 flex flex-wrap items-center gap-2">
+                    <ButtonLink
+                      href={staticHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      variant="secondary"
+                      size="sm"
+                      aria-label={`Open ${reference.fileName || reference.title}`}
+                    >
+                      <Eye size={14} aria-hidden="true" />
+                      Open
+                    </ButtonLink>
+                    <ButtonLink
+                      href={staticHref}
+                      download={reference.fileName || reference.title}
+                      variant="secondary"
+                      size="sm"
+                      aria-label={`Download ${reference.fileName || reference.title}`}
+                    >
+                      <Download size={14} aria-hidden="true" />
+                      Download
+                    </ButtonLink>
+                  </span>
+                )}
               </span>
-              {reference.note && <span className="block text-ink-2">{reference.note}</span>}
-            </span>
-          </li>
-        ))}
+            </li>
+          )
+        })}
       </ul>
     </div>
   )

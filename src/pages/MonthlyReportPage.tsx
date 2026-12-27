@@ -1,29 +1,41 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { AlertTriangle, CalendarCheck, CheckCircle2, FileText, Footprints, HeartPulse, MapPin, Printer, RefreshCw, ShieldAlert, UserRound } from 'lucide-react'
+import { Printer, RefreshCw } from 'lucide-react'
 import { useApp } from '../lib/app-context'
 import { getMonthlyReports } from '../lib/api'
-import type { MonthlyReportData } from '../lib/types'
+import type { MonthlyReport, MonthlyReportData } from '../lib/types'
 import { cn, formatDate, formatDateTime } from '../lib/utils'
-import { Badge, Button, PageHeader } from '../components/ui/primitives'
-import { ChartCard } from '../components/ui/chart-kit'
-import { EmptyState, ErrorState, KpiSkeleton, Skeleton } from '../components/ui/states'
-import { DataTable } from '../components/analytics/ReportCharts'
-import { CauseCard, HazardCard, ManpowerCard, ReportKpiRow, ScoreCard, StaffCard, TrainingCard } from '../components/analytics/MonthlyReportParts'
-import { closedPercent, formatCount, latestScore, longMonth, reportHas, unscoredMonths } from '../components/analytics/report-format'
+import { Badge, Button, PageHeader, Panel, SignMark } from '../components/ui/primitives'
+import { ChartCard, ChartLegend } from '../components/ui/chart-kit'
+import { KpiStrip } from '../components/ui/kpi'
+import { EmptyState, ErrorState, Skeleton } from '../components/ui/states'
+import { DropdownMenuItem, DropdownMenuLabel, MoreMenu } from '../components/ui/menu'
+import { ClosureList, RankedBars, ReportCard } from '../components/analytics/ReportCharts'
+import { CauseCard, HazardCard, ManpowerCard, ScoreCard, StaffCard, TrainingCard } from '../components/analytics/MonthlyReportParts'
+import { reportKpiItems } from '../components/analytics/kpi-items'
+import { closedColor, openColor } from '../components/analytics/chart-props'
+import { closedPercent, formatCount, longMonth, plural, reportHas, walkThroughCount } from '../components/analytics/report-format'
 
 type StatKey = keyof NonNullable<MonthlyReportData['statistics']>
 
-/** Shown in "Injuries and near hits", so the work-hours and training table leaves them out. */
-const INJURY_KEYS: StatKey[] = ['firstAid', 'medicalTreatment', 'nearHits', 'highPotential', 'permanentDisability', 'fatality']
-
-const STATISTIC_ROWS: Array<[StatKey, string]> = [
-  ['manDays', 'Man-days'], ['manHours', 'Man-hours'], ['safeManHours', 'Safe man-hours'],
-  ['inductionSessions', 'Induction sessions'], ['inductionAttendees', 'Workers inducted'],
-  ['tbtSessions', 'Toolbox talks'], ['tbtAttendees', 'Toolbox talk attendees'],
-  ['trainingSessions', 'Training sessions'], ['trainingAttendees', 'Training attendees'],
-  ['nearHits', 'Near hits'], ['firstAid', 'First-aid injuries'], ['medicalTreatment', 'Medical treatment cases'],
-  ['highPotential', 'High-potential near hits'], ['permanentDisability', 'Permanent disability'], ['fatality', 'Fatalities'],
+/** The report's statistics table, in two groups: the work and training done, then injuries and near hits. */
+const STATISTIC_GROUPS: Array<{ title: string; rows: Array<[StatKey, string]> }> = [
+  {
+    title: 'Work and training',
+    rows: [
+      ['manDays', 'Man-days'], ['manHours', 'Man-hours'], ['safeManHours', 'Safe man-hours'],
+      ['inductionSessions', 'Induction sessions'], ['inductionAttendees', 'Workers inducted'],
+      ['tbtSessions', 'Toolbox talks'], ['tbtAttendees', 'Toolbox talk attendees'],
+      ['trainingSessions', 'Training sessions'], ['trainingAttendees', 'Training attendees'],
+    ],
+  },
+  {
+    title: 'Injuries and near hits',
+    rows: [
+      ['firstAid', 'First-aid injuries'], ['medicalTreatment', 'Medical treatment cases'], ['nearHits', 'Near hits'],
+      ['highPotential', 'High-potential near hits'], ['permanentDisability', 'Permanent disability'], ['fatality', 'Fatalities'],
+    ],
+  },
 ]
 
 export function MonthlyReportPage() {
@@ -35,10 +47,10 @@ export function MonthlyReportPage() {
 
   if (query.isLoading) {
     return (
-      <div className="space-y-5">
-        <Skeleton className="h-20 w-full rounded-lg" />
-        <KpiSkeleton count={8} />
-        <div className="grid gap-4 xl:grid-cols-2">{[0, 1].map((index) => <div key={index} className="surface p-5"><Skeleton className="h-4 w-40" /><Skeleton className="mt-4 h-[220px] w-full rounded-xl" /></div>)}</div>
+      <div className="space-y-6" aria-busy="true">
+        <div className="space-y-2"><Skeleton className="h-8 w-80 max-w-full" /><Skeleton className="h-4 w-96 max-w-full" /></div>
+        <KpiStrip items={[]} loading />
+        <div className="grid gap-5 xl:grid-cols-2">{[0, 1].map((index) => <div key={index} className="surface p-5"><Skeleton className="h-4 w-40" /><Skeleton className="mt-4 h-[220px] w-full rounded-xl" /></div>)}</div>
       </div>
     )
   }
@@ -47,15 +59,9 @@ export function MonthlyReportPage() {
   }
   if (!report) {
     return (
-      <div className="space-y-5">
+      <div className="space-y-6">
         <PageHeader title="Monthly safety report" />
-        <div className="surface p-8">
-          <EmptyState
-            icon={<FileText size={22} />}
-            title="No monthly report in this scope"
-            description="The month's safety report appears here once your administrator adds it for this project."
-          />
-        </div>
+        <Panel><EmptyState title="No monthly report yet" description="It appears here once your administrator adds one for this project." /></Panel>
       </div>
     )
   }
@@ -63,273 +69,261 @@ export function MonthlyReportPage() {
   const project = projects.find((item) => item.id === report.projectId)
   const data = report.data
   const obs = data.observations
-  const stats = data.statistics ?? {}
-  const statisticRows = STATISTIC_ROWS.filter(([key]) => stats[key] && !INJURY_KEYS.includes(key))
-  const score = latestScore(data)
-  const missingScores = unscoredMonths(data)
-  const walkMissing = (data.walkThroughs ?? []).filter((walk) => !walk.date).length
-  const people = [
-    data.projectInCharge && { label: 'Project in-charge', value: data.projectInCharge },
-    data.safetyInCharge && { label: 'Safety in-charge', value: data.safetyInCharge },
-  ].filter(Boolean) as Array<{ label: string; value: string }>
+  // One quiet line under the title: where the site is, who runs it and how many days it worked.
+  const facts = [
+    project?.location,
+    data.projectInCharge && `Project in-charge: ${data.projectInCharge}`,
+    data.safetyInCharge && `Safety in-charge: ${data.safetyInCharge}`,
+    typeof data.daysWorked === 'number' && `${data.daysWorked} days worked`,
+  ].filter(Boolean) as string[]
+  const hasClosure = Boolean(obs?.month || obs?.tillDate || data.ncr)
+  const hasSiteChecks = Boolean(data.walkThroughs?.length || data.unsafeConditions?.length)
+  const hasStatistics = STATISTIC_GROUPS.some((group) => group.rows.some(([key]) => data.statistics?.[key]))
+  const hasContractors = Boolean(obs?.byContractor?.length || obs?.violations?.length)
+  const sideBySide = (reportHas.staff(report) || reportHas.causes(report))
 
   return (
-    <div className="space-y-5">
+    // The page prints as itself ("Print"), so the tints of its tiles and bars are kept on paper.
+    <div className="space-y-6 [print-color-adjust:exact]">
       <PageHeader
         title={`Safety performance, ${longMonth(report.month)}`}
-        // The report's own title ("Monthly Safety Performance Report – November 2026") only repeats the page title.
-        description={report.title && !/monthly safety performance report/i.test(report.title) ? report.title : undefined}
+        note={facts.length ? `${facts.join('. ')}.` : undefined}
         actions={(
           <>
             {reports.length > 1 && (
-              <label className="flex items-center gap-2 text-label font-semibold text-ink-2">
-                <span className="hidden sm:inline">Month</span>
-                <select value={report.month} onChange={(event) => setMonth(event.target.value)} className="field h-10 py-0 text-ui" aria-label="Report month">
-                  {reports.map((item) => <option key={`${item.projectId}-${item.month}`} value={item.month}>{longMonth(item.month)}</option>)}
-                </select>
-              </label>
+              <select value={report.month} onChange={(event) => setMonth(event.target.value)} className="field h-10 w-auto py-0 text-ui" aria-label="Report month">
+                {reports.map((item) => <option key={`${item.projectId}-${item.month}`} value={item.month}>{longMonth(item.month)}</option>)}
+              </select>
             )}
-            <Button variant="secondary" size="sm" icon={<RefreshCw size={13} className={query.isFetching ? 'animate-spin' : undefined} />} onClick={() => { void query.refetch() }} title="Load the latest copy of this report again">Reload report</Button>
-            <Button variant="secondary" size="sm" icon={<Printer size={13} />} onClick={() => window.print()}>Print or save PDF</Button>
+            <Button variant="primary" icon={<Printer size={16} />} onClick={() => window.print()}>Print</Button>
+            <MoreMenu label="Report options">
+              <DropdownMenuLabel>Loaded {formatDateTime(report.updatedAt)}</DropdownMenuLabel>
+              <DropdownMenuItem onSelect={() => { void query.refetch() }}><RefreshCw size={17} className="shrink-0 text-ink-3" />Reload report</DropdownMenuItem>
+            </MoreMenu>
           </>
         )}
-      >
-        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-label text-ink-2">
-          {project?.location && <span className="inline-flex items-center gap-1.5"><MapPin size={13} className="text-ink-3" />{project.location}</span>}
-          {people.map((person) => <span key={person.label} className="inline-flex items-center gap-1.5"><UserRound size={13} className="text-ink-3" />{person.label}: <span className="font-semibold text-ink">{person.value}</span></span>)}
-          {typeof data.daysWorked === 'number' && <span className="inline-flex items-center gap-1.5"><CalendarCheck size={13} className="text-ink-3" />{data.daysWorked} days worked</span>}
-        </div>
-      </PageHeader>
+      />
 
-      <ReportKpiRow report={report} />
+      {/* Average manpower is the first chart below, so it has no tile here. */}
+      <KpiStrip label={`Key figures for ${longMonth(report.month)}`} items={reportKpiItems(report, ['safeManHours', 'observations', 'firstAid', 'nearHits'])} />
 
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-        {statisticRows.length > 0 && (
-          <ChartCard title="Work hours and training" subtitle="This month and since the project started" bodyClassName="px-0 pb-1 pt-1 sm:px-0" className="xl:row-span-2">
-            <DataTable
-              table={{
-                columns: ['Measure', longMonth(report.month), 'Since start'],
-                numeric: [1, 2],
-                rows: statisticRows.map(([key, label]) => [label, formatCount(stats[key]?.month), formatCount(stats[key]?.cumulative)]),
-              }}
-            />
-          </ChartCard>
+      <div className="grid grid-cols-1 gap-5 xl:grid-cols-2 [&>*]:min-w-0">
+        {reportHas.manpower(report) && <ManpowerCard report={report} height={310} />}
+        {reportHas.score(report) && <ScoreCard report={report} details height={200} />}
+        {reportHas.training(report) && <TrainingCard report={report} className="xl:col-span-2" />}
+
+        {reportHas.hazards(report) && <HazardCard report={report} className={cn(!sideBySide && 'xl:col-span-2')} />}
+        {sideBySide && (
+          <div className={cn('flex flex-col gap-5 [&>*:last-child]:flex-1', !reportHas.hazards(report) && 'xl:col-span-2')}>
+            {reportHas.staff(report) && <StaffCard report={report} />}
+            {reportHas.causes(report) && <CauseCard report={report} />}
+          </div>
         )}
-        {reportHas.manpower(report) && <ManpowerCard report={report} />}
-        {reportHas.score(report) && <ScoreCard report={report} />}
+
+        {hasStatistics && <StatisticsCard report={report} className={cn(!(hasClosure || hasSiteChecks) && 'xl:col-span-2')} />}
+        {(hasClosure || hasSiteChecks) && (
+          <div className={cn('flex flex-col gap-5 [&>*:last-child]:flex-1', !hasStatistics && 'xl:col-span-2')}>
+            {hasClosure && <ClosureCard report={report} />}
+            {hasSiteChecks && <SiteChecksCard data={data} />}
+          </div>
+        )}
+
+        {hasContractors && <ContractorsCard report={report} className="xl:col-span-2" />}
       </div>
+    </div>
+  )
+}
 
-      {reportHas.training(report) && <TrainingCard report={report} />}
+/** The report's statistics: each measure for the month and since the project started, with first aid by body part. */
+function StatisticsCard({ report, className }: { report: MonthlyReport; className?: string }) {
+  const stats = report.data.statistics ?? {}
+  const groups = STATISTIC_GROUPS.map((group) => ({ ...group, rows: group.rows.filter(([key]) => stats[key]) })).filter((group) => group.rows.length)
+  const cases = report.data.firstAidCases ?? []
+  const cell = 'px-4 py-2 sm:px-5'
+  return (
+    <ChartCard
+      title="Statistics"
+      className={className}
+      bodyClassName="px-0 pb-0 pt-2 sm:px-0"
+      footer={cases.length ? <span className="py-0.5 text-ink-2">First-aid cases by body part: {cases.map((item) => `${item.bodyPart} ${formatCount(item.count)}`).join(', ')}.</span> : undefined}
+    >
+      <div className="muted-scroll overflow-x-auto">
+        <table className="w-full min-w-[300px] border-collapse text-ui">
+          <thead>
+            <tr className="border-y border-line bg-surface-2">
+              <th scope="col" className={cn(cell, 'text-left text-meta font-semibold text-ink-2')}>Measure</th>
+              <th scope="col" className={cn(cell, 'text-right text-meta font-semibold text-ink-2')}>{longMonth(report.month)}</th>
+              <th scope="col" className={cn(cell, 'text-right text-meta font-semibold text-ink-2')}>Since start</th>
+            </tr>
+          </thead>
+          {groups.map((group) => (
+            <tbody key={group.title} className="divide-y divide-line-soft border-b border-line-soft last:border-b-0">
+              <tr>
+                <th scope="colgroup" colSpan={3} className={cn(cell, 'pb-1 pt-3 text-left text-meta font-semibold text-ink-3')}>{group.title}</th>
+              </tr>
+              {group.rows.map(([key, label]) => {
+                const value = stats[key]
+                return (
+                  <tr key={key}>
+                    <th scope="row" className={cn(cell, 'text-left font-normal text-ink')}>{label}</th>
+                    <td className={cn(cell, 'tabular text-right font-semibold', value?.month ? 'text-ink' : 'text-ink-3')}>{formatCount(value?.month)}</td>
+                    <td className={cn(cell, 'tabular text-right text-ink-2')}>{formatCount(value?.cumulative)}</td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          ))}
+        </table>
+      </div>
+    </ChartCard>
+  )
+}
 
-      {obs && (
-        <section aria-label="Observations" className="space-y-4">
-          <h2 className="font-display text-title font-semibold text-ink">Observations</h2>
-          <div className="grid grid-cols-1 gap-3.5 md:grid-cols-3">
-            <TallyTile title={longMonth(report.month)} tally={obs.month} />
-            <TallyTile title="Since start" tally={obs.tillDate} />
-            <div className="surface p-4">
-              <div className="text-label font-semibold text-ink-2">Open observations by age</div>
-              <ul className="mt-2.5 space-y-1.5">
-                {(obs.openAgeing ?? []).map((bucket) => (
-                  <li key={bucket.label} className="flex items-center justify-between gap-2 text-ui">
-                    <span className="text-ink-2">{bucket.label}</span>
-                    <span className={cn('font-mono font-bold tabular-nums', bucket.count ? 'text-ink' : 'text-ink-3')}>{formatCount(bucket.count)}</span>
-                  </li>
-                ))}
-                {!obs.openAgeing?.length && <li className="text-ui text-ink-3">Not in this report</li>}
-              </ul>
-            </div>
-          </div>
-          <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-            {reportHas.hazards(report) && <HazardCard report={report} />}
-            <div className="grid min-w-0 grid-cols-1 gap-4">
-              {reportHas.staff(report) && <StaffCard report={report} />}
-              {reportHas.causes(report) && <CauseCard report={report} />}
-            </div>
-          </div>
-          <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-            {Boolean(obs.byContractor?.length) && (
-              <ChartCard title="By contractor" subtitle="Observations raised against each contractor" bodyClassName="px-0 pb-1 pt-1 sm:px-0">
-                <StickyTable
-                  columns={['Contractor', 'Raised', 'Closed', 'Open', 'Closed %']}
-                  rows={(obs.byContractor ?? []).map((row) => [row.name, formatCount(row.total), formatCount(row.closed), formatCount(row.open), `${closedPercent(row.closed, row.total)}%`])}
-                />
-              </ChartCard>
-            )}
-            {Boolean(obs.violations?.length) && (
-              <ChartCard title="Action taken on violations" subtitle="Warnings and card punches issued this month" bodyClassName="px-0 pb-1 pt-1 sm:px-0">
-                <DataTable
-                  table={{
-                    columns: ['Action', 'Count'],
-                    numeric: [1],
-                    rows: [...(obs.violations ?? []).map((row) => [row.name, formatCount(row.count)]), ['Total', formatCount((obs.violations ?? []).reduce((sum, row) => sum + row.count, 0))]],
-                  }}
-                />
-              </ChartCard>
-            )}
-          </div>
-        </section>
+/** One closure meter: a full-width bar split into closed and open, with the counts written out under it. */
+function ClosureMeter({ label, tally, noun }: { label: string; tally?: { total: number; closed: number; open: number }; noun: string }) {
+  if (!tally) return null
+  const share = closedPercent(tally.closed, tally.total)
+  return (
+    <li>
+      <div className="flex items-baseline justify-between gap-3">
+        <span className="text-ui font-semibold text-ink">{label}</span>
+        <span className="tabular text-ui font-semibold text-ink">{tally.total ? `${share}% closed` : `No ${noun}s raised`}</span>
+      </div>
+      {tally.total > 0 && (
+        <div className="mt-1.5 flex h-2.5 gap-0.5" aria-hidden="true">
+          {tally.closed > 0 && <span className={cn('h-full', tally.open === 0 && 'rounded-r-[4px]')} style={{ width: `${(tally.closed / tally.total) * 100}%`, background: closedColor }} />}
+          {tally.open > 0 && <span className="h-full min-w-[3px] flex-1 rounded-r-[4px]" style={{ background: openColor }} />}
+        </div>
       )}
+      <p className="tabular mt-1 text-label text-ink-2">{tally.total ? `${plural(tally.total, noun)} raised, ${formatCount(tally.closed)} closed, ${formatCount(tally.open)} open` : 'Nothing to close'}</p>
+    </li>
+  )
+}
 
-      <section aria-label="Injuries, NCRs and site checks" className="space-y-4">
-        <h2 className="font-display text-title font-semibold text-ink">Injuries, NCRs and site checks</h2>
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 xl:grid-cols-3">
-          <ChartCard title="Injuries and near hits" subtitle={`${longMonth(report.month)} and since the project started`} action={<HeartPulse size={14} className="text-ink-3" />}>
-            <ul className="space-y-1.5 px-2 pb-1">
-              {(['firstAid', 'medicalTreatment', 'nearHits', 'highPotential', 'permanentDisability', 'fatality'] as StatKey[]).filter((key) => stats[key]).map((key) => (
-                <li key={key} className="flex items-center justify-between gap-2 text-ui">
-                  <span className="text-ink-2">{STATISTIC_ROWS.find(([row]) => row === key)?.[1]}</span>
-                  <span className="font-mono tabular-nums"><span className={cn('font-bold', stats[key]?.month ? 'text-ink' : 'text-ink-3')}>{formatCount(stats[key]?.month)}</span><span className="text-ink-3">, {formatCount(stats[key]?.cumulative)} since start</span></span>
+/** Observations and NCRs, raised and closed, for the month and since the start, with the age of what is still open. */
+function ClosureCard({ report }: { report: MonthlyReport }) {
+  const data = report.data
+  const obs = data.observations
+  const ncr = data.ncr
+  const month = longMonth(report.month)
+  const rows = [
+    obs?.month && ['Observations', month, obs.month] as const,
+    obs?.tillDate && ['Observations', 'Since start', obs.tillDate] as const,
+    ncr?.month && ['NCRs', month, ncr.month] as const,
+    ncr?.tillDate && ['NCRs', 'Since start', ncr.tillDate] as const,
+  ].filter(Boolean) as Array<readonly [string, string, { total: number; closed: number; open: number }]>
+  return (
+    <ReportCard
+      title="Observations and NCRs"
+      table={{
+        columns: ['Record', 'Period', 'Raised', 'Closed', 'Open', 'Closed %'],
+        numeric: [2, 3, 4, 5],
+        rows: rows.map(([kind, period, tally]) => [kind, period, formatCount(tally.total), formatCount(tally.closed), formatCount(tally.open), tally.total ? `${closedPercent(tally.closed, tally.total)}%` : '—']),
+      }}
+    >
+      <div className="space-y-4 px-2 pb-1">
+        <div className="-mx-2"><ChartLegend items={[{ label: 'Closed', color: closedColor, shape: 'bar' }, { label: 'Open', color: openColor, shape: 'bar' }]} /></div>
+        {obs && (obs.month || obs.tillDate) && (
+          <section aria-label="Observations">
+            <h4 className="text-label font-semibold text-ink-3">Observations</h4>
+            <ul className="mt-2 space-y-3">
+              <ClosureMeter label={month} tally={obs.month} noun="observation" />
+              <ClosureMeter label="Since start" tally={obs.tillDate} noun="observation" />
+            </ul>
+            {Boolean(obs.openAgeing?.length) && (
+              <p className="mt-2.5 text-label text-ink-2">Still open by age: {(obs.openAgeing ?? []).map((bucket) => `${bucket.label.toLowerCase()} ${formatCount(bucket.count)}`).join(', ')}.</p>
+            )}
+          </section>
+        )}
+        {ncr && (ncr.month || ncr.tillDate) && (
+          <section aria-label="Non-conformance reports" className="border-t border-line-soft pt-3">
+            <h4 className="text-label font-semibold text-ink-3">Non-conformance reports (NCRs)</h4>
+            <ul className="mt-2 space-y-3">
+              <ClosureMeter label={month} tally={ncr.month} noun="NCR" />
+              <ClosureMeter label="Since start" tally={ncr.tillDate} noun="NCR" />
+            </ul>
+            {Boolean(ncr.byLevel?.length) && (
+              <p className="mt-2.5 text-label text-ink-2">By level: {(ncr.byLevel ?? []).map((level) => `${level.label} ${formatCount(level.count)}`).join(', ')}.</p>
+            )}
+          </section>
+        )}
+      </div>
+    </ReportCard>
+  )
+}
+
+/** The weekly walk-throughs with the project head, and the unsafe conditions the report calls out. */
+function SiteChecksCard({ data }: { data: MonthlyReportData }) {
+  const walks = data.walkThroughs ?? []
+  const count = walkThroughCount(data)
+  const conditions = data.unsafeConditions ?? []
+  const missing = count ? count.total - count.held : 0
+  return (
+    <ChartCard
+      title="Site checks"
+      action={count ? <Badge tone={missing ? 'warning' : 'success'}>{missing ? `${missing} not held` : 'All held'}</Badge> : undefined}
+    >
+      <div className="space-y-4 px-2 pb-1">
+        {walks.length > 0 && (
+          <section aria-label="Walk-throughs with the project head">
+            <h4 className="text-label font-semibold text-ink-3">Walk-throughs with the project head</h4>
+            <ul className="mt-1.5 divide-y divide-line-soft">
+              {walks.map((walk) => (
+                <li key={walk.label} className="flex min-h-10 items-center justify-between gap-3 text-ui">
+                  <span className="inline-flex items-center gap-2 text-ink"><SignMark tone={walk.date ? 'success' : 'warning'} size={11} />{walk.label}</span>
+                  {walk.date ? <span className="tabular text-ink">{formatDate(walk.date)}</span> : <span className="font-semibold text-ink">Not held</span>}
                 </li>
               ))}
             </ul>
-            {Boolean(data.firstAidCases?.length) && (
-              <div className="mx-2 mt-3 rounded-lg border border-line bg-surface-2 px-3 py-2.5">
-                <div className="text-meta font-semibold text-ink-3">First-aid cases by body part</div>
-                {(data.firstAidCases ?? []).map((item) => (
-                  <div key={item.bodyPart} className="mt-1.5 flex items-center justify-between gap-2 text-ui"><span className="font-semibold text-ink">{item.bodyPart}</span><span className="font-mono font-bold text-ink">{formatCount(item.count)}</span></div>
-                ))}
-              </div>
-            )}
-          </ChartCard>
-
-          {data.ncr && (
-            <ChartCard title="NCR status" subtitle="Non-conformance reports raised and closed" action={<Badge tone={data.ncr.tillDate?.open ? 'warning' : 'success'}>{data.ncr.tillDate?.open ? `${formatCount(data.ncr.tillDate.open)} open` : 'None open'}</Badge>}>
-              <div className="grid grid-cols-2 gap-2.5 px-2">
-                <TallyBlock title={longMonth(report.month)} tally={data.ncr.month} />
-                <TallyBlock title="Since start" tally={data.ncr.tillDate} />
-              </div>
-              {Boolean(data.ncr.byLevel?.length) && (
-                <div className="mt-3 flex flex-wrap gap-1.5 px-2 pb-1">
-                  {(data.ncr.byLevel ?? []).map((level) => <span key={level.label} className="rounded-md border border-line bg-surface-2 px-2 py-1 text-label text-ink-2">{level.label}: <span className="font-mono font-bold text-ink">{formatCount(level.count)}</span></span>)}
-                </div>
-              )}
-            </ChartCard>
-          )}
-
-          {Boolean(data.walkThroughs?.length) && (
-            <ChartCard title="Walk-throughs with the project head" subtitle="Weekly joint safety inspection" action={walkMissing ? <Badge tone="warning">{walkMissing} not held</Badge> : <Badge tone="success">All held</Badge>}>
-              <ul className="space-y-1.5 px-2 pb-1">
-                {(data.walkThroughs ?? []).map((walk) => (
-                  <li key={walk.label} className="flex items-center justify-between gap-2 text-ui">
-                    <span className="inline-flex items-center gap-2 text-ink-2"><Footprints size={13} className={walk.date ? 'text-success' : 'text-warning'} />{walk.label}</span>
-                    {walk.date ? <span className="font-mono font-bold text-ink">{formatDate(walk.date)}</span> : <Badge tone="warning">Not held</Badge>}
-                  </li>
-                ))}
-              </ul>
-            </ChartCard>
-          )}
-
-          {Boolean(data.unsafeConditions?.length) && (
-            <ChartCard title="Unsafe conditions highlighted" subtitle="Conditions called out in the report" action={<ShieldAlert size={14} className="text-ink-3" />}>
-              <ul className="space-y-2 px-2 pb-1">
-                {(data.unsafeConditions ?? []).map((condition) => (
-                  <li key={condition} className="flex items-start gap-2.5 text-ui leading-snug text-ink">
-                    <span className="mt-0.5 grid size-5 shrink-0 place-items-center rounded-md border border-warning/25 bg-warning-soft text-warning"><AlertTriangle size={11} /></span>{condition}
-                  </li>
-                ))}
-              </ul>
-            </ChartCard>
-          )}
-
-          {(score || data.negativeScores?.length) && (
-            <ChartCard
-              title="Score details"
-              subtitle="Latest score, deductions and the rating scale"
-              action={score ? <Badge tone={score.score >= 81 ? 'success' : score.score >= 71 ? 'warning' : 'critical'}>{score.score}{score.band ? `, ${score.band}` : ''}</Badge> : undefined}
-            >
-              <div className="space-y-3 px-2 pb-1 text-ui">
-                {score && <p className="text-ink-2">Latest score: <span className="font-bold text-ink">{score.score}</span> in {longMonth(score.month)}{score.band ? <> (<span className="font-semibold text-ink">{score.band}</span>)</> : null}.{missingScores.length ? ` ${missingScores.map((item) => longMonth(item)).join(', ')}: not reported.` : ''}</p>}
-                {Boolean(data.negativeScores?.length) && (
-                  <div className="rounded-lg border border-line bg-surface-2 px-3 py-2.5">
-                    <div className="text-meta font-semibold text-ink-3">Negative score</div>
-                    {(data.negativeScores ?? []).map((item) => (
-                      <div key={item.label} className="mt-1.5 flex items-center justify-between gap-2"><span className="text-ink-2">{item.label} <span className="font-mono text-ink-3">({formatCount(item.count)} × {item.weight})</span></span><span className="font-mono font-bold text-ink">{formatCount(item.points)}</span></div>
-                    ))}
-                    {typeof data.negativeScoreTotal === 'number' && <div className="mt-1.5 flex items-center justify-between gap-2 border-t border-line-soft pt-1.5 font-semibold text-ink"><span>Total</span><span className="font-mono font-bold">{formatCount(data.negativeScoreTotal)}</span></div>}
-                  </div>
-                )}
-                {Boolean(data.scoreBands?.length) && (
-                  <div className="flex flex-wrap gap-1.5">
-                    {(data.scoreBands ?? []).map((band) => (
-                      <span key={band.label} className={cn('rounded-md border px-2 py-1 text-meta', score?.band === band.label ? 'border-action bg-info-soft font-bold text-ink' : 'border-line bg-surface-2 text-ink-2')}>{band.label} {band.min}–{band.max}</span>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </ChartCard>
-          )}
-        </div>
-      </section>
-
-      <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-meta text-ink-3">
-        <CheckCircle2 size={14} className="text-success" />
-        <span>Source: monthly safety report.</span>
-        <span>Loaded {formatDateTime(report.updatedAt)}</span>
-      </p>
-    </div>
-  )
-}
-
-/** A table whose first column stays in view while the figures scroll sideways on a narrow screen. */
-function StickyTable({ columns, rows }: { columns: string[]; rows: Array<Array<string | number>> }) {
-  return (
-    <div className="muted-scroll overflow-x-auto">
-      <table className="w-full border-collapse text-label">
-        <thead>
-          <tr className="border-b border-line">
-            {columns.map((column, index) => (
-              <th key={column} scope="col" className={cn('whitespace-nowrap py-2 text-meta font-semibold text-ink-3 sm:px-5', index === 0 ? 'sticky left-0 z-[1] bg-surface pl-4 pr-2 text-left' : 'px-2 text-right last:pr-4 sm:last:pr-5')}>{column}</th>
-            ))}
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-line-soft">
-          {rows.map((row, rowIndex) => (
-            <tr key={rowIndex} className="group">
-              {row.map((cell, index) => (
-                index === 0
-                  ? <th key={index} scope="row" className="sticky left-0 z-[1] max-w-[40vw] bg-surface py-1.5 pl-4 pr-2 text-left font-semibold text-ink-2 group-hover:bg-surface-2 sm:max-w-none sm:px-5">{cell}</th>
-                  : <td key={index} className="whitespace-nowrap px-2 py-1.5 text-right font-mono tabular-nums text-ink group-hover:bg-surface-2 last:pr-4 sm:px-5">{cell}</td>
+          </section>
+        )}
+        {conditions.length > 0 && (
+          <section aria-label="Unsafe conditions highlighted" className={cn(walks.length > 0 && 'border-t border-line-soft pt-3')}>
+            <h4 className="text-label font-semibold text-ink-3">Unsafe conditions highlighted</h4>
+            <ul className="mt-2 space-y-2">
+              {conditions.map((condition) => (
+                <li key={condition} className="flex items-start gap-2.5 text-ui leading-snug text-ink">
+                  <SignMark tone="warning" size={11} className="mt-[0.3rem]" />{condition}
+                </li>
               ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  )
-}
-
-function TallyTile({ title, tally }: { title: string; tally?: { total: number; closed: number; open: number } }) {
-  if (!tally) return <div className="surface p-4 text-ui text-ink-3">{title}: not in this report</div>
-  const share = closedPercent(tally.closed, tally.total)
-  return (
-    <div className="surface p-4">
-      <div className="text-label font-semibold text-ink-2">{title}</div>
-      <div className="mt-1.5 flex items-baseline gap-2"><span className="tabular font-display text-h1 font-bold leading-none text-ink">{formatCount(tally.total)}</span><span className="text-label text-ink-3">raised</span></div>
-      <div className="mt-3 flex h-2 overflow-hidden rounded-sm" aria-hidden="true">
-        <span className="h-full bg-[var(--viz-closed)]" style={{ width: `${share}%` }} />
-        {tally.open > 0 && <span className="h-full w-[2px] shrink-0 bg-surface" />}
-        {tally.open > 0 && <span className="h-full min-w-[3px] flex-1 bg-[var(--viz-open)]" />}
+            </ul>
+          </section>
+        )}
       </div>
-      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-label text-ink-2">
-        <span className="inline-flex items-center gap-1.5"><span className="size-2 rounded-[2px] bg-[var(--viz-closed)]" />{formatCount(tally.closed)} closed ({share}%)</span>
-        <span className="inline-flex items-center gap-1.5"><span className="size-2 rounded-[2px] bg-[var(--viz-open)]" />{formatCount(tally.open)} open</span>
-      </div>
-    </div>
+    </ChartCard>
   )
 }
 
-function TallyBlock({ title, tally }: { title: string; tally?: { total: number; closed: number; open: number } }) {
+/** Observations raised against each contractor, and the action taken on violations, side by side. */
+function ContractorsCard({ report, className }: { report: MonthlyReport; className?: string }) {
+  const obs = report.data.observations
+  const contractors = obs?.byContractor ?? []
+  const violations = obs?.violations ?? []
+  const violationTotal = violations.reduce((sum, row) => sum + row.count, 0)
+  const parts: ReactNode[] = []
+  if (contractors.length) {
+    parts.push(
+      <section key="contractors" aria-label="Observations by contractor" className="min-w-0">
+        <h4 className="px-2 pb-2 text-label font-semibold text-ink-3">Observations by contractor</h4>
+        <ClosureList rows={contractors.map((row) => ({ name: row.name, closed: row.closed, open: row.open }))} />
+      </section>,
+    )
+  }
+  if (violations.length) {
+    parts.push(
+      <section key="violations" aria-label="Action taken on violations" className="min-w-0">
+        <h4 className="px-2 pb-2 text-label font-semibold text-ink-3">Action taken on violations, {formatCount(violationTotal)} in all</h4>
+        <RankedBars data={violations.map((row) => ({ name: row.name, count: row.count }))} unit="violations" share />
+      </section>,
+    )
+  }
   return (
-    <div className="rounded-lg border border-line bg-surface-2 px-3 py-2.5">
-      <div className="text-meta font-semibold text-ink-3">{title}</div>
-      {tally ? (
-        <>
-          <div className="mt-1 tabular font-display text-h2 font-bold leading-none text-ink">{formatCount(tally.total)}</div>
-          <div className="mt-1.5 text-label text-ink-2">{formatCount(tally.closed)} closed, {formatCount(tally.open)} open</div>
-        </>
-      ) : <div className="mt-1 text-label text-ink-3">Not in this report</div>}
-    </div>
+    <ChartCard
+      title="Contractors and violations"
+      className={className}
+      bodyClassName="pt-3"
+    >
+      <div className={cn('grid gap-x-8 gap-y-5', parts.length > 1 && 'lg:grid-cols-2')}>{parts}</div>
+    </ChartCard>
   )
 }
-

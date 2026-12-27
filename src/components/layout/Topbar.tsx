@@ -1,63 +1,64 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
 import * as MenuPrimitive from '@radix-ui/react-dropdown-menu'
 import * as PopoverPrimitive from '@radix-ui/react-popover'
-import {
-  Bell, Bot, Building2, Check, CheckCheck, ChevronDown, ChevronsUpDown, CircleHelp, Compass, Ellipsis, LifeBuoy, MonitorCog, Plus, ScanLine, Search, UserPlus,
-  type LucideIcon,
-} from 'lucide-react'
-import { startGuidedTour } from '../../lib/tour'
+import { Bell, Check, ChevronsUpDown, Plus, ScanLine, Search, UserPlus, type LucideIcon } from 'lucide-react'
 import { useApp } from '../../lib/app-context'
 import { useTheme, type TextSize } from '../../lib/theme'
-import { getNotifications, getSettings, markNotificationsRead } from '../../lib/api'
-import { canCreateType, canViewNavItem, navByKey, navGroupLabel, navKeyForLink, quickCreateGroups } from '../../lib/navigation'
-import type { NotificationRow, ThemeMode } from '../../lib/types'
-import { cn, formatRelative, severityTone, statusTone } from '../../lib/utils'
-import { Badge, Button, IconButton, Kbd, ProgressBar, SignMark } from '../ui/primitives'
+import { canCreateType, canViewNavItem, navByKey, navGroupLabel, quickCreateGroups } from '../../lib/navigation'
+import type { ThemeMode } from '../../lib/types'
+import { cn, statusTone } from '../../lib/utils'
+import { ShieldMark } from '../brand/Logo'
+import { Badge, IconButton, ProgressBar } from '../ui/primitives'
+import { Tooltip } from '../ui/controls'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '../ui/menu'
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../ui/dialog'
-import { EmptyState, ErrorState, Skeleton } from '../ui/states'
-import { SegmentedControl } from '../ui/tabs'
 import { useToast } from '../ui/toast'
+import { UnreadCount, useUnreadNotifications } from './Notifications'
+
+/*
+ * The pieces of the app frame that are not the side menu itself:
+ *   - DisplayChoices: theme and text size, for the account menu;
+ *   - QuickCreateMenu: the "+" that starts a new record from anywhere;
+ *   - ProjectSwitcher: the site you are working on, at the head of the side menu and of the phone's top bar;
+ *   - MobileTopbar: the slim bar at the top of a phone or tablet.
+ * Wide screens have no top bar: the page starts at the top of the window and the side menu holds the tools.
+ */
 
 /* ------------------------------------------------------------------------------------------------------------------
  * Display: theme and text size
  * ---------------------------------------------------------------------------------------------------------------- */
 
-/** One choice in a group where only one can be chosen. Choosing keeps the menu open, so the change can be seen. */
-function ChoiceItem({ value, children, hint }: { value: string; children: ReactNode; hint?: string }) {
+/** One choice on a switch inside a menu. Choosing keeps the menu open, so the change can be seen. */
+function SwitchChoice({ value, children, label }: { value: string; children: ReactNode; label?: string }) {
   return (
     <MenuPrimitive.RadioItem
       value={value}
+      aria-label={label}
       onSelect={(event) => event.preventDefault()}
-      className="group relative flex min-h-10 cursor-pointer select-none items-center gap-2.5 rounded-md py-2 pl-9 pr-2.5 text-ui font-medium text-ink outline-none transition-colors data-[highlighted]:bg-surface-3"
+      className="flex h-8 flex-1 cursor-pointer select-none items-center justify-center rounded-[0.4375rem] px-1 text-label font-semibold text-ink-2 outline-none transition-colors data-[highlighted]:text-ink data-[state=checked]:bg-surface data-[state=checked]:text-ink data-[state=checked]:shadow-xs dark:data-[state=checked]:bg-line-control"
     >
-      <span className="absolute left-2.5 grid size-4.5 place-items-center rounded-full border border-line-strong bg-input group-data-[state=checked]:border-action group-data-[state=checked]:bg-action" aria-hidden="true">
-        <MenuPrimitive.ItemIndicator><span className="block size-1.5 rounded-full bg-on-action" /></MenuPrimitive.ItemIndicator>
-      </span>
-      <span className="flex-1">{children}</span>
-      {hint && <span className="text-meta text-ink-3">{hint}</span>}
+      {children}
     </MenuPrimitive.RadioItem>
   )
 }
 
-/** Theme and text size, as two groups of choices. Used in the Display menu and, on a phone, in the More menu. */
-function DisplayChoices() {
+const switchTrack = 'mx-2 mb-1.5 flex rounded-lg bg-surface-3 p-[3px]'
+
+/** Theme and text size, as two small switches. Used in the account menu. */
+export function DisplayChoices() {
   const { theme, setTheme, textSize, setTextSize } = useTheme()
   return (
     <>
-      <DropdownMenuLabel>Theme</DropdownMenuLabel>
-      <MenuPrimitive.RadioGroup value={theme} onValueChange={(value) => setTheme(value as ThemeMode)}>
-        <ChoiceItem value="light">Light</ChoiceItem>
-        <ChoiceItem value="dark">Dark</ChoiceItem>
-        <ChoiceItem value="system">Match device</ChoiceItem>
+      <DropdownMenuLabel>Screen</DropdownMenuLabel>
+      <MenuPrimitive.RadioGroup value={theme} onValueChange={(value) => setTheme(value as ThemeMode)} className={switchTrack}>
+        <SwitchChoice value="light">Light</SwitchChoice>
+        <SwitchChoice value="dark">Dark</SwitchChoice>
+        <SwitchChoice value="system" label="Match this device">Auto</SwitchChoice>
       </MenuPrimitive.RadioGroup>
-      <DropdownMenuSeparator />
       <DropdownMenuLabel>Text size</DropdownMenuLabel>
-      <MenuPrimitive.RadioGroup value={textSize} onValueChange={(value) => setTextSize(value as TextSize)}>
-        <ChoiceItem value="normal">Normal</ChoiceItem>
-        <ChoiceItem value="large">Large</ChoiceItem>
-        <ChoiceItem value="larger">Larger</ChoiceItem>
+      <MenuPrimitive.RadioGroup value={textSize} onValueChange={(value) => setTextSize(value as TextSize)} className={switchTrack}>
+        <SwitchChoice value="normal">Normal</SwitchChoice>
+        <SwitchChoice value="large">Large</SwitchChoice>
+        <SwitchChoice value="larger">Larger</SwitchChoice>
       </MenuPrimitive.RadioGroup>
     </>
   )
@@ -70,7 +71,6 @@ function DisplayChoices() {
 interface CreateEntry {
   id: string
   label: string
-  description: string
   icon: LucideIcon
   /** Everything the search box looks through, in lower case. */
   haystack: string
@@ -88,10 +88,11 @@ interface CreateGroup {
 const SEARCH_ABOVE = 8
 
 /**
- * The one primary button of the frame: start a new record. Entries sit under the side menu's headings, each
- * with a line saying what it is for. Arrow keys move, Enter chooses, Esc closes; typing filters the list.
+ * Start a new record from anywhere: the "+" beside the search field. Entries sit under the side menu's headings.
+ * Arrow keys move, Enter chooses, Esc closes; typing filters the list.
+ *   side - beside the search field in the side menu;   rail - in the folded side menu;   bar - in the phone's top bar.
  */
-function QuickCreateMenu() {
+export function QuickCreateMenu({ variant }: { variant: 'side' | 'rail' | 'bar' }) {
   const { context, openQuickCreate, navigate, warmPage } = useApp()
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
@@ -107,7 +108,6 @@ function QuickCreateMenu() {
       entries: group.items.map((item) => ({
         id: `create-${item.key}`,
         label: item.create!.label,
-        description: item.description,
         icon: item.icon,
         haystack: [item.create!.label, item.label, item.description, item.keywords, group.label].join(' ').toLowerCase(),
         run: () => openQuickCreate(item.create!),
@@ -116,7 +116,7 @@ function QuickCreateMenu() {
     // Two things that open a page instead of a form, listed with the group they belong to.
     const addPageEntry = (groupId: string, key: string, label: string, icon: LucideIcon) => {
       const item = navByKey[key]
-      const entry: CreateEntry = { id: `open-${key}`, label, description: item.description, icon, haystack: [label, item.label, item.description, item.keywords].join(' ').toLowerCase(), run: () => navigate(key), warm: () => warmPage(key) }
+      const entry: CreateEntry = { id: `open-${key}`, label, icon, haystack: [label, item.label, item.description, item.keywords].join(' ').toLowerCase(), run: () => navigate(key), warm: () => warmPage(key) }
       const group = result.find((candidate) => candidate.id === groupId)
       if (group) group.entries.unshift(entry)
       else result.push({ id: groupId, label: navGroupLabel(groupId), entries: [entry] })
@@ -163,26 +163,37 @@ function QuickCreateMenu() {
 
   if (!total) return null
 
+  const beside = variant !== 'bar'
   return (
     <PopoverPrimitive.Root open={open} onOpenChange={onOpenChange}>
-      <PopoverPrimitive.Trigger asChild>
-        <Button variant="primary" className="px-3 md:px-4" icon={<Plus size={18} strokeWidth={2.4} aria-hidden="true" />} data-tour="quick-create" aria-label="Quick create" title="Quick create: start a new record">
-          <span className="hidden md:inline">Quick create</span>
-          <ChevronDown size={15} className="hidden md:block" aria-hidden="true" />
-        </Button>
-      </PopoverPrimitive.Trigger>
+      <Tooltip content={open ? null : 'New record'} side={beside ? 'right' : 'bottom'}>
+        <PopoverPrimitive.Trigger asChild>
+          <button
+            type="button"
+            data-tour="quick-create"
+            aria-label="New record"
+            className={cn(
+              'grid shrink-0 place-items-center text-ink transition-colors',
+              variant === 'rail' ? 'size-11 rounded-lg hover:bg-[var(--nav-hover)] data-[state=open]:bg-[var(--nav-hover)]' : 'size-10 rounded-lg border border-line-control bg-surface hover:bg-surface-2 data-[state=open]:bg-surface-2',
+            )}
+          >
+            <Plus size={19} strokeWidth={2.2} aria-hidden="true" />
+          </button>
+        </PopoverPrimitive.Trigger>
+      </Tooltip>
       <PopoverPrimitive.Portal>
         <PopoverPrimitive.Content
-          align="end"
-          sideOffset={6}
+          side={beside ? 'right' : 'bottom'}
+          align={beside ? 'start' : 'end'}
+          sideOffset={8}
           collisionPadding={12}
-          aria-label="Quick create"
+          aria-label="New record"
           onKeyDown={onKeyDown}
           onOpenAutoFocus={(event) => { event.preventDefault(); (searchable ? inputRef.current : listRef.current)?.focus({ preventScroll: true }) }}
-          className="z-[120] flex max-h-[min(36rem,var(--radix-popover-content-available-height))] w-[min(26rem,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-lg border border-line bg-surface text-ink shadow-pop outline-none data-[state=open]:animate-scale-in"
+          className="z-[120] flex max-h-[min(34rem,var(--radix-popover-content-available-height))] w-[min(21rem,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-2xl border border-line bg-surface text-ink shadow-pop outline-none data-[state=open]:animate-scale-in"
         >
           {searchable && (
-            <div className="flex shrink-0 items-center gap-2.5 border-b border-line px-3">
+            <div className="flex shrink-0 items-center gap-2.5 border-b border-line-soft px-3.5">
               <Search size={17} className="shrink-0 text-ink-3" aria-hidden="true" />
               <input
                 ref={inputRef}
@@ -229,13 +240,10 @@ function QuickCreateMenu() {
                       onPointerMove={() => { if (!active) setActiveIndex(index) }}
                       onPointerDown={entry.warm}
                       onClick={() => choose(entry)}
-                      className={cn('flex min-h-12 cursor-pointer items-start gap-3 rounded-md px-2.5 py-2', active && 'bg-surface-3')}
+                      className={cn('flex min-h-10 cursor-pointer items-center gap-3 rounded-md px-2.5 py-2', active && 'bg-surface-3')}
                     >
-                      <Icon size={18} className="mt-0.5 shrink-0 text-ink-3" aria-hidden="true" />
-                      <span className="min-w-0 flex-1">
-                        <span className="block text-ui font-semibold leading-snug text-ink">{entry.label}</span>
-                        <span className="mt-0.5 line-clamp-2 block text-meta leading-snug text-ink-2">{entry.description}</span>
-                      </span>
+                      <Icon size={18} className="shrink-0 text-ink-3" aria-hidden="true" />
+                      <span className="min-w-0 flex-1 text-ui font-medium leading-snug text-ink">{entry.label}</span>
                     </div>
                   )
                 })}
@@ -249,54 +257,21 @@ function QuickCreateMenu() {
 }
 
 /* ------------------------------------------------------------------------------------------------------------------
- * Notifications
+ * The site you are working on
  * ---------------------------------------------------------------------------------------------------------------- */
 
-function NotificationItem({ item, onOpen }: { item: NotificationRow; onOpen: (item: NotificationRow) => void }) {
-  const pageKey = navKeyForLink(item.link)
-  return (
-    <li>
-      <button type="button" onClick={() => onOpen(item)} className="flex w-full items-start gap-3 px-5 py-3.5 text-left transition-colors hover:bg-surface-2">
-        <SignMark tone={severityTone(item.severity)} size={12} className="mt-[0.3rem]" />
-        <span className="min-w-0 flex-1">
-          <span className="flex items-start justify-between gap-2">
-            <span className={cn('text-ui leading-snug text-ink', item.read ? 'font-medium' : 'font-bold')}>{item.title}</span>
-            {!item.read && <Badge tone="info" className="shrink-0">New</Badge>}
-          </span>
-          <span className="mt-0.5 block text-label leading-relaxed text-ink-2">{item.body}</span>
-          <span className="mt-1 flex flex-wrap gap-x-3 text-meta text-ink-3">
-            <span>{formatRelative(item.createdAt)}</span>
-            {pageKey && <span>Opens {navByKey[pageKey].label}</span>}
-          </span>
-        </span>
-      </button>
-    </li>
-  )
-}
-
-/* ------------------------------------------------------------------------------------------------------------------
- * The top bar: a plain light tool strip
- * ---------------------------------------------------------------------------------------------------------------- */
-
-export function Topbar() {
-  const { projectId, setProjectId, context, projects, openCommandPalette, navigate, openAI, warmCommandPalette, warmPage } = useApp()
-  const queryClient = useQueryClient()
+/**
+ * The SANTRA mark and name with the site's name under it: the head of the side menu and of the phone's top bar.
+ * With one project it simply opens the dashboard. With more it is the project switcher.
+ */
+export function ProjectSwitcher({ className }: { className?: string }) {
+  const { projectId, setProjectId, projects, navigate, warmPage } = useApp()
   const toast = useToast()
-  const [notificationsOpen, setNotificationsOpen] = useState(false)
-  const [notifFilter, setNotifFilter] = useState<'all' | 'unread'>('all')
-
   const activeProject = useMemo(() => projects.find((project) => project.id === projectId), [projects, projectId])
-  const notificationsQuery = useQuery({ queryKey: ['notifications', projectId], queryFn: ({ signal }) => getNotifications(signal), retry: 1 })
-  const notifications = notificationsQuery.data?.notifications ?? []
-  const unread = notifications.filter((item) => !item.read).length
-  const visibleNotifications = notifFilter === 'unread' ? notifications.filter((item) => !item.read) : notifications
-  const settingsQuery = useQuery({ queryKey: ['settings', projectId], queryFn: ({ signal }) => getSettings(signal), staleTime: 300_000, retry: 1 })
-  const orgName = settingsQuery.data?.settings.orgName?.trim() || 'SENTRAVA Infra Projects'
   // One project means one site to control: no portfolio scope to switch to.
-  const singleProject = projects.length === 1
+  const singleProject = projects.length <= 1
   const allProjects = projectId === 'all'
-  const projectName = allProjects ? 'All projects' : activeProject?.name ?? 'Choose a project'
-  const canGetHelp = canViewNavItem(navByKey['support-tickets'], context)
+  const projectName = allProjects ? 'All projects' : activeProject?.name ?? (projects.length ? 'Choose a project' : 'Your site')
 
   const switchProject = (id: string) => {
     if (id === projectId) return
@@ -307,183 +282,85 @@ export function Topbar() {
       : { title: `Switched to ${next?.name ?? id}`, description: 'Everything you see and add now belongs to this project.', variant: 'info', duration: 3200 })
   }
 
-  const markAll = async () => {
-    try {
-      await markNotificationsRead()
-      await queryClient.invalidateQueries({ queryKey: ['notifications', projectId] })
-      toast.success('All notifications marked as read')
-    } catch (error) { toast.error('Notifications were not updated', `${(error as Error).message} Try again.`) }
-  }
+  const face = (
+    <>
+      <ShieldMark size={30} />
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        {/* The product's name in spaced capitals (its wordmark), then the site it is running for. */}
+        <span className="text-[0.6875rem] font-bold leading-none text-ink-3" style={{ letterSpacing: '0.2em' }} aria-hidden="true">SANTRA</span>
+        <span className="truncate text-ui font-bold leading-tight text-ink">{projectName}</span>
+      </span>
+    </>
+  )
+  const shape = cn('flex h-11 min-w-0 items-center gap-2.5 rounded-lg px-1.5 text-left transition-colors hover:bg-[var(--nav-hover)]', className)
 
-  const openNotification = (item: NotificationRow) => {
-    if (!item.read) {
-      markNotificationsRead(item.id).then(() => queryClient.invalidateQueries({ queryKey: ['notifications', projectId] })).catch(() => undefined)
-    }
-    const target = navKeyForLink(item.link)
-    setNotificationsOpen(false)
-    if (target && canViewNavItem(navByKey[target], context)) navigate(target)
+  if (singleProject) {
+    return (
+      <button type="button" data-tour="project" onClick={() => navigate('dashboard')} onPointerEnter={() => warmPage('dashboard')} onFocus={() => warmPage('dashboard')} aria-label={`${projectName}. Open the dashboard`} className={shape}>
+        {face}
+      </button>
+    )
   }
 
   const tick = (on: boolean) => (
-    <span className={cn('mt-0.5 grid size-5 shrink-0 place-items-center rounded-sm border', on ? 'border-action bg-action text-on-action' : 'border-line-strong bg-input')} aria-hidden="true">
+    <span className={cn('mt-0.5 grid size-5 shrink-0 place-items-center rounded-[5px] border', on ? 'border-action bg-action text-on-action' : 'border-line-strong bg-input')} aria-hidden="true">
       {on && <Check size={14} strokeWidth={3} />}
     </span>
   )
 
   return (
-    <>
-      <header className="sticky top-0 z-30 flex h-16 items-center gap-1.5 border-b border-line bg-surface px-3 sm:gap-2 sm:px-5 lg:px-6">
-        {/* Which site you are working on */}
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <button type="button" data-tour="project" className="group flex h-11 min-w-0 shrink items-center gap-2.5 rounded-lg px-2 text-left transition-colors hover:bg-surface-2 data-[state=open]:bg-surface-2" aria-label={`Project: ${projectName}. ${singleProject ? 'See its details' : 'Switch project'}`}>
-              <Building2 size={18} className="shrink-0 text-ink-3" aria-hidden="true" />
-              <span className="flex min-w-0 flex-col">
-                <span className="hidden max-w-[14rem] truncate text-meta leading-tight text-ink-3 md:block">{orgName}</span>
-                <span className="max-w-[11rem] truncate text-ui font-semibold leading-tight text-ink sm:max-w-[16rem]">{projectName}</span>
-              </span>
-              <ChevronsUpDown size={15} className="shrink-0 text-ink-3" aria-hidden="true" />
-            </button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" className="w-[min(21rem,calc(100vw-1.5rem))]">
-            <div className="px-2.5 pb-2 pt-1.5">
-              <div className="text-meta font-semibold text-ink-3">Organization</div>
-              <div className="truncate text-body font-semibold text-ink">{orgName}</div>
-            </div>
-            <DropdownMenuSeparator />
-            <DropdownMenuLabel>{singleProject ? 'Project' : `Projects you can open (${projects.length})`}</DropdownMenuLabel>
-            <div className="muted-scroll max-h-[19rem] overflow-y-auto">
-              {projects.map((project) => {
-                const active = project.id === projectId
-                return (
-                  <DropdownMenuItem key={project.id} onSelect={() => switchProject(project.id)} className={cn('items-start', active && 'bg-info-soft')}>
-                    {tick(active)}
-                    <span className="min-w-0 flex-1">
-                      <span className="flex items-start justify-between gap-2"><span className="min-w-0 break-words font-semibold text-ink">{project.name}</span><Badge tone={statusTone(project.status)} className="shrink-0">{project.status}</Badge></span>
-                      <span className="mt-0.5 block text-meta leading-snug text-ink-2">{project.location || 'Site location not set'}</span>
-                      {typeof project.progress === 'number' && project.progress > 0 && <ProgressBar value={project.progress} className="mt-2" label={`${project.name} progress`} />}
-                    </span>
-                  </DropdownMenuItem>
-                )
-              })}
-            </div>
-            {!singleProject && (
-              <>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onSelect={() => switchProject('all')} className={cn('items-start', allProjects && 'bg-info-soft')}>
-                  {tick(allProjects)}
-                  <span className="min-w-0 flex-1">
-                    <span className="block font-semibold text-ink">All projects</span>
-                    <span className="mt-0.5 block text-meta leading-snug text-ink-2">See every project together. To add or change a record, choose one project.</span>
-                  </span>
-                </DropdownMenuItem>
-              </>
-            )}
-          </DropdownMenuContent>
-        </DropdownMenu>
-
-        {/* Search: opens the command palette. A field on wide screens, in the More menu on a phone. */}
-        <button
-          type="button"
-          data-tour="search"
-          aria-label="Search workers, permits and pages"
-          onClick={() => openCommandPalette('')}
-          onPointerEnter={warmCommandPalette}
-          onFocus={warmCommandPalette}
-          className="ml-2 hidden h-10 min-w-0 max-w-[26rem] flex-1 items-center gap-2.5 rounded-lg border border-line-strong bg-input px-3 text-left text-ui text-ink-3 transition-colors hover:border-ink-3 md:flex"
-        >
-          <Search size={17} className="shrink-0" aria-hidden="true" />
-          <span className="min-w-0 flex-1 truncate">Search workers, permits, pages</span>
-          <span className="hidden shrink-0 items-center gap-1 lg:flex"><Kbd>Ctrl</Kbd><Kbd>K</Kbd></span>
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button type="button" data-tour="project" aria-label={`Project: ${projectName}. Switch project`} className={cn(shape, 'data-[state=open]:bg-[var(--nav-hover)]')}>
+          {face}
+          <ChevronsUpDown size={15} className="mr-0.5 shrink-0 text-ink-3" aria-hidden="true" />
         </button>
-
-        <div className="ml-auto flex shrink-0 items-center gap-0.5 sm:gap-1">
-          <Button variant="ghost" className="hidden px-2.5 md:inline-flex" icon={<Bot size={19} aria-hidden="true" />} onClick={() => openAI()} data-tour="biggie" aria-label="Ask Biggie" title="Ask Biggie, the safety assistant">
-            <span className="hidden xl:inline">Ask Biggie</span>
-          </Button>
-
-          <IconButton label={unread ? `Notifications, ${unread} new` : 'Notifications'} data-tour="notifications" onClick={() => setNotificationsOpen(true)} className="relative">
-            <Bell size={19} aria-hidden="true" />
-            {unread > 0 && <span className="tabular absolute right-0 top-0.5 grid h-[1.125rem] min-w-[1.125rem] place-items-center rounded-sm bg-critical px-1 text-micro font-bold leading-none text-on-critical" aria-hidden="true">{unread > 9 ? '9+' : unread}</span>}
-          </IconButton>
-
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <IconButton label="Help" className="hidden md:inline-grid" data-tour="help"><CircleHelp size={19} aria-hidden="true" /></IconButton>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-[15rem]">
-              <DropdownMenuItem onSelect={() => startGuidedTour()}><Compass size={16} className="text-ink-3" />Show me around</DropdownMenuItem>
-              {canGetHelp && <DropdownMenuItem onSelect={() => navigate('support-tickets')}><LifeBuoy size={16} className="text-ink-3" />Help and support</DropdownMenuItem>}
-            </DropdownMenuContent>
-          </DropdownMenu>
-
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <IconButton label="Display: theme and text size" className="hidden md:inline-grid" data-tour="display"><MonitorCog size={19} aria-hidden="true" /></IconButton>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-[15rem]">
-              <DisplayChoices />
-            </DropdownMenuContent>
-          </DropdownMenu>
-
-          {/* On a phone: everything that does not fit, in one menu. */}
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <IconButton label="More: search, help and display" className="md:hidden" data-tour="more"><Ellipsis size={20} aria-hidden="true" /></IconButton>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="muted-scroll max-h-[var(--radix-dropdown-menu-content-available-height)] w-[16.5rem] overflow-y-auto">
-              <DropdownMenuItem onSelect={() => openCommandPalette('')} onPointerDown={warmCommandPalette}><Search size={16} className="text-ink-3" />Search</DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => openAI()}><Bot size={16} className="text-ink-3" />Ask Biggie</DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => startGuidedTour()}><Compass size={16} className="text-ink-3" />Show me around</DropdownMenuItem>
-              {canGetHelp && <DropdownMenuItem onSelect={() => navigate('support-tickets')}><LifeBuoy size={16} className="text-ink-3" />Help and support</DropdownMenuItem>}
-              <DropdownMenuSeparator />
-              <DisplayChoices />
-            </DropdownMenuContent>
-          </DropdownMenu>
-
-          <div className="mx-1 hidden h-6 w-px bg-line md:block" aria-hidden="true" />
-
-          <QuickCreateMenu />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="w-[min(21rem,calc(100vw-1.5rem))]">
+        <DropdownMenuLabel>{`Projects you can open (${projects.length})`}</DropdownMenuLabel>
+        <div className="muted-scroll max-h-[19rem] overflow-y-auto">
+          {projects.map((project) => {
+            const active = project.id === projectId
+            return (
+              <DropdownMenuItem key={project.id} onSelect={() => switchProject(project.id)} className={cn('items-start', active && 'bg-info-soft')}>
+                {tick(active)}
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-start justify-between gap-2"><span className="min-w-0 break-words font-semibold text-ink">{project.name}</span><Badge tone={statusTone(project.status)} className="shrink-0">{project.status}</Badge></span>
+                  {project.location && <span className="mt-0.5 block text-meta leading-snug text-ink-2">{project.location}</span>}
+                  {typeof project.progress === 'number' && project.progress > 0 && <ProgressBar value={project.progress} className="mt-2" label={`${project.name} progress`} />}
+                </span>
+              </DropdownMenuItem>
+            )
+          })}
         </div>
-      </header>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={() => switchProject('all')} className={cn('items-start', allProjects && 'bg-info-soft')}>
+          {tick(allProjects)}
+          <span className="min-w-0 flex-1">
+            <span className="block font-semibold text-ink">All projects</span>
+            <span className="mt-0.5 block text-meta leading-snug text-ink-2">See every project together. To add or change a record, choose one project.</span>
+          </span>
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
 
-      <Dialog open={notificationsOpen} onOpenChange={setNotificationsOpen}>
-        <DialogContent variant="sheet" className="flex max-w-[30rem] flex-col p-0">
-          <DialogHeader className="shrink-0">
-            <DialogTitle>Notifications</DialogTitle>
-            <DialogDescription>Alerts and approvals for {allProjects ? 'all your projects' : activeProject?.name ?? 'this project'}.</DialogDescription>
-            <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-              <SegmentedControl size="md" value={notifFilter} onChange={setNotifFilter} options={[{ value: 'all', label: `All (${notifications.length})` }, { value: 'unread', label: `New (${unread})` }]} />
-              <Button variant="ghost" size="sm" icon={<CheckCheck size={16} aria-hidden="true" />} onClick={markAll} disabled={!unread}>Mark all as read</Button>
-            </div>
-          </DialogHeader>
-          <div className="min-h-0 flex-1 overflow-y-auto">
-            {notificationsQuery.isLoading && (
-              <div className="divide-y divide-line-soft">
-                {Array.from({ length: 4 }).map((_, index) => (
-                  <div key={index} className="flex gap-3 px-5 py-4"><Skeleton className="size-4" /><div className="flex-1 space-y-2"><Skeleton className="h-4 w-2/3" /><Skeleton className="h-3.5 w-full" /><Skeleton className="h-3 w-1/3" /></div></div>
-                ))}
-              </div>
-            )}
-            {notificationsQuery.isError && <div className="p-4"><ErrorState message={(notificationsQuery.error as Error).message} onRetry={() => notificationsQuery.refetch()} compact /></div>}
-            {!notificationsQuery.isLoading && !notificationsQuery.isError && visibleNotifications.length === 0 && (
-              <EmptyState
-                icon={<Bell size={28} strokeWidth={1.6} />}
-                title={notifFilter === 'unread' ? 'Nothing new' : 'No notifications yet'}
-                description={notifFilter === 'unread' ? 'You have read everything. New alerts and approvals will show here.' : 'Alerts and approvals for this project will show here, such as a permit waiting for your signature.'}
-              />
-            )}
-            {visibleNotifications.length > 0 && (
-              <ul className="divide-y divide-line-soft">
-                {visibleNotifications.map((item) => <NotificationItem key={item.id} item={item} onOpen={openNotification} />)}
-              </ul>
-            )}
-          </div>
-          <div className="shrink-0 border-t border-line-soft bg-surface-2 px-5 py-3.5">
-            <Button variant="secondary" className="w-full" onPointerEnter={() => warmPage('notifications')} onClick={() => { setNotificationsOpen(false); navigate('notifications') }}>See all notifications</Button>
-          </div>
-        </DialogContent>
-      </Dialog>
-    </>
+/* ------------------------------------------------------------------------------------------------------------------
+ * Phones and tablets: the slim bar at the top
+ * ---------------------------------------------------------------------------------------------------------------- */
+
+/** The site on the left; notifications and "+" on the right. Everything else is in the Menu (the bottom bar). */
+export function MobileTopbar({ onOpenNotifications }: { onOpenNotifications: () => void }) {
+  const unread = useUnreadNotifications()
+  return (
+    <header className="sticky top-0 z-30 flex h-[calc(3.5rem+env(safe-area-inset-top))] items-center gap-1.5 border-b border-line-soft bg-canvas pl-2 pr-3 pt-[env(safe-area-inset-top)] [--nav-hover:var(--surface-2)] sm:pl-4 sm:pr-5">
+      <ProjectSwitcher className="max-w-full flex-1" />
+      <IconButton label={unread ? `Notifications, ${unread} new` : 'Notifications'} data-tour="notifications" onClick={onOpenNotifications} className="relative">
+        <Bell size={20} aria-hidden="true" />
+        <UnreadCount count={unread} className="absolute right-0.5 top-0.5" />
+      </IconButton>
+      <QuickCreateMenu variant="bar" />
+    </header>
   )
 }

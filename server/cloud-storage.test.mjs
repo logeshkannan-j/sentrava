@@ -508,7 +508,7 @@ test('API stores legal copies and induction files in cloud storage, downloads th
   const docOneId = docOne.data.document.id
   const docTwoId = docTwo.data.document.id
 
-  const pdfBytes = Buffer.from('%PDF-1.4\n% SENTRAVA cloud integration test\n%%EOF\n')
+  const pdfBytes = Buffer.from('%PDF-1.4\n% SANTRA cloud integration test\n%%EOF\n')
   const uploadOne = await api(baseUrl, `/api/legal-documents/${docOneId}/attachments`, { method: 'POST', body: { fileName: 'Licence scan.pdf', dataBase64: pdfBytes.toString('base64'), label: 'Signed scan' } })
   assert.equal(uploadOne.status, 201, JSON.stringify(uploadOne.data))
   const attachmentOne = uploadOne.data.document.attachments[0]
@@ -592,6 +592,29 @@ test('API stores legal copies and induction files in cloud storage, downloads th
   assert.equal(inductionDelete.status, 200)
   assert.equal(fakeS3.objects.has(inductionKey), false)
 
+  // Downloads library upload -> cloud object -> download -> delete cleanup.
+  const libraryBytes = Buffer.from('%PDF-1.4\n% SANTRA downloads library cloud test\n%%EOF\n')
+  const libraryUpload = await api(baseUrl, '/api/download-documents', { method: 'POST', body: { sectionId: 'audits', title: 'Rapid audit template', fileName: 'audit-template.pdf', dataBase64: libraryBytes.toString('base64') } })
+  assert.equal(libraryUpload.status, 201, JSON.stringify(libraryUpload.data))
+  const libraryDoc = libraryUpload.data.document
+  assert.equal(libraryDoc.sectionId, 'audits')
+  assert.equal('attachmentId' in libraryDoc, false)
+  assert.equal('storageKey' in libraryDoc, false)
+  assert.equal(fakeS3.objects.size, 1)
+  const [libraryKey, libraryObject] = [...fakeS3.objects.entries()][0]
+  assert.match(libraryKey, new RegExp(`^sentrava/attachments/${PROJECT}/download_document/.+-audit-template\\.pdf$`))
+  assert.deepEqual(libraryObject.body, libraryBytes)
+  assert.equal(libraryObject.contentType, 'application/pdf')
+  const libraryDownload = await api(baseUrl, `/api/download-documents/${libraryDoc.id}/download?disposition=inline`)
+  assert.equal(libraryDownload.status, 200)
+  assert.deepEqual(libraryDownload.buffer, libraryBytes)
+  assert.equal(libraryDownload.headers.get('content-type'), 'application/pdf')
+  assert.match(libraryDownload.headers.get('content-disposition'), /^inline;/)
+  const libraryDelete = await api(baseUrl, `/api/download-documents/${libraryDoc.id}`, { method: 'DELETE' })
+  assert.equal(libraryDelete.status, 200, JSON.stringify(libraryDelete.data))
+  assert.equal(fakeS3.objects.size, 0)
+  assert.equal((await api(baseUrl, `/api/download-documents/${libraryDoc.id}/download`)).status, 404)
+
   // Honest failures: rejected credentials, unavailable storage, and a missing cloud object.
   const docTwoBefore = await api(baseUrl, `/api/legal-documents?q=${encodeURIComponent('Cloud storage policy')}`)
   assert.equal(docTwoBefore.data.documents[0].attachments.length, 0)
@@ -604,9 +627,14 @@ test('API stores legal copies and induction files in cloud storage, downloads th
   const unavailable = await api(baseUrl, `/api/legal-documents/${docTwoId}/attachments`, { method: 'POST', body: { fileName: 'down.pdf', dataBase64: pdfBytes.toString('base64') } })
   assert.equal(unavailable.status, 502)
   assert.match(unavailable.data.error, /unavailable right now/)
+  const libraryUnavailable = await api(baseUrl, '/api/download-documents', { method: 'POST', body: { sectionId: 'coshh', fileName: 'down.pdf', dataBase64: pdfBytes.toString('base64') } })
+  assert.equal(libraryUnavailable.status, 502)
+  assert.match(libraryUnavailable.data.error, /unavailable right now/)
   fakeS3.state.mode = 'ok'
   const docTwoAfter = await api(baseUrl, `/api/legal-documents?q=${encodeURIComponent('Cloud storage policy')}`)
   assert.equal(docTwoAfter.data.documents[0].attachments.length, 0, 'failed uploads must not leave attachment rows behind')
+  const libraryAfterFailure = await api(baseUrl, '/api/download-documents?sectionId=coshh')
+  assert.equal(libraryAfterFailure.data.documents.length, 0, 'failed downloads uploads must not leave document rows behind')
   assert.equal(fakeS3.objects.size, 0, 'failed uploads must not leave orphan objects behind')
 
   // Row exists but the cloud object disappeared -> honest 502, not a crash or empty file.

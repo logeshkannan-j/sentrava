@@ -1,9 +1,9 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { ArrowRight, CheckCircle2 } from 'lucide-react'
+import { ArrowRight } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { transitionRecord } from '../../lib/api'
 import type { RecordRow } from '../../lib/types'
-import { cn } from '../../lib/utils'
+import { cn, statusTone, type Tone } from '../../lib/utils'
 import type { WorkflowProcedure, WorkflowStepAction, WorkflowStepField } from '../../lib/workflow-types'
 import { Badge, Button } from '../ui/primitives'
 import { Checkbox } from '../ui/controls'
@@ -12,6 +12,40 @@ import { InlineAlert } from '../ui/states'
 import { useToast } from '../ui/toast'
 
 const REASON_MIN = 8
+
+/** What a step does to the record's status: where it is now and where it goes. */
+export function StatusChange({ from, to, toTone = 'info' }: { from: string; to: string; toTone?: Tone }) {
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 pt-1" aria-label={`Moves from ${from} to ${to}`}>
+      <Badge tone={statusTone(from)} dot>{from}</Badge>
+      <ArrowRight size={14} className="text-ink-3" aria-hidden="true" />
+      <Badge tone={toTone} dot>{to}</Badge>
+    </div>
+  )
+}
+
+/** The things a person ticks to confirm before a step. After a try to save, the ones still unticked are marked. */
+export function ConfirmList({ items, checks, onChange, flagMissing = false }: {
+  items: Array<{ key: string; label: string }>
+  checks: Record<string, boolean>
+  onChange: (key: string, value: boolean) => void
+  flagMissing?: boolean
+}) {
+  if (!items.length) return null
+  return (
+    <fieldset>
+      <legend className="label">Confirm</legend>
+      <div className="-mx-2">
+        {items.map((item) => (
+          <label key={item.key} className={cn('flex min-h-10 cursor-pointer items-start gap-2.5 rounded-lg px-2 py-2 transition-colors hover:bg-surface-2', flagMissing && !checks[item.key] && 'bg-warning-soft hover:bg-warning-soft')}>
+            <Checkbox checked={Boolean(checks[item.key])} onCheckedChange={(value) => onChange(item.key, Boolean(value))} className="mt-0.5" aria-label={item.label} />
+            <span className="text-ui leading-snug text-ink">{item.label}</span>
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  )
+}
 
 function initialValues(fields: WorkflowStepField[]): Record<string, string> {
   return Object.fromEntries(fields.map((field) => [field.key, field.value === null || field.value === undefined ? '' : String(field.value)]))
@@ -27,7 +61,7 @@ interface StepDialogProps {
   onDone?: () => void
 }
 
-/** Dialog for one workflow step: the tick-box confirmations, the details the step needs and the note. */
+/** Dialog for one workflow step: the details the step needs, the tick-box confirmations and the note. */
 export function WorkflowStepDialog(props: StepDialogProps) {
   const [submitting, setSubmitting] = useState(false)
   const { open, onClose, action, record } = props
@@ -53,7 +87,7 @@ function StepDialogBody({ onClose, record, action, currentLabel, procedure, onDo
   const missing = useMemo(() => {
     const items: string[] = []
     for (const field of action.fields) if (field.required && !values[field.key]?.trim()) items.push(field.label)
-    if (action.evidence.some((item) => !checks[item.key])) items.push(action.evidence.length === 1 ? 'the confirmation' : 'all confirmations')
+    if (action.evidence.some((item) => !checks[item.key])) items.push(action.evidence.length === 1 ? 'the confirmation' : 'every confirmation')
     if (action.reason && reason.trim().length < REASON_MIN) items.push(action.reasonLabel ? `“${action.reasonLabel}”` : 'a note')
     return items
   }, [action, values, checks, reason])
@@ -79,7 +113,7 @@ function StepDialogBody({ onClose, record, action, currentLabel, procedure, onDo
         evidence,
         ...(Object.keys(fields).length ? { fields } : {}),
       })
-      toast.success(`${record.code}: ${action.label}`, `Now at “${action.toLabel}”. Saved in the history.`)
+      toast.success(`${record.code} is now “${action.toLabel}”`)
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['records'] }),
         queryClient.invalidateQueries({ queryKey: ['record', record.id] }),
@@ -102,85 +136,55 @@ function StepDialogBody({ onClose, record, action, currentLabel, procedure, onDo
   const setValue = (key: string, value: string) => setValues((current) => ({ ...current, [key]: value }))
   const requiredFields = action.fields.filter((field) => field.required)
   const optionalFields = action.fields.filter((field) => !field.required)
+  const reasonShort = action.reason && touched && reason.trim().length < REASON_MIN
 
   return (
     <>
-        <DialogHeader>
-          <DialogTitle>{action.label}</DialogTitle>
-          <DialogDescription>{record.code}, {record.name}</DialogDescription>
-        </DialogHeader>
-        <DialogBody className="space-y-4">
-          <div className="flex flex-wrap items-center gap-2 rounded-md bg-surface-2 px-3.5 py-3" aria-label={`Moves from ${currentLabel} to ${action.toLabel}`}>
-            <span className="text-label font-semibold text-ink">{currentLabel}</span>
-            <ArrowRight size={14} className="text-ink-3" aria-hidden />
-            <Badge tone={danger ? 'critical' : 'gold'}>{action.toLabel}</Badge>
-          </div>
+      <DialogHeader>
+        <DialogTitle>{action.label}</DialogTitle>
+        <DialogDescription>{record.code}, {record.name}</DialogDescription>
+        <StatusChange from={currentLabel} to={action.toLabel} toTone={danger ? 'critical' : 'info'} />
+      </DialogHeader>
+      <DialogBody className="space-y-4">
+        {action.hint
+          ? <p className="text-ui leading-relaxed text-ink-2">{action.hint}</p>
+          : procedure?.do.length ? (
+            <ol className="list-decimal space-y-1 pl-5 text-ui leading-relaxed text-ink-2">
+              {procedure.do.map((line) => <li key={line}>{line}</li>)}
+            </ol>
+          ) : null}
 
-          {(action.hint || procedure?.do.length) && (
-            <div className="border-l-2 border-line pl-3 text-ui leading-relaxed text-ink-2">
-              {action.hint && <p className="font-semibold text-ink">{action.hint}</p>}
-              {!action.hint && procedure && (
-                <ol className="list-decimal space-y-1 pl-5">
-                  {procedure.do.map((line) => <li key={line}>{line}</li>)}
-                </ol>
-              )}
-            </div>
-          )}
+        {requiredFields.map((field) => <StepField key={field.key} field={field} value={values[field.key] ?? ''} onChange={(value) => setValue(field.key, value)} invalid={touched && !values[field.key]?.trim()} />)}
 
-          {requiredFields.length > 0 && (
-            <fieldset className="space-y-3">
-              <legend className="mb-1 text-meta font-semibold text-ink-3">Needed for this step</legend>
-              {requiredFields.map((field) => <StepField key={field.key} field={field} value={values[field.key] ?? ''} onChange={(value) => setValue(field.key, value)} invalid={touched && !values[field.key]?.trim()} />)}
-            </fieldset>
-          )}
+        <ConfirmList items={action.evidence} checks={checks} onChange={(key, value) => setChecks((current) => ({ ...current, [key]: value }))} flagMissing={touched} />
 
-          {action.evidence.length > 0 && (
-            <fieldset className="space-y-2">
-              <legend className="mb-1 text-meta font-semibold text-ink-3">Confirm before you continue</legend>
-              {action.evidence.map((item) => (
-                <label key={item.key} className={cn('flex min-h-10 cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2.5 transition-colors', checks[item.key] ? 'border-success bg-success-soft' : touched ? 'border-warning bg-warning-soft' : 'border-line-strong hover:bg-surface-2')}>
-                  <Checkbox checked={Boolean(checks[item.key])} onCheckedChange={(value) => setChecks((current) => ({ ...current, [item.key]: Boolean(value) }))} className="mt-0.5" aria-label={item.label} />
-                  <span className="text-ui font-semibold leading-snug text-ink">{item.label}</span>
-                </label>
-              ))}
-            </fieldset>
-          )}
+        {optionalFields.map((field) => <StepField key={field.key} field={field} value={values[field.key] ?? ''} onChange={(value) => setValue(field.key, value)} />)}
 
-          {optionalFields.length > 0 && (
-            <fieldset className="space-y-3">
-              <legend className="mb-1 text-meta font-semibold text-ink-3">Also useful (optional)</legend>
-              {optionalFields.map((field) => <StepField key={field.key} field={field} value={values[field.key] ?? ''} onChange={(value) => setValue(field.key, value)} />)}
-            </fieldset>
-          )}
+        <div>
+          <label htmlFor="wf-step-reason" className="label">
+            {action.reason ? <>{action.reasonLabel || 'Note'} <span className="text-critical" aria-hidden="true">*</span></> : 'Note (optional)'}
+          </label>
+          <textarea
+            id="wf-step-reason"
+            rows={3}
+            value={reason}
+            onChange={(event) => setReason(event.target.value)}
+            className="field"
+            maxLength={500}
+            required={action.reason}
+            aria-invalid={Boolean(reasonShort)}
+            aria-describedby={action.reason ? 'wf-step-reason-help' : undefined}
+          />
+          {action.reason && <p id="wf-step-reason-help" className={cn('mt-1 text-meta', reasonShort ? 'font-medium text-critical' : 'text-ink-3')}>At least {REASON_MIN} characters.</p>}
+        </div>
 
-          <div>
-            <label htmlFor="wf-step-reason" className="label">
-              {action.reason ? <>{action.reasonLabel || 'Note'} <span className="text-critical" aria-hidden>*</span></> : 'Note (optional)'}
-            </label>
-            <textarea
-              id="wf-step-reason"
-              rows={3}
-              value={reason}
-              onChange={(event) => setReason(event.target.value)}
-              className="field"
-              maxLength={500}
-              required={action.reason}
-              placeholder={action.reason ? 'A short sentence for the history (at least 8 characters).' : 'Anything the next person should know.'}
-              aria-invalid={Boolean(action.reason && touched && reason.trim().length < REASON_MIN)}
-            />
-          </div>
-
-          {touched && missing.length > 0 && (
-            <InlineAlert tone="warning" title="Not ready yet">Still needed: {missing.join(', ')}.</InlineAlert>
-          )}
-          {error && <InlineAlert tone="critical" title="Step not saved">{error}</InlineAlert>}
-        </DialogBody>
-        <DialogFooter>
-          <Button variant="ghost" onClick={onClose} disabled={submitting}>Cancel</Button>
-          <Button variant={danger ? 'danger' : 'primary'} loading={submitting} onClick={() => void submit()} icon={<CheckCircle2 size={14} />}>
-            {submitting ? 'Saving' : action.label}
-          </Button>
-        </DialogFooter>
+        {touched && missing.length > 0 && <InlineAlert tone="warning">Still needed: {missing.join(', ')}.</InlineAlert>}
+        {error && <InlineAlert tone="critical" title="Not saved">{error}</InlineAlert>}
+      </DialogBody>
+      <DialogFooter>
+        <Button variant="ghost" onClick={onClose} disabled={submitting}>Cancel</Button>
+        <Button variant={danger ? 'danger' : 'primary'} loading={submitting} onClick={() => void submit()}>{action.label}</Button>
+      </DialogFooter>
     </>
   )
 }
@@ -189,7 +193,7 @@ function StepField({ field, value, onChange, invalid = false }: { field: Workflo
   const id = `wf-step-${field.key}`
   const label = (
     <label htmlFor={id} className="label">
-      {field.label}{field.required && <span className="text-critical" aria-hidden>*</span>}
+      {field.label}{field.required && <> <span className="text-critical" aria-hidden="true">*</span></>}
     </label>
   )
   if (field.type === 'select' && field.options) {

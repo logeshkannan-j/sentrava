@@ -1,24 +1,36 @@
 import { useQuery } from '@tanstack/react-query'
-import { ArrowUpRight, CalendarCheck, Check, CheckCircle2, FilePlus2, FileText, RefreshCw, ShieldCheck, Users, XCircle } from 'lucide-react'
-import { useState } from 'react'
-import { createPortal } from 'react-dom'
+import { ArrowUpRight, ImagePlus, Printer, X } from 'lucide-react'
+import { useState, type ReactNode } from 'react'
 import { useApp } from '../lib/app-context'
-import type { ApiContext, DashboardData } from '../lib/types'
-import { cn, exportCsv, exportExcel as writeExcel, formatDate, formatDateTime, todayISO } from '../lib/utils'
+import { getDashboard, getGate, getRecords } from '../lib/api'
+import type { ApiContext, RecordRow } from '../lib/types'
+import { cn, exportCsv, exportExcel as writeExcel, formatDate, formatDateTime, statusTone, todayISO } from '../lib/utils'
 import { useToast } from '../components/ui/toast'
-import { Button, PageHeader } from '../components/ui/primitives'
-import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog'
-import { ErrorState, InlineAlert, Skeleton } from '../components/ui/states'
-import { longMonth } from '../components/analytics/report-format'
+import { Badge, Button, PageHeader, RefreshButton, SignMark } from '../components/ui/primitives'
+import { ErrorState, Skeleton } from '../components/ui/states'
+import { KpiStrip, type KpiItem } from '../components/ui/kpi'
+import { RiskDistributionChart, SafetyTrendChart } from '../components/analytics/Charts'
+import { ExportMenu, type ExportKind } from '../components/analytics/ExportMenu'
+import { ScoreTrendChart } from '../components/analytics/ReportCharts'
+import { recordsHas } from '../components/analytics/chart-data'
+import { reportKpiItems } from '../components/analytics/kpi-items'
+import { formatCount, formatDecimal, longMonth, monthRange, plural } from '../components/analytics/report-format'
+
+/*
+ * Reports: the list of ready-made reports on the left, and on the right the chosen report as a document. The
+ * document on screen is the document that prints: "Print" prints the page as itself, without the list, the page
+ * title or the document's own buttons. Each report shows the figures that belong to it, and a section with
+ * nothing in it is left out.
+ */
 
 export type ReportKind = 'executive' | 'safety' | 'workforce' | 'gate' | 'permit'
 
-const reports: Array<{ id: ReportKind; title: string; description: string; icon: typeof FileText; scope: string }> = [
-  { id: 'executive', title: 'Executive safety and operations brief', description: 'One page for leadership: compliance score, workforce, permits, observations, NCRs, incidents and approvals.', icon: ShieldCheck, scope: 'Leadership, monthly' },
-  { id: 'safety', title: 'Safety performance report', description: 'Observations, NCRs, incidents and inspections, with corrective actions that are getting old.', icon: FileText, scope: 'Safety team, weekly' },
-  { id: 'workforce', title: 'Workforce and induction report', description: 'Registered workers, who is on site, ID checks in progress and induction status.', icon: Users, scope: 'Workforce, weekly' },
-  { id: 'gate', title: 'Gate and access report', description: 'Entries, exits, refused attempts, visitors, vehicles and material gate passes.', icon: ArrowUpRight, scope: 'Security, daily' },
-  { id: 'permit', title: 'Permit to work register', description: 'Every permit with its status, risk level, valid hours and approvals still waiting.', icon: CheckCircle2, scope: 'Operations, daily' },
+const reports: Array<{ id: ReportKind; title: string; scope: string }> = [
+  { id: 'executive', title: 'Executive safety and operations brief', scope: 'Leadership, monthly' },
+  { id: 'safety', title: 'Safety performance report', scope: 'Safety team, weekly' },
+  { id: 'workforce', title: 'Workforce and induction report', scope: 'Workforce, weekly' },
+  { id: 'gate', title: 'Gate and access report', scope: 'Security, daily' },
+  { id: 'permit', title: 'Permit to work register', scope: 'Operations, daily' },
 ]
 
 /** The signed-in person's name for "Prepared by"; account ids (e.g. local-developer) give way to the role. */
@@ -34,49 +46,74 @@ function percentOf(value: number, total: number): string {
   return total > 0 ? `${value}%` : '—'
 }
 
+/** Short facts joined into one hint; nothing when there are none. */
+const facts = (parts: Array<string | false | null | undefined>) => (parts.filter(Boolean) as string[]).join(', ') || undefined
+
+/** Statuses that mean a safety item needs nobody any more. */
+const SETTLED = /closed|completed|resolved|cancelled|rejected|verified|approved/i
+
+/** The rows of the report list: a quiet line between rows, and the one being viewed marked with a blue edge. */
+const listItem = 'flex min-h-14 w-full items-center gap-3 bg-surface px-4 py-2.5 text-left transition-colors hover:bg-surface-2'
+
+/** The side padding of the document, shared by every section. */
+const pad = 'px-4 sm:px-6'
+
 export function ReportsPage() {
   const [active, setActive] = useState<ReportKind>('executive')
   const { navigate, projectId } = useApp()
   // Shared with the dashboard and the preview below: tells whether a monthly safety report exists.
-  const dashboardQuery = useQuery({ queryKey: ['dashboard', projectId], queryFn: ({ signal }) => import('../lib/api').then((api) => api.getDashboard(signal)) })
+  const dashboardQuery = useQuery({ queryKey: ['dashboard', projectId], queryFn: ({ signal }) => getDashboard(signal) })
   const monthly = dashboardQuery.data?.monthlyReport ?? null
 
   return (
-    <div className="space-y-5">
-      <PageHeader title="Reports and exports" description="Ready-to-print reports made from your live site records. Pick a report, check the preview, then print it, save it as PDF or download it for Excel." />
-      <div className={cn('grid gap-3 sm:grid-cols-2', monthly ? 'lg:grid-cols-3' : 'xl:grid-cols-5')}>
-        {monthly && (
-          <button type="button" onClick={() => navigate('monthly-report')} className="surface group flex flex-col p-4 text-left hover:border-line-strong">
-            <span className="text-ink-3"><CalendarCheck size={20} /></span>
-            <span className="mt-3 text-ui font-bold leading-snug text-ink">Monthly safety report</span>
-            <span className="mt-1 text-meta font-semibold text-ink-3">Safety team, monthly</span>
-            <span className="mt-2 text-label leading-relaxed text-ink-2">{monthly.month ? longMonth(monthly.month) : 'The latest month'}: manpower, safe man-hours, training, observations, injuries and the site score, as reported.</span>
-            <span className="mt-auto inline-flex items-center gap-1 pt-3 text-meta font-bold text-ink-2 group-hover:text-action">Open monthly report <ArrowUpRight size={11} /></span>
-          </button>
-        )}
-        {reports.map((report) => {
-          const Icon = report.icon
-          const selected = active === report.id
-          return (
-            <button key={report.id} type="button" onClick={() => setActive(report.id)} className={cn('surface group flex flex-col p-4 text-left hover:border-line-strong', selected && 'border-action bg-info-soft')}>
-              <span className="text-ink-3"><Icon size={20} /></span>
-              <span className="mt-3 text-ui font-bold leading-snug text-ink">{report.title}</span>
-              <span className="mt-1 text-meta font-semibold text-ink-3">{report.scope}</span>
-              <span className="mt-2 text-label leading-relaxed text-ink-2">{report.description}</span>
-              <span className={cn('mt-auto inline-flex items-center gap-1 pt-3 text-meta font-bold', selected ? 'text-action' : 'text-ink-2')}>{selected ? <><Check size={11} />Viewing report</> : <>Open report <ArrowUpRight size={11} /></>}</span>
-            </button>
-          )
-        })}
+    <div className="space-y-6">
+      <div className="print:hidden"><PageHeader title="Reports" /></div>
+      <div className="grid items-start gap-5 print:block lg:grid-cols-[17rem_minmax(0,1fr)]">
+        <nav aria-label="Reports" className="surface overflow-hidden print:hidden lg:sticky lg:top-4">
+          <ul className="grid gap-px bg-line-soft md:grid-cols-2 lg:grid-cols-1 md:[&>li:last-child:nth-child(odd)]:col-span-2 lg:[&>li:last-child:nth-child(odd)]:col-span-1">
+            {reports.map((report) => {
+              const selected = active === report.id
+              return (
+                <li key={report.id} className="min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setActive(report.id)}
+                    aria-current={selected ? 'true' : undefined}
+                    className={cn(listItem, selected && 'bg-surface-2 shadow-[inset_3px_0_0_var(--action)]')}
+                  >
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-ui font-semibold leading-snug text-ink">{report.title}</span>
+                      <span className="mt-0.5 block text-meta text-ink-3">{report.scope}</span>
+                    </span>
+                  </button>
+                </li>
+              )
+            })}
+            {monthly && (
+              <li className="min-w-0">
+                <button type="button" onClick={() => navigate('monthly-report')} className={listItem}>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-ui font-semibold leading-snug text-ink">Monthly safety report</span>
+                    <span className="mt-0.5 block text-meta text-ink-3">{monthly.month ? longMonth(monthly.month) : 'The latest month'}</span>
+                  </span>
+                  <ArrowUpRight size={16} className="shrink-0 text-ink-3" aria-hidden="true" />
+                </button>
+              </li>
+            )}
+          </ul>
+        </nav>
+        <ReportPreview key={active} kind={active} />
       </div>
-      <ReportPreview key={active} kind={active} />
     </div>
   )
 }
 
+/** The frame of the document: a panel on screen, plain paper in print (and free to run over several pages). */
+const sheet = 'min-w-0 overflow-hidden rounded-2xl border border-line bg-surface [print-color-adjust:exact] print:overflow-visible print:rounded-none print:border-0'
+
 function ReportPreview({ kind }: { kind: ReportKind }) {
   const toast = useToast()
-  const [previewOpen, setPreviewOpen] = useState(false)
-  const [evidence, setEvidence] = useState<{ name: string; dataUrl: string } | null>(null)
+  const [photo, setPhoto] = useState<{ name: string; dataUrl: string } | null>(null)
   const report = reports.find((item) => item.id === kind)!
   const { context, projectId, projects } = useApp()
   // Reports must never request record types the signed-in role cannot view (the API would reject them).
@@ -85,356 +122,285 @@ function ReportPreview({ kind }: { kind: ReportKind }) {
   const canViewPermits = canViewType('permit')
   const canViewWorkers = canViewType('worker')
   const canViewGateData = canViewWorkers || Boolean(context?.canUseGate)
+  const safetyTypes = ['observation', 'ncr', 'incident'].filter(canViewType)
   const wantPermits = (kind === 'permit' || kind === 'executive') && canViewPermits
-  const wantGateData = (kind === 'gate' || kind === 'executive' || kind === 'workforce') && canViewGateData
+  const wantGateData = (kind === 'gate' || kind === 'workforce') && canViewGateData
+  const wantSafety = (kind === 'safety' || kind === 'executive') && safetyTypes.length > 0
 
-  const dashboardQuery = useQuery({ queryKey: ['dashboard', projectId], queryFn: ({ signal }) => import('../lib/api').then((api) => api.getDashboard(signal)) })
-  const gateQuery = useQuery({ queryKey: ['gate', projectId], queryFn: ({ signal }) => import('../lib/api').then((api) => api.getGate(signal)), enabled: wantGateData })
-  const permitsQuery = useQuery({ queryKey: ['records', 'permit', 'report'], queryFn: ({ signal }) => import('../lib/api').then((api) => api.getRecords({ types: ['permit'], limit: 100 }, signal)), enabled: wantPermits })
+  const dashboardQuery = useQuery({ queryKey: ['dashboard', projectId], queryFn: ({ signal }) => getDashboard(signal) })
+  const gateQuery = useQuery({ queryKey: ['gate', projectId], queryFn: ({ signal }) => getGate(signal), enabled: wantGateData })
+  const permitsQuery = useQuery({ queryKey: ['records', 'permit', 'report', projectId], queryFn: ({ signal }) => getRecords({ types: ['permit'], limit: 100 }, signal), enabled: wantPermits })
+  const safetyQuery = useQuery({ queryKey: ['records', 'safety', 'report', projectId, safetyTypes.join()], queryFn: ({ signal }) => getRecords({ types: safetyTypes, limit: 100 }, signal), enabled: wantSafety })
   const d = dashboardQuery.data
 
-  const loading = dashboardQuery.isLoading
-  const error = dashboardQuery.error
-
-  const onEvidence = async (file: File | undefined) => {
+  const onPhoto = async (file: File | undefined) => {
     if (!file) return
-    if (file.size > 3 * 1024 * 1024) { toast.toast({ title: 'Image too large', description: 'Choose an image under 3 MB for the report appendix.', variant: 'warning' }); return }
+    if (file.size > 3 * 1024 * 1024) { toast.toast({ title: 'Image too large', description: 'Choose an image under 3 MB.', variant: 'warning' }); return }
     const dataUrl = await new Promise<string>((resolve) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.readAsDataURL(file) })
-    setEvidence({ name: file.name, dataUrl })
+    setPhoto({ name: file.name, dataUrl })
   }
 
-  if (loading) {
-    return <div className="surface p-6"><div className="flex items-center gap-3"><Skeleton className="size-11 rounded-xl" /><div className="space-y-2"><Skeleton className="h-4 w-56" /><Skeleton className="h-3 w-40" /></div></div><div className="mt-6 grid gap-3 sm:grid-cols-4">{[...Array(4)].map((_, index) => <Skeleton key={index} className="h-20 rounded-xl" />)}</div><Skeleton className="mt-5 h-56 rounded-xl" /></div>
+  if (dashboardQuery.isLoading) {
+    return (
+      <div className={cn(sheet, 'p-5 sm:p-6')} aria-busy="true">
+        <Skeleton className="h-3.5 w-40" />
+        <Skeleton className="mt-3 h-8 w-80 max-w-full" />
+        <div className="mt-6"><KpiStrip items={[]} loading columns={4} /></div>
+        <Skeleton className="mt-5 h-56 rounded-xl" />
+      </div>
+    )
   }
-  if (error || !d) {
-    return <div className="surface p-6"><ErrorState message={(error as Error)?.message ?? 'Report data could not be loaded.'} onRetry={() => { void dashboardQuery.refetch() }} /></div>
+  if (dashboardQuery.error || !d) {
+    return <div className="surface p-6"><ErrorState message={(dashboardQuery.error as Error)?.message ?? 'Report data could not be loaded.'} onRetry={() => { void dashboardQuery.refetch() }} /></div>
   }
 
   const s = d.stats
   const projectName = projects.find((project) => project.id === projectId)?.name ?? (d.projects.length === 1 ? d.projects[0].name : 'All projects')
-  const preparedLine = `Prepared by ${preparedByName(context)}, ${formatDate(d.generatedAt)}, ${projectName}`
   const permits = permitsQuery.data?.records ?? []
+  const openSafety = (safetyQuery.data?.records ?? []).filter((record) => !SETTLED.test(record.status))
+  const gate = wantGateData ? gateQuery.data : undefined
+  const monthly = d.monthlyReport ?? null
+  const scored = (monthly?.data.scoreTrend ?? []).filter((point) => typeof point.score === 'number')
 
-  const sections: Array<{ label: string; value: string; hint?: string }> = [
-    { label: 'Safety compliance score', value: `${s.compliance}%`, hint: `${s.complianceDelta >= 0 ? '+' : ''}${s.complianceDelta} pts vs previous period, target ${s.complianceTarget}%` },
-    { label: 'Workforce inside site', value: `${s.workforceInside} / ${s.totalWorkforce}`, hint: `${s.activeProjects} active project${s.activeProjects === 1 ? '' : 's'} in scope` },
-    { label: 'Active permits', value: String(s.activePermits), hint: `${s.pendingPermitApprovals} awaiting approval, ${s.expiringPermits} expiring` },
-    { label: 'Open observations', value: String(s.openObservations), hint: `${s.openObservationsOverdue} overdue for closure` },
-    { label: 'Open NCRs', value: String(s.openNcr), hint: `${s.pendingNcr} pending, ${s.closedNcr} closed` },
-    { label: 'Incidents recorded', value: String(s.incidents), hint: `${s.nearMiss} near miss, ${s.lostTime} lost time, ${s.daysSinceLti == null ? 'LTI streak not recorded' : `${s.daysSinceLti} days since LTI`}` },
-    { label: 'Inspection completion', value: percentOf(s.inspectionRate, s.inspectionsTotal), hint: s.inspectionsTotal > 0 ? `${s.inspectionsCompleted} of ${s.inspectionsTotal} completed` : 'No inspections recorded yet' },
-    { label: 'Pending approvals', value: String(s.pendingApprovals), hint: `${s.pendingVisitors} visitor pass approvals pending` },
-  ]
+  // The figures from the live registers. A hint is written only when it carries a count that is not zero.
+  const live = {
+    compliance: { id: 'compliance', label: 'Safety compliance', value: formatDecimal(s.compliance), unit: '%', hint: `Target ${s.complianceTarget}%` },
+    workforce: { id: 'workforce', label: 'Workers on site', value: s.workforceInside, unit: `/ ${formatCount(s.totalWorkforce)}` },
+    permits: { id: 'permits', label: 'Active permits', value: s.activePermits, hint: facts([s.pendingPermitApprovals > 0 && `${formatCount(s.pendingPermitApprovals)} waiting for approval`, s.expiringPermits > 0 && `${formatCount(s.expiringPermits)} expiring`]) },
+    observations: { id: 'observations', label: 'Open observations', value: s.openObservations, hint: s.openObservationsOverdue > 0 ? `${formatCount(s.openObservationsOverdue)} overdue` : undefined },
+    ncr: { id: 'ncr', label: 'Open NCRs', value: s.openNcr, hint: facts([s.pendingNcr > 0 && `${formatCount(s.pendingNcr)} in progress`, s.closedNcr > 0 && `${formatCount(s.closedNcr)} closed`]) },
+    incidents: { id: 'incidents', label: 'Incidents recorded', value: s.incidents, hint: facts([s.nearMiss > 0 && plural(s.nearMiss, 'near miss', 'near misses'), s.lostTime > 0 && `${formatCount(s.lostTime)} lost time`]) },
+    inspections: { id: 'inspections', label: 'Inspection completion', value: percentOf(s.inspectionRate, s.inspectionsTotal), hint: s.inspectionsTotal > 0 ? `${formatCount(s.inspectionsCompleted)} of ${formatCount(s.inspectionsTotal)} completed` : undefined },
+    approvals: { id: 'approvals', label: 'Awaiting approval', value: s.pendingApprovals, hint: s.pendingVisitors > 0 ? plural(s.pendingVisitors, 'visitor pass', 'visitor passes') : undefined },
+  } satisfies Record<string, KpiItem>
 
+  // With a monthly safety report, the safety reports lead with its figures; the registers add what it does not cover.
+  const fromMonthly = monthly && (kind === 'executive' || kind === 'safety') ? reportKpiItems(monthly, ['safeManHours', 'observations', 'firstAid', 'nearHits'], { icons: false }) : []
+  const workerCount = (status: RegExp) => (gate?.workers ?? []).filter((worker) => status.test(worker.status)).length
+  const fromRegisters: KpiItem[] = kind === 'executive'
+    ? (fromMonthly.length ? [live.workforce, live.permits, live.ncr, live.approvals] : [live.compliance, live.workforce, live.permits, live.observations, live.ncr, live.incidents, live.inspections, live.approvals])
+    : kind === 'safety'
+      ? (fromMonthly.length ? [live.compliance, live.ncr, live.inspections] : [live.observations, live.ncr, live.incidents, live.inspections])
+      : kind === 'workforce'
+        ? [
+          { id: 'registered', label: 'Registered workers', value: s.totalWorkforce },
+          { id: 'inside', label: 'Inside the site', value: s.workforceInside },
+          ...(gate && canViewWorkers ? [
+            { id: 'verification', label: 'Not yet verified', value: workerCount(/verification/i) },
+            { id: 'induction', label: 'Not yet inducted', value: workerCount(/induction/i) },
+          ] : []),
+        ]
+        : kind === 'gate'
+          ? (gate ? [
+            { label: 'Entries today', value: gate.stats.entriesToday }, { label: 'Exits today', value: gate.stats.exitsToday }, { label: 'Denied attempts', value: gate.stats.deniedToday },
+            { label: 'Visitors inside', value: gate.stats.insideVisitors }, { label: 'Vehicles inside', value: gate.stats.vehiclesInside }, { label: 'Material passes pending', value: gate.stats.materialPending },
+          ] : [])
+          : [
+            { id: 'active', label: 'Active permits', value: s.activePermits },
+            { id: 'waiting', label: 'Awaiting approval', value: s.pendingPermitApprovals },
+            { id: 'expiring', label: 'Expiring soon', value: s.expiringPermits },
+          ]
+  // On paper every figure is drawn on the same quiet tile: the document is read, not scanned for colour.
+  const quiet = (items: KpiItem[]): KpiItem[] => items.map((item) => ({ ...item, tone: 'neutral', keepTone: false }))
+  const columnsFor = (count: number) => (kind === 'gate' ? 3 : (Math.max(2, Math.min(4, count)) as 2 | 3 | 4))
+
+  // The same rows as before for the files: every register figure, then the two series behind the charts.
   const reportRows = (): Array<Record<string, string | number>> => {
     if (kind === 'permit') return permits.map((record) => ({ Reference: record.code, Permit: record.name, Status: record.status, Risk: String(record.meta?.risk ?? record.priority ?? '—'), Owner: record.owner, Location: record.location ?? '', 'Valid until': record.date }))
     return [
       { Metric: 'Generated at', Value: formatDateTime(d.generatedAt) },
-      ...sections.map((section) => ({ Metric: section.label, Value: section.value, Detail: section.hint ?? '' })),
+      ...Object.values(live).map((item: KpiItem) => ({ Metric: item.label, Value: `${item.value}${item.unit ? ` ${item.unit}` : ''}`, Detail: typeof item.hint === 'string' ? item.hint : '' })),
       { Metric: 'Safety trend (recent)', Value: d.safetyTrend.map((item) => `${item.name}: ${item.score}%`).join(' | ') },
       { Metric: 'Risk distribution', Value: d.riskDistribution.map((item) => `${item.name}: ${item.value}`).join(' | ') },
     ]
   }
-
-  const exportExcel = () => {
-    writeExcel(`sentrava-${kind}-report-${todayISO()}.xls`, `SENTRAVA, ${report.title}, ${projectName}`, reportRows())
-    toast.success('Excel report downloaded', 'Open the .xls file in Excel, LibreOffice or Google Sheets.')
+  const doExport = (format: ExportKind) => {
+    const stamp = todayISO()
+    if (format === 'csv') exportCsv(`santra-${kind}-report-${stamp}.csv`, reportRows())
+    else writeExcel(`santra-${kind}-report-${stamp}.xls`, `SANTRA, ${report.title}, ${projectName}`, reportRows())
+    toast.success(`${format === 'csv' ? 'CSV' : 'Excel'} file downloaded`)
   }
-  const exportCsvFile = () => {
-    exportCsv(`sentrava-${kind}-report-${todayISO()}.csv`, reportRows())
-    toast.success('CSV report downloaded')
+  const refresh = () => {
+    void dashboardQuery.refetch()
+    if (wantPermits) void permitsQuery.refetch()
+    if (wantGateData) void gateQuery.refetch()
+    if (wantSafety) void safetyQuery.refetch()
   }
 
-  const printReport = () => setPreviewOpen(true)
+  const showTrend = (kind === 'executive' || kind === 'safety') && (monthly && scored.length ? true : recordsHas.compliance(d))
+  const showRisk = (kind === 'executive' || kind === 'safety') && recordsHas.risk(d)
+  const block = cn('border-t border-line-soft py-5', pad)
 
   return (
-    <div className="surface overflow-hidden">
-      <div className="flex flex-col gap-3 border-b border-line-soft bg-surface-2 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
-        <div className="min-w-0">
-          <div className="text-meta font-semibold text-ink-3">Live preview, {projectName}</div>
-          <h2 className="mt-1 font-display text-title font-semibold text-ink">{report.title}</h2>
-          <p className="mt-1 text-label text-ink-2">Figures as of {formatDateTime(d.generatedAt)}</p>
+    <article aria-label={report.title} className={sheet}>
+      <header className={cn('flex flex-wrap items-start justify-between gap-x-4 gap-y-3 pb-5 pt-4 sm:pt-5', pad)}>
+        <div className="min-w-0 flex-1 basis-72">
+          <p className="text-label font-semibold text-ink-2">SANTRA, confidential</p>
+          <h2 className="mt-1 font-display text-h3 font-bold leading-tight text-ink sm:text-h2">{report.title}</h2>
+          <p className="mt-1.5 text-label leading-snug text-ink-2">{projectName}. {report.scope}. Figures as of <span className="tabular">{formatDateTime(d.generatedAt)}</span>.</p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button variant="secondary" size="sm" icon={<RefreshCw size={14} />} onClick={() => { void dashboardQuery.refetch(); if (wantPermits) void permitsQuery.refetch(); if (wantGateData) void gateQuery.refetch() }}>Refresh</Button>
-          <Button variant="secondary" size="sm" onClick={() => void exportCsvFile()}>CSV</Button>
-          <Button variant="secondary" size="sm" onClick={() => void exportExcel()}>Excel</Button>
-          <Button variant="primary" size="sm" icon={<FileText size={14} />} onClick={printReport}>Print or save as PDF</Button>
+        <div className="flex flex-wrap items-center gap-2 print:hidden">
+          <RefreshButton onClick={refresh} busy={dashboardQuery.isFetching} label="Refresh the figures" />
+          <ExportMenu onExport={doExport} />
+          <Button variant="primary" icon={<Printer size={16} />} onClick={() => window.print()}>Print</Button>
         </div>
-      </div>
+      </header>
 
-      <div className="bg-canvas p-3 sm:p-5">
-        <div className="mx-auto max-w-5xl overflow-hidden rounded-xl border border-line bg-surface">
-          <ReportCover kind={kind} data={d} projectName={projectName} />
-          <div className="grid gap-3 p-4 sm:grid-cols-2 sm:p-6 lg:grid-cols-4">
-            {sections.map((section) => (
-              <div key={section.label} className="rounded-lg border border-line-soft bg-surface-2 p-3.5">
-                <div className="text-micro font-semibold text-ink-3">{section.label}</div>
-                <div className="mt-1.5 tabular font-display text-h2 font-bold leading-none text-ink">{section.value}</div>
-                <div className="mt-1.5 text-meta leading-snug text-ink-2">{section.hint}</div>
-              </div>
-            ))}
-          </div>
-
-          {(kind === 'executive' || kind === 'safety') && (
-            <div className="grid gap-3 px-4 pb-4 sm:grid-cols-2 sm:px-6 sm:pb-6">
-              <div className="rounded-lg border border-line-soft p-4">
-                <h3 className="mb-3 font-display text-sub font-semibold text-ink">Safety score trend</h3>
-                <div className="space-y-2">
-                  {d.safetyTrend.slice(-6).map((point) => (
-                    <div key={point.name} className="flex items-center gap-3">
-                      <span className="w-14 shrink-0 text-label font-semibold text-ink-2">{point.name}</span>
-                      <div className="h-2 flex-1 overflow-hidden rounded-sm bg-surface-3"><div className="h-full rounded-sm bg-[var(--chart-gold)]" style={{ width: `${point.score}%` }} /></div>
-                      <span className="w-10 text-right font-mono text-label font-bold text-ink">{point.score}%</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-              <div className="rounded-lg border border-line-soft p-4">
-                <h3 className="mb-3 font-display text-sub font-semibold text-ink">Risk distribution</h3>
-                <div className="space-y-2">
-                  {d.riskDistribution.map((item, index) => {
-                    const colors = ['var(--chart-green)', 'var(--chart-gold)', 'var(--chart-orange)', 'var(--chart-red)']
-                    const total = d.riskDistribution.reduce((sum, entry) => sum + entry.value, 0) || 1
-                    return (
-                      <div key={item.name} className="flex items-center gap-3">
-                        <span className="w-14 shrink-0 text-label font-semibold text-ink-2">{item.name}</span>
-                        <div className="h-2 flex-1 overflow-hidden rounded-sm bg-surface-3"><div className="h-full rounded-sm" style={{ width: `${Math.round((item.value / total) * 100)}%`, background: colors[index % colors.length] }} /></div>
-                        <span className="w-10 text-right font-mono text-label font-bold text-ink">{item.value}</span>
-                      </div>
-                    )
-                  })}
-                </div>
-              </div>
-            </div>
+      {(fromMonthly.length > 0 || fromRegisters.length > 0) && (
+        // On paper the tiles are drawn a little smaller, so four fit across the page as they do on screen.
+        <div className={cn(block, 'space-y-5 print:[zoom:0.8]')}>
+          {fromMonthly.length > 0 && monthly && (
+            <section aria-label={`Figures from the ${longMonth(monthly.month)} monthly report`}>
+              <h3 className="mb-2.5 text-label font-semibold text-ink-2">{longMonth(monthly.month)}, from the monthly safety report</h3>
+              <KpiStrip items={quiet(fromMonthly)} columns={columnsFor(fromMonthly.length)} />
+            </section>
           )}
-
-          {kind === 'permit' && !canViewPermits && (
-            <div className="px-4 pb-4 sm:px-6 sm:pb-6">
-              <div className="rounded-lg border border-dashed border-line p-4 text-ui text-ink-2">Your role cannot see work permits, so the permit list is left out of this report.</div>
-            </div>
+          {fromRegisters.length > 0 && (
+            <section aria-label="Figures from the live registers">
+              {fromMonthly.length > 0 && <h3 className="mb-2.5 text-label font-semibold text-ink-2">Today, from the live registers</h3>}
+              <KpiStrip items={quiet(fromRegisters)} columns={columnsFor(fromRegisters.length)} />
+            </section>
           )}
-
-          {(kind === 'permit' || kind === 'executive') && canViewPermits && (
-            <div className="px-4 pb-4 sm:px-6 sm:pb-6">
-              <h3 className="mb-3 font-display text-sub font-semibold text-ink">Permit register ({permits.length})</h3>
-              {permits.length === 0 ? <div className="rounded-lg border border-dashed border-line p-4 text-ui text-ink-2">No permits in this project yet.</div> : (
-                <div className="overflow-x-auto rounded-xl border border-line-soft">
-                  <table className="w-full min-w-[560px] border-collapse text-left text-label">
-                    <thead><tr className="border-b border-line-soft bg-surface-2 text-meta text-ink-3"><th className="px-3 py-2">Reference</th><th className="px-3 py-2">Permit</th><th className="px-3 py-2">Risk</th><th className="px-3 py-2">Owner</th><th className="px-3 py-2">Status</th><th className="px-3 py-2">Valid until</th></tr></thead>
-                    <tbody>{permits.map((permit) => <tr key={permit.id} className="border-b border-line-soft last:border-0"><td className="px-3 py-2 font-mono text-meta font-bold text-ink">{permit.code}</td><td className="px-3 py-2 font-semibold text-ink">{permit.name}</td><td className="px-3 py-2 text-ink-2">{String(permit.meta?.risk ?? permit.priority ?? '—')}</td><td className="px-3 py-2 text-ink-2">{permit.owner}</td><td className="px-3 py-2 text-ink-2">{permit.status}</td><td className="px-3 py-2 tabular text-meta text-ink-2">{permit.date}</td></tr>)}</tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-          )}
-
-          {kind === 'workforce' && !canViewWorkers && (
-            <div className="px-4 pb-4 sm:px-6 sm:pb-6">
-              <div className="rounded-lg border border-dashed border-line p-4 text-ui text-ink-2">Your role cannot see worker and gate details, so they are left out of this report.</div>
-            </div>
-          )}
-
-          {kind === 'workforce' && canViewWorkers && gateQuery.data && (
-            <div className="px-4 pb-4 sm:px-6 sm:pb-6">
-              <h3 className="mb-3 font-display text-sub font-semibold text-ink">Workforce on site ({gateQuery.data.insideWorkerList.length} inside, {gateQuery.data.workers.length} registered)</h3>
-              {gateQuery.data.workers.length === 0 ? <div className="rounded-lg border border-dashed border-line p-4 text-ui text-ink-2">No workers registered in this project yet.</div> : (
-                <div className="grid gap-2 sm:grid-cols-2">
-                  {gateQuery.data.workers.slice(0, 12).map((worker) => (
-                    <div key={worker.id} className="flex items-center gap-2.5 rounded-lg border border-line-soft px-3 py-2">
-                      <span className={cn('size-2.5 shrink-0 rounded-full', worker.inside ? 'bg-success' : 'bg-ink-3')} />
-                      <div className="min-w-0 flex-1"><div className="truncate text-ui font-bold text-ink">{worker.name}</div><div className="truncate font-mono text-meta text-ink-3">{worker.code}, {worker.trade || 'General'}</div></div>
-                      <span className="text-meta font-bold text-ink-2">{worker.inside ? 'Inside' : worker.status}</span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-
-          {kind === 'gate' && !canViewGateData && (
-            <div className="px-4 pb-4 sm:px-6 sm:pb-6">
-              <div className="rounded-lg border border-dashed border-line p-4 text-ui text-ink-2">Your role cannot see gate movements, so they are left out of this report.</div>
-            </div>
-          )}
-
-          {kind === 'gate' && canViewGateData && gateQuery.data && (
-            <div className="grid gap-3 px-4 pb-4 sm:grid-cols-3 sm:px-6 sm:pb-6">
-              {[['Entries today', gateQuery.data.stats.entriesToday], ['Exits today', gateQuery.data.stats.exitsToday], ['Denied attempts', gateQuery.data.stats.deniedToday], ['Visitors inside', gateQuery.data.stats.insideVisitors], ['Vehicles inside', gateQuery.data.stats.vehiclesInside], ['Material passes pending', gateQuery.data.stats.materialPending]].map(([label, value]) => (
-                <div key={String(label)} className="rounded-lg border border-line-soft bg-surface-2 p-3.5"><div className="text-micro font-semibold text-ink-3">{label}</div><div className="mt-1 font-display text-h2 font-semibold text-ink">{value}</div></div>
-              ))}
-            </div>
-          )}
-
-          {evidence && (
-            <div className="px-4 pb-4 sm:px-6 sm:pb-6">
-              <h3 className="mb-2 font-display text-sub font-semibold text-ink">Photo added: {evidence.name}</h3>
-              <img src={evidence.dataUrl} alt={`Evidence: ${evidence.name}`} className="max-h-[360px] rounded-lg border border-line object-contain" />
-            </div>
-          )}
-
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line-soft bg-surface-2 px-4 py-3 text-meta text-ink-3 sm:px-6">
-            <span className="font-semibold text-ink-2">SENTRAVA. Your site, your team, your intelligence.</span>
-            <span>{preparedLine}</span>
-          </div>
         </div>
-      </div>
-
-      <div className="flex flex-wrap items-center gap-2 border-t border-line-soft px-4 py-3.5 sm:px-5">
-        <label className="inline-flex cursor-pointer items-center gap-2 text-label font-semibold text-ink-2">
-          <FilePlus2 size={14} className="text-action" />
-          <span>Add a photo to this report (optional)</span>
-          <input type="file" accept="image/*" className="sr-only" onChange={(event) => void onEvidence(event.target.files?.[0])} />
-        </label>
-        {evidence && <span className="inline-flex items-center gap-1.5 rounded-md border border-line bg-surface-2 px-2 py-1 text-meta text-ink-2">{evidence.name}<button type="button" onClick={() => setEvidence(null)} className="text-ink-3 hover:text-critical" aria-label="Remove evidence image"><XCircle size={12} /></button></span>}
-        <span className="ml-auto text-meta text-ink-3">The photo is only used for this report and is not saved.</span>
-      </div>
-
-      <ReportPrintDialog open={previewOpen} onClose={() => setPreviewOpen(false)} kind={kind} preparedLine={preparedLine} />
-    </div>
-  )
-}
-
-function ReportCover({ kind, data, projectName }: { kind: ReportKind; data: DashboardData; projectName: string }) {
-  const report = reports.find((item) => item.id === kind)!
-  const Icon = report.icon
-  return (
-    <div className="border-b border-line bg-surface-2 p-5 text-ink sm:p-7">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="min-w-0">
-          <div className="text-label font-semibold text-ink-2">SENTRAVA, confidential</div>
-          <h2 className="mt-2 max-w-xl font-display text-h2 font-bold leading-tight text-ink sm:text-d3">{report.title}</h2>
-          <p className="mt-1.5 text-ui text-ink-2">{projectName}. Reporting scope: {report.scope}</p>
-        </div>
-        <div className="flex items-center gap-3 rounded-lg border border-line bg-surface px-3.5 py-2.5">
-          <span className="text-ink-3"><Icon size={20} /></span>
-          <div className="leading-tight"><div className="text-meta font-semibold text-ink-3">Prepared for</div><div className="text-ui font-bold text-ink">Executive leadership</div></div>
-        </div>
-      </div>
-      <div className="mt-5 border-t border-line pt-3 text-meta text-ink-2">
-        Generated <span className="tabular text-ink">{formatDateTime(data.generatedAt)}</span>
-      </div>
-    </div>
-  )
-}
-
-function ReportPrintDialog({ open, onClose, kind, preparedLine }: { open: boolean; onClose: () => void; kind: ReportKind; preparedLine: string }) {
-  const toast = useToast()
-  const { context, projectId } = useApp()
-  const allowed = context?.allowedTypes ?? '*'
-  const canViewType = (type: string) => allowed === '*' || allowed.includes(type)
-  const query = useQuery({
-    queryKey: ['report-print', projectId, kind, allowed, context?.canUseGate ?? false],
-    queryFn: async () => {
-      const api = await import('../lib/api')
-      const canPermits = canViewType('permit')
-      const safetyTypes = ['observation', 'ncr', 'incident'].filter(canViewType)
-      const canWorkers = canViewType('worker')
-      const canGate = canWorkers || Boolean(context?.canUseGate)
-      const [dashboard, gate, permits, safety, workers] = await Promise.all([
-        api.getDashboard(),
-        canGate ? api.getGate() : Promise.resolve(null),
-        canPermits ? api.getRecords({ types: ['permit'], limit: 100 }) : Promise.resolve(null),
-        safetyTypes.length ? api.getRecords({ types: safetyTypes, limit: 100 }) : Promise.resolve(null),
-        canWorkers ? api.getRecords({ types: ['worker'], limit: 100 }) : Promise.resolve(null),
-      ])
-      return { dashboard, gate, canPermits, permits: permits?.records ?? [], safety: safety?.records ?? [], workers: workers?.records ?? [] }
-    },
-    enabled: open,
-  })
-  const report = reports.find((item) => item.id === kind)!
-  const dataset = query.data
-  const print = () => { window.print() }
-  return (
-    <>
-      <Dialog open={open} onOpenChange={(next) => { if (!next) onClose() }}>
-        <DialogContent variant="xl" className="max-w-[940px]" aria-describedby="report-print-desc">
-          <DialogHeader>
-            <DialogTitle>Print preview: {report.title}</DialogTitle>
-            <DialogDescription id="report-print-desc">A print-optimised page opens in your browser dialog. Choose “Save as PDF” to keep a copy, or pick a printer.</DialogDescription>
-          </DialogHeader>
-          <DialogBody className="bg-canvas-2">
-            {query.isLoading && <div className="space-y-3 rounded-xl bg-white p-6">{[...Array(8)].map((_, index) => <Skeleton key={index} className="h-4 w-full" />)}</div>}
-            {query.isError && <InlineAlert tone="critical">Could not prepare the print view. Close this window and try again.</InlineAlert>}
-            {dataset && (
-              <div className="mx-auto max-w-[820px] rounded-lg bg-white p-6 text-[#111827] shadow-sm sm:p-8" style={{ fontFamily: '"Sofia Sans Semi Condensed Variable", sans-serif' }}>
-                <div className="flex items-start justify-between border-b-2 border-[#111827] pb-4">
-                  <div>
-                    <div className="font-display text-h2 font-bold tracking-[0.18em] text-[#0B111C]">SENTRA<span className="text-[#2F659D]">VA</span></div>
-                    <div className="mt-1 text-micro font-semibold text-[#5A6679]">Your site, your team, your intelligence.</div>
-                  </div>
-                  <div className="text-right text-meta text-[#4B5565]"><div className="font-bold text-[#111827]">{report.title}</div><div>{dataset.dashboard.projects.map((project) => project.name).join(' · ') || 'All projects'}</div><div>Generated {formatDateTime(dataset.dashboard.generatedAt)}</div></div>
-                </div>
-                <p className="mt-3 text-label leading-relaxed text-[#4B5565]">This preview mirrors the printed A4 report. Use your browser’s print dialog to output a PDF or send it to a printer.</p>
-              </div>
-            )}
-          </DialogBody>
-          <DialogFooter>
-            <span className="mr-auto hidden text-meta text-ink-3 sm:inline">Opens your browser’s print window. Nothing is sent anywhere.</span>
-            <Button variant="ghost" size="sm" onClick={onClose}>Close</Button>
-            <Button variant="primary" size="sm" disabled={!dataset} icon={<FileText size={14} />} onClick={() => { try { print() } catch { toast.error('Print dialog unavailable', 'Use Ctrl+P in your browser.') } }}>Print or save as PDF</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-      {dataset && createPortal(
-        <div id="print-root" className="mx-auto max-w-[820px] bg-white p-6 text-[#111827] sm:p-8" style={{ fontFamily: '"Sofia Sans Semi Condensed Variable", sans-serif' }}>
-          <div className="flex items-start justify-between border-b-2 border-[#111827] pb-4">
-            <div>
-              <div className="font-display text-h2 font-bold tracking-[0.18em] text-[#0B111C]">SENTRA<span className="text-[#2F659D]">VA</span></div>
-              <div className="mt-1 text-micro font-semibold text-[#5A6679]">Your site, your team, your intelligence.</div>
-            </div>
-            <div className="text-right text-meta text-[#4B5565]"><div className="font-bold text-[#111827]">{report.title}</div><div>{dataset.dashboard.projects.map((project) => project.name).join(' · ') || 'All projects'}</div><div>Generated {formatDateTime(dataset.dashboard.generatedAt)}</div></div>
-          </div>
-          <div className="mt-5 grid grid-cols-4 gap-3">
-            {[
-              ['Compliance', `${dataset.dashboard.stats.compliance}%`], ['Workforce inside', `${dataset.dashboard.stats.workforceInside}/${dataset.dashboard.stats.totalWorkforce}`],
-              ['Active permits', String(dataset.dashboard.stats.activePermits)], ['Open observations', String(dataset.dashboard.stats.openObservations)],
-              ['Open NCR', String(dataset.dashboard.stats.openNcr)], ['Incidents', String(dataset.dashboard.stats.incidents)], ['Inspection rate', percentOf(dataset.dashboard.stats.inspectionRate, dataset.dashboard.stats.inspectionsTotal)], ['Pending approvals', String(dataset.dashboard.stats.pendingApprovals)],
-            ].map(([label, value]) => <div key={label} className="rounded-lg border border-[#D8DEE6] p-2.5"><div className="text-micro font-semibold text-[#5A6679]">{label}</div><div className="mt-1 font-display text-title font-bold text-[#111827]">{value}</div></div>)}
-          </div>
-          <div className="mt-6">
-            <div className="text-meta font-semibold text-[#5A6679]">Key operational findings</div>
-            <ul className="mt-2 space-y-1.5 text-label leading-relaxed text-[#1F2937]">
-              <li>• Safety compliance is {dataset.dashboard.stats.compliance}% against a target of {dataset.dashboard.stats.complianceTarget}% ({dataset.dashboard.stats.complianceDelta >= 0 ? '+' : ''}{dataset.dashboard.stats.complianceDelta} points vs previous period).</li>
-              {dataset.gate && <li>• {dataset.dashboard.stats.workforceInside} of {dataset.dashboard.stats.totalWorkforce} registered workers are currently inside site; {dataset.gate.stats.entriesToday} entries and {dataset.gate.stats.exitsToday} exits were recorded today.</li>}
-              <li>• {dataset.dashboard.stats.activePermits} permits are active; {dataset.dashboard.stats.pendingPermitApprovals} are awaiting approval and {dataset.dashboard.stats.expiringPermits} are expiring soon.</li>
-              <li>• {dataset.dashboard.stats.openObservations} observations remain open ({dataset.dashboard.stats.openObservationsOverdue} overdue); {dataset.dashboard.stats.openNcr} NCRs are open.</li>
-              <li>• {dataset.dashboard.stats.incidents} incidents recorded ({dataset.dashboard.stats.nearMiss} near miss, {dataset.dashboard.stats.lostTime} lost time){dataset.dashboard.stats.daysSinceLti == null ? '.' : `; ${dataset.dashboard.stats.daysSinceLti} days since last lost-time injury.`}</li>
-            </ul>
-          </div>
-          {(kind === 'permit' || kind === 'executive') && dataset.canPermits && (
-            <div className="mt-6">
-              <div className="text-meta font-semibold text-[#5A6679]">Permit to Work register</div>
-              <table className="mt-2 w-full border-collapse text-left text-meta">
-                <thead><tr className="border-b border-[#111827] text-micro text-[#5A6679]"><th className="py-1.5 pr-2">Reference</th><th className="py-1.5 pr-2">Permit</th><th className="py-1.5 pr-2">Owner</th><th className="py-1.5 pr-2">Status</th><th className="py-1.5">Valid until</th></tr></thead>
-                <tbody>{dataset.permits.map((permit) => <tr key={permit.id} className="border-b border-[#E5E9EF]"><td className="py-1.5 pr-2 font-mono text-micro font-bold">{permit.code}</td><td className="py-1.5 pr-2">{permit.name}</td><td className="py-1.5 pr-2">{permit.owner}</td><td className="py-1.5 pr-2">{permit.status}</td><td className="py-1.5 font-mono text-micro">{permit.date}</td></tr>)}</tbody>
-              </table>
-            </div>
-          )}
-          {(kind === 'safety' || kind === 'executive') && dataset.safety.length > 0 && (
-            <div className="mt-6">
-              <div className="text-meta font-semibold text-[#5A6679]">Open safety actions</div>
-              <table className="mt-2 w-full border-collapse text-left text-meta">
-                <thead><tr className="border-b border-[#111827] text-micro text-[#5A6679]"><th className="py-1.5 pr-2">Reference</th><th className="py-1.5 pr-2">Item</th><th className="py-1.5 pr-2">Owner</th><th className="py-1.5 pr-2">Status</th><th className="py-1.5">Due</th></tr></thead>
-                <tbody>{dataset.safety.slice(0, 14).map((record) => <tr key={record.id} className="border-b border-[#E5E9EF]"><td className="py-1.5 pr-2 font-mono text-micro font-bold">{record.code}</td><td className="py-1.5 pr-2">{record.name}</td><td className="py-1.5 pr-2">{record.owner}</td><td className="py-1.5 pr-2">{record.status}</td><td className="py-1.5 font-mono text-micro">{record.date}</td></tr>)}</tbody>
-              </table>
-            </div>
-          )}
-          {(kind === 'workforce' || kind === 'executive') && dataset.workers.length > 0 && (
-            <div className="mt-6">
-              <div className="text-meta font-semibold text-[#5A6679]">Workforce register</div>
-              <table className="mt-2 w-full border-collapse text-left text-meta">
-                <thead><tr className="border-b border-[#111827] text-micro text-[#5A6679]"><th className="py-1.5 pr-2">ID</th><th className="py-1.5 pr-2">Worker</th><th className="py-1.5 pr-2">Trade</th><th className="py-1.5 pr-2">Contractor</th><th className="py-1.5">Status</th></tr></thead>
-                <tbody>{dataset.workers.map((worker) => <tr key={worker.id} className="border-b border-[#E5E9EF]"><td className="py-1.5 pr-2 font-mono text-micro font-bold">{worker.code}</td><td className="py-1.5 pr-2">{worker.name}</td><td className="py-1.5 pr-2">{worker.trade || '—'}</td><td className="py-1.5 pr-2">{worker.owner}</td><td className="py-1.5">{worker.status}</td></tr>)}</tbody>
-              </table>
-            </div>
-          )}
-          <div className="mt-7 flex items-center justify-between border-t border-[#D8DEE6] pt-3 text-micro text-[#5A6679]">
-            <span>SENTRAVA, {preparedLine}</span><span>Confidential, page 1</span>
-          </div>
-        </div>,
-        document.body,
       )}
-    </>
+
+      {(showTrend || showRisk) && (
+        <div className={cn(block, 'grid gap-x-8 gap-y-6', showTrend && showRisk && 'xl:grid-cols-2 print:grid-cols-2')}>
+          {showTrend && (
+            <section aria-label={monthly && scored.length ? 'Site safety score by month' : 'Safety compliance by month'} className="min-w-0">
+              {monthly && scored.length ? (
+                <>
+                  <h3 className="text-lead font-semibold text-ink">Site safety score by month</h3>
+                  <p className="mt-0.5 text-label text-ink-3">Out of 100, {monthRange(scored.map((point) => point.month))}</p>
+                  <div className="-mx-2 mt-3"><ScoreTrendChart data={monthly.data.scoreTrend ?? []} bands={monthly.data.scoreBands} height={220} /></div>
+                </>
+              ) : (
+                <>
+                  <h3 className="text-lead font-semibold text-ink">Safety compliance by month</h3>
+                  <div className="-mx-2 mt-3"><SafetyTrendChart data={d.safetyTrend.slice(-6)} target={s.complianceTarget} height={220} /></div>
+                </>
+              )}
+            </section>
+          )}
+          {showRisk && (
+            <section aria-label="Records by risk level" className={cn('min-w-0', showTrend && 'border-t border-line-soft pt-5 xl:border-l xl:border-t-0 xl:pl-8 xl:pt-0 print:border-l print:border-t-0 print:pl-8 print:pt-0')}>
+              <h3 className="text-lead font-semibold text-ink">Records by risk level</h3>
+              <div className="-mx-2 mt-4"><RiskDistributionChart data={d.riskDistribution} /></div>
+            </section>
+          )}
+        </div>
+      )}
+
+      {(kind === 'safety' || kind === 'executive') && openSafety.length > 0 && (
+        <RecordsTable
+          title="Open observations, NCRs and incidents"
+          records={openSafety}
+          limit={kind === 'executive' ? 8 : 14}
+          columns={[
+            { head: 'Reference', cell: (record) => <span className="tabular whitespace-nowrap text-meta font-semibold text-ink">{record.code}</span> },
+            { head: 'Item', cell: (record) => <span className="font-semibold text-ink">{record.name}</span> },
+            { head: 'Owner', cell: (record) => record.owner },
+            { head: 'Status', cell: (record) => <Badge tone={statusTone(record.status)}>{record.status}</Badge> },
+            { head: 'Due', cell: (record) => <span className="tabular whitespace-nowrap text-meta">{formatDate(record.date)}</span> },
+          ]}
+        />
+      )}
+
+      {kind === 'permit' && !canViewPermits && <p className={cn(block, 'text-ui text-ink-2')}>Your role cannot see work permits, so they are left out of this report.</p>}
+      {((kind === 'permit' && canViewPermits) || (kind === 'executive' && permits.length > 0)) && (
+        <RecordsTable
+          title="Permit register"
+          records={permits}
+          limit={kind === 'executive' ? 8 : undefined}
+          empty="No permits in this project yet."
+          columns={[
+            { head: 'Reference', cell: (record) => <span className="tabular whitespace-nowrap text-meta font-semibold text-ink">{record.code}</span> },
+            { head: 'Permit', cell: (record) => <span className="font-semibold text-ink">{record.name}</span> },
+            { head: 'Risk', cell: (record) => String(record.meta?.risk ?? record.priority ?? '—') },
+            { head: 'Owner', cell: (record) => <span className="whitespace-nowrap">{record.owner}</span> },
+            { head: 'Status', cell: (record) => <Badge tone={statusTone(record.status)}>{record.status}</Badge> },
+            { head: 'Valid until', cell: (record) => <span className="tabular whitespace-nowrap text-meta">{formatDate(record.date)}</span> },
+          ]}
+        />
+      )}
+
+      {kind === 'workforce' && !canViewWorkers && <p className={cn(block, 'text-ui text-ink-2')}>Your role cannot see worker details, so they are left out of this report.</p>}
+      {kind === 'workforce' && canViewWorkers && gate && (
+        <RecordsTable
+          title="Workforce register"
+          records={gate.workers}
+          empty="No workers registered in this project yet."
+          columns={[
+            { head: 'ID', cell: (record) => <span className="tabular whitespace-nowrap text-meta font-semibold text-ink">{record.code}</span> },
+            { head: 'Worker', cell: (record) => <span className="font-semibold text-ink">{record.name}</span> },
+            { head: 'Trade', cell: (record) => record.trade || '—' },
+            { head: 'Contractor', cell: (record) => record.owner },
+            { head: 'Status', cell: (record) => <Badge tone={statusTone(record.status)}>{record.status}</Badge> },
+            // Where the status is the gate status itself ("Inside", "Outside"), a second column would only repeat it.
+            ...(gate.workers.some((worker) => !/^(inside|outside)$/i.test(worker.status)) ? [{ head: 'On site', cell: (record: RecordRow) => ((record as RecordRow & { inside?: boolean }).inside ? <span className="inline-flex items-center gap-1.5 text-ink"><SignMark tone="success" size={10} />Inside</span> : '—') }] : []),
+          ]}
+        />
+      )}
+
+      {kind === 'gate' && !canViewGateData && <p className={cn(block, 'text-ui text-ink-2')}>Your role cannot see gate movements, so they are left out of this report.</p>}
+
+      {photo && (
+        <section aria-label="Photo" className={block}>
+          <h3 className="text-lead font-semibold text-ink">Photo</h3>
+          <img src={photo.dataUrl} alt={photo.name} className="mt-3 max-h-[360px] rounded-lg border border-line object-contain" />
+        </section>
+      )}
+
+      <footer className={cn('border-t border-line-soft py-3 text-meta text-ink-3', pad)}>
+        SANTRA. Prepared by {preparedByName(context)}, {formatDate(d.generatedAt)}, {projectName}
+      </footer>
+
+      <div className={cn('flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line-soft bg-surface-2 py-1.5 print:hidden', pad)}>
+        <label className="inline-flex min-h-10 cursor-pointer items-center gap-2 text-label font-semibold text-action hover:underline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-focus">
+          <ImagePlus size={16} aria-hidden="true" />
+          <span>{photo ? 'Change the photo' : 'Add a photo to this report'}</span>
+          <input type="file" accept="image/*" className="sr-only" onChange={(event) => { void onPhoto(event.target.files?.[0]); event.target.value = '' }} />
+        </label>
+        {photo && (
+          <span className="inline-flex min-w-0 items-center gap-1 text-meta text-ink-2">
+            <span className="truncate">{photo.name}</span>
+            <button type="button" onClick={() => setPhoto(null)} className="grid size-10 shrink-0 place-items-center rounded-md text-ink-3 hover:bg-surface-3 hover:text-ink" aria-label="Remove the photo"><X size={16} /></button>
+          </span>
+        )}
+        <span className="ml-auto text-meta text-ink-3">The photo is not saved</span>
+      </div>
+    </article>
+  )
+}
+
+interface Column { head: string; cell: (record: RecordRow) => ReactNode }
+
+/** One list of records in the document: a heading with the count, then a table. `limit` cuts a long list short and says how many more there are. */
+function RecordsTable({ title, records, columns, limit, empty }: { title: string; records: RecordRow[]; columns: Column[]; limit?: number; empty?: string }) {
+  const shown = limit ? records.slice(0, limit) : records
+  const edge = (index: number) => cn(index === 0 && 'pl-4 sm:pl-6', index === columns.length - 1 && 'pr-4 sm:pr-6')
+  return (
+    <section aria-label={title} className="border-t border-line-soft py-5">
+      <h3 className={cn('text-lead font-semibold text-ink', pad)}>{title}<span className="tabular ml-2 font-medium text-ink-3">{formatCount(records.length)}</span></h3>
+      {records.length === 0 ? <p className={cn('pt-2 text-ui text-ink-2', pad)}>{empty}</p> : (
+        <div className="muted-scroll mt-3 overflow-x-auto print:overflow-visible">
+          <table className="w-full min-w-[600px] border-collapse text-left text-label print:min-w-0">
+            <thead>
+              <tr className="border-y border-line bg-surface-2 text-meta text-ink-2">
+                {columns.map((column, index) => <th key={column.head} scope="col" className={cn('px-3 py-2 font-semibold', edge(index))}>{column.head}</th>)}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-line-soft">
+              {shown.map((record) => (
+                <tr key={record.id} className="break-inside-avoid">
+                  {columns.map((column, index) => <td key={column.head} className={cn('px-3 py-2 text-ink-2', edge(index))}>{column.cell(record)}</td>)}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {records.length > shown.length && <p className={cn('pt-2.5 text-label text-ink-3', pad)}>and {formatCount(records.length - shown.length)} more</p>}
+    </section>
   )
 }

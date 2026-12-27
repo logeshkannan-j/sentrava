@@ -1,0 +1,356 @@
+{
+  "sections": [
+    {
+      "id": "work-permits",
+      "name": "Work Permits",
+      "folder": "work-permits",
+      "navKey": "downloads-work-permits",
+      "eyebrow": "Downloads · Work Permits",
+      "description": "Permit-to-work forms for general, lifting, height, excavation, electrical, night and confined-space work. View on screen or print.",
+      "groups": [
+        {
+          "id": "all",
+          "cards": [
+            {
+              "id": "wp-p01",
+              "title": "General Work Permit",
+              "formNumber": "P-01",
+              "description": "Standard permit for general site work with hazard controls, PPE checks and authorisation sign-off.",
+              "files": [
+                {
+                  "fileName": "CG-ORG-SFT-P-01-00_General_Work_Permit.pdf",
+                  "type": "pdf",
+                  "sizeBytes": 110527
+                }
+              ]
+            },
+            {
+              "id": "wp-p02",
+              "title": "Lifting Work Permit",
+              "formNumber": "P-02",
+              "description": "Permit for lifting operations covering the lift plan, gear inspection and exclusion-zone controls.",
+              "files": [
+                {
+                  "fileName": "CG-ORG-SFT-P-02-00_Lifting_Work_Permit.pdf",
+                  "type": "pdf",
+                  "sizeBytes": 109922
+                }
+              ]
+            },
+            {
+              "id": "wp-p03",
+              "title": "Height Work Permit",
+              "formNumber": "P-03",
+              "description": "Permit for work at height covering fall protection, safe access and rescue arrangements.",
+              "files": [
+                {
+                  "fileName": "CG-ORG-SFT-P-03-00_Height_Work_Permit.pdf",
+                  "type": "pdf",
+                  "sizeBytes": 112268
+                }
+              ]
+            },
+            {
+              "id": "wp-p04",
+              "title": "Excavation Work Permit",
+              "formNumber": "P-04",
+              "description": "Permit for excavation covering underground service checks, shoring and edge protection.",
+              "files": [
+                {
+                  "fileName": "CG-ORG-SFT-P-04-00_Excavation_Work_Permit_1.pdf",
+                  "type": "pdf",
+                  "sizeBytes": 109852
+                }
+              ]
+            },
+            {
+              "id": "wp-p05",
+              "title": "Electrical Work Permit",
+              "formNumber": "P-05",
+              "description": "Permit for electrical work covering isolation, lock-out/tag-out and live-line precautions.",
+              "files": [
+                {
+                  "fileName": "CG-ORG-SFT-P-05-00_Electrical_Work_Permit.pdf",
+                  "type": "pdf",
+                  "sizeBytes": 216661
+                }
+              ]
+            },
+            {
+              "id": "wp-p07",
+              "title": "Night Work Permit",
+              "formNumber": "P-07",
+              "description": "Permit for night work covering illumination, visibility controls and added supervision.",
+              "files": [
+                {
+                  "fileName": "CG-ORG-SFT-P-07-00_Night_Work_Permit.pdf",
+                  "type": "pdf",
+                  "sizeBytes": 213342
+                }
+              ]
+            },
+            {
+              "id": "wp-p08",
+              "title": "Confined Space Work Permit",
+              "formNumber": "P-08",
+              "description": "Permit for confined space entry with gas testing, standby attendant and rescue plan.",
+              "files": [
+                {
+                  "fileName": "CG-ORG-SFT-P-08-00_Confined_Space_Work_Permit.pdf",
+                  "type": "pdf",
+                  "sizeBytes": 106831
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "checklists",
+      "name": "Site Inspection Checklists",
+      "folder": "checklists",
+      "navKey": "downloads-checklists",
+      "eyebrow": "Downloads · Site Inspection Checklists",
+      "description": "Inspection checklists and test sheets for gondolas, MIVAN working platforms, RCCB / ELCB tests, earth pits and labour camps.",
+      "groups": [
+        {
+          "id": "all",
+          "cards": [
+            {
+              "id": "ck-rsp",
+              "title": "RSP (Gondola) Safety Checklist – daily M–S tick sheet",
+              "description": "Daily Monday-to-Saturday tick sheet for rope-suspended platform (gondola) safety checks.",
+              "files": [
+                {
+                  "fileName": "RSP_Gondola_Safety_Checklist.pdf",
+                  "type": "pdf",
+                  "sizeBytes": 27869
+                }
+              ]
+            },
+            {
+              "id": "ck-mivan",
+              "title": "MIVAN Working Platform Pre-Inspection Checklist",
+              "formNumber": "MWP-001",
+              "description": "Pre-use inspection checklist for MIVAN working platforms before erecting or loading.",
+              "files": [
+                {
+                  "fileName": "MIVAN_Working_Platform_Pre-Inspection_Checklist.pdf",
+                  "type": "pdf",
+                  "sizeBytes": 47172
+                }
+              ]
+            },
+            {
+              "id": "ck-rccb",
+              "title": "RCCB / ELCB Test Report",
+              "description": "Test report for RCCB / ELCB trip time, sensitivity and function checks.",
+              "files": [
+                {
+                  "fileName": "RCCB_check_list.xlsx",
+                  "type": "xlsx",
+                  "sizeBytes": 11064
+                }
+              ]
+            },
+            {
+              "id": "ck-megger",
+              "title": "Megger Value (Earth Pit) Checklist",
+              "description": "Checklist to record earth-pit megger values against the acceptable limits.",
+              "files": [
+                {
+                  "fileName": "Megger_checklist.pdf",
+                  "type": "pdf",
+                  "sizeBytes": 82418
+                }
+              ]
+            },
+            {
+              "id": "ck-labour-camp",
+              "title": "Labour Camp Inspection Checklist",
+              "description": "Inspection checklist covering labour camp hygiene, fire safety and welfare.",
+              "files": [
+                {
+                  "fileName": "Labour_camp_inspection_Checklist.xlsx",
+                  "type": "xlsx",
+                  "sizeBytes": 11954
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "audits",
+      "name": "Rapid Safety Audit Reports",
+      "folder": "audits",
+      "navKey": "downloads-audits",
+      "eyebrow": "Downloads · Rapid Safety Audit Reports",
+      "description": "Rapid safety audit forms for housekeeping and electrical checks.",
+      "groups": [
+        {
+          "id": "all",
+          "cards": [
+            {
+              "id": "aud-f29",
+              "title": "Rapid Safety Audit – Housekeeping",
+              "formNumber": "F-29-00",
+              "description": "Rapid safety audit for housekeeping. Fill in the Excel file, or print the checklist and fill it in by hand.",
+              "files": [
+                {
+                  "fileName": "CG-ORG-SFT-F-29-00_Rapid_Safety_Audit_Report_-_Housekeeping_1.xlsx",
+                  "type": "xlsx",
+                  "sizeBytes": 30725,
+                  "label": "Working file"
+                },
+                {
+                  "fileName": "Housekeeping_checklist.pdf",
+                  "type": "pdf",
+                  "sizeBytes": 577289,
+                  "label": "Printable checklist"
+                }
+              ]
+            },
+            {
+              "id": "aud-f30",
+              "title": "Rapid Safety Audit – Electrical",
+              "formNumber": "F-30-00",
+              "description": "Rapid safety audit for electrical installations, tools and temporary power.",
+              "files": [
+                {
+                  "fileName": "CG-ORG-SFT-F-30-00_Rapid_Safety_Audit_Report_-_Electrical_2.xlsx",
+                  "type": "xlsx",
+                  "sizeBytes": 41333
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "worker-fitness",
+      "name": "Worker Fitness",
+      "folder": "worker-fitness",
+      "navKey": "downloads-worker-fitness",
+      "eyebrow": "Downloads · Worker Fitness",
+      "description": "Medical fitness screening forms used before workers are cleared for height work.",
+      "groups": [
+        {
+          "id": "all",
+          "cards": [
+            {
+              "id": "wf-f05",
+              "title": "Acrophobia & Vertigo Test",
+              "formNumber": "F-05-00",
+              "description": "Fitness screening form for acrophobia and vertigo before working at height.",
+              "files": [
+                {
+                  "fileName": "CG-ORG-SFT-F-05-00_Acrophobia_and_Vertigo_Test.pdf",
+                  "type": "pdf",
+                  "sizeBytes": 681406
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "coshh",
+      "name": "Hazardous Substances (COSHH)",
+      "folder": "coshh",
+      "navKey": "downloads-coshh",
+      "eyebrow": "Downloads · Hazardous Substances (COSHH)",
+      "description": "COSHH risk assessment soft copies for hazardous substances used on site.",
+      "groups": [
+        {
+          "id": "all",
+          "cards": [
+            {
+              "id": "coshh-sheet",
+              "title": "COSHH Risk Assessment Sheet",
+              "description": "Risk assessment sheet for hazardous substances covering exposure, controls and first aid.",
+              "files": [
+                {
+                  "fileName": "COSHH_ASSESSMENT_SHEET.xlsx",
+                  "type": "xlsx",
+                  "sizeBytes": 480342
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "monthly",
+      "name": "Monthly Reporting",
+      "folder": "monthly",
+      "navKey": "downloads-monthly",
+      "eyebrow": "Downloads · Monthly Reporting",
+      "description": "The monthly forms and score card, and past monthly safety performance reports.",
+      "groups": [
+        {
+          "id": "monthly-forms",
+          "title": "Monthly forms and score card",
+          "description": "Files the safety team fills in every month.",
+          "cards": [
+            {
+              "id": "mon-f42",
+              "title": "Monthly Project Safety Data Sheet – Dec 2026",
+              "formNumber": "F-42-02",
+              "description": "Monthly project safety data sheet for December 2026 with safety metrics and man-hours.",
+              "files": [
+                {
+                  "fileName": "CG-ORG-SFT-F-42-02_Monthly_Project_Safety_Data_Sheet_Dec.xlsm",
+                  "type": "xlsm",
+                  "sizeBytes": 1268253,
+                  "note": "Click Enable Content after opening"
+                }
+              ]
+            },
+            {
+              "id": "mon-scorecard",
+              "title": "Monthly Safety Performance Score Card – Dec 2026",
+              "description": "Finalized monthly safety performance score card for December 2026.",
+              "files": [
+                {
+                  "fileName": "Finalized_Score_Card_Dec_26.xlsx",
+                  "type": "xlsx",
+                  "sizeBytes": 112167
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "monthly-archive",
+          "title": "Monthly safety performance reports",
+          "description": "Past monthly reports, newest first.",
+          "archive": true,
+          "cards": [
+            {
+              "id": "aria-2026-11",
+              "title": "Aria Monthly Safety Performance Report – November 2026",
+              "description": "Monthly safety performance report deck for Aria, November 2026.",
+              "archive": {
+                "year": 2026,
+                "month": 11
+              },
+              "files": [
+                {
+                  "fileName": "Aria_Monthly_Safety_Performance_Report_-_Nov_26.pptx",
+                  "type": "pptx",
+                  "sizeBytes": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

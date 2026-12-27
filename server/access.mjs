@@ -191,6 +191,19 @@ export function canViewInductionDocs(role) {
   return canUploadInductionDocs(role) || canReviewInductionDocs(role)
 }
 
+/** Downloads library: every signed-in role may open it; administrators and the safety team add documents. */
+export function canViewDownloadDocs(role) {
+  return roles.has(role)
+}
+
+export function canUploadDownloadDocs(role) {
+  return ['org_admin', 'project_admin', 'safety_manager', 'safety_officer'].includes(role)
+}
+
+export function canDeleteDownloadDocs(role) {
+  return ['org_admin', 'project_admin', 'safety_manager'].includes(role)
+}
+
 /** Capability flags exposed through /api/context so the UI can hide actions a role cannot perform. */
 export function capabilitiesForRole(role) {
   return {
@@ -205,6 +218,9 @@ export function capabilitiesForRole(role) {
     canViewInductionDocs: canViewInductionDocs(role),
     canUploadInductionDocs: canUploadInductionDocs(role),
     canReviewInductionDocs: canReviewInductionDocs(role),
+    canViewDownloadDocs: canViewDownloadDocs(role),
+    canUploadDownloadDocs: canUploadDownloadDocs(role),
+    canDeleteDownloadDocs: canDeleteDownloadDocs(role),
   }
 }
 

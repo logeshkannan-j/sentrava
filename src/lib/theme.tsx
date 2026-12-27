@@ -53,10 +53,17 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   }, [])
 
   useEffect(() => {
-    document.documentElement.dataset.theme = resolvedTheme
-    document.documentElement.style.colorScheme = resolvedTheme
+    const root = document.documentElement
+    const apply = (mode: 'dark' | 'light') => { root.dataset.theme = mode; root.style.colorScheme = mode }
+    apply(resolvedTheme)
     const meta = document.querySelector('meta[name="theme-color"]')
     if (meta) meta.setAttribute('content', THEME_COLOR[resolvedTheme])
+    // Paper is white: a page printed in the dark theme would put light text on it, so print in the light theme.
+    const beforePrint = () => apply('light')
+    const afterPrint = () => apply(resolvedTheme)
+    window.addEventListener('beforeprint', beforePrint)
+    window.addEventListener('afterprint', afterPrint)
+    return () => { window.removeEventListener('beforeprint', beforePrint); window.removeEventListener('afterprint', afterPrint) }
   }, [resolvedTheme])
 
   useEffect(() => {

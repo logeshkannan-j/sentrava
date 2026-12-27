@@ -98,7 +98,7 @@ export function IdCardPrint({ cards, layout, tone, projectName, onDone }: { card
         : pages.map((page, pageIndex) => (
           <div key={pageIndex} className="idp-page">
             <div className="idp-head">
-              <div><strong>SENTRAVA</strong>Worker ID cards, {projectName}</div>
+              <div><strong>SANTRA</strong>Worker ID cards, {projectName}</div>
               <div style={{ textAlign: 'right' }}>Sheet {pageIndex + 1} of {pages.length}, printed {formatDate(todayISO())}<br />Print at 100% (actual size). Cut on the marks, fold or stick back to back, laminate.</div>
             </div>
             {page.map((card) => (

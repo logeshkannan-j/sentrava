@@ -133,12 +133,12 @@ const HEAD = { a: 0.5, b: 0.43, c: 0.44, p: 3.2 }
 const HEAD_Y = 1.62
 
 /**
- * Biggie, built to the proportions of the SENTRAVA reference art: a chibi safety robot whose head and hard
- * hat make up nearly half his height. A glossy yellow hard hat printed with the black SENTRAVA mark sits
+ * Biggie, built to the proportions of the SANTRA reference art: a chibi safety robot whose head and hard
+ * hat make up nearly half his height. A glossy yellow hard hat printed with the black SANTRA mark sits
  * low over a rounded pearl-white head wrapped by a big black glass visor (blue neon eyes and a pink smile
  * are drawn live behind it), between large black-and-yellow headphones with glowing rings. Below: a black
- * collar and undersuit, a hi-vis V-neck vest with black binding, reflective bands, a zip and the SENTRAVA
- * chest print, a yellow cape, black sleeves, white gauntlets and big white gloves, a black SENTRAVA
+ * collar and undersuit, a hi-vis V-neck vest with black binding, reflective bands, a zip and the SANTRA
+ * chest print, a yellow cape, black sleeves, white gauntlets and big white gloves, a black SANTRA
  * tablet, short white armoured legs with glowing trim, chunky white safety boots on black soles, and a
  * black display platform ringed in yellow light.
  */
@@ -280,7 +280,7 @@ function buildBiggie(faceInterval: number, palette: BiggiePalette, prints: Biggi
   const leftArm = makeArm(1)
   robot.add(rightArm.shoulder, leftArm.shoulder)
 
-  // SENTRAVA tablet carried in the right hand (viewer's left); positioned by FK every frame.
+  // SANTRA tablet carried in the right hand (viewer's left); positioned by FK every frame.
   const tablet = new THREE.Group()
   tablet.add(mesh(new RoundedBoxGeometry(0.3, 0.39, 0.022, 7, 0.036), tabletRimMat))
   tablet.add(mesh(new RoundedBoxGeometry(0.278, 0.368, 0.036, 7, 0.03), black, 0, 0, 0.006))
@@ -418,7 +418,7 @@ function buildBiggie(faceInterval: number, palette: BiggiePalette, prints: Biggi
   hatLogo.scale.copy(domeScale)
   hat.add(hatLogo)
 
-  // ---------- Display platform: black disc ringed in yellow light, with the SENTRAVA wordmark ----------
+  // ---------- Display platform: black disc ringed in yellow light, with the SANTRA wordmark ----------
   let platform: THREE.Group | null = null
   let platformGlow: THREE.MeshStandardMaterial | null = null
   let underGlowMat: THREE.MeshBasicMaterial | null = null
@@ -443,7 +443,7 @@ function buildBiggie(faceInterval: number, palette: BiggiePalette, prints: Biggi
   return {
     robot, platform, head, faceRig, faceTexture, earRings, rightArm, leftArm, tablet, rightLeg, leftLeg, cape,
     glowMat, trimGlow, platformGlow, underGlowMat, tabletLedMat,
-    /** The prints, sent to the GPU again once the SENTRAVA mark has loaded and they are repainted. */
+    /** The prints, sent to the GPU again once the SANTRA mark has loaded and they are repainted. */
     printTextures,
   }
 }
@@ -533,7 +533,7 @@ export function mountBiggieScene(options: BiggieSceneOptions): BiggieSceneHandle
   const ambient = new THREE.AmbientLight(palette.lightAmbient, 0.2)
   scene.add(hemi, key, fill, rim, rimWarm, ambient)
 
-  // The prints are painted at once with a stand-in letter, and again when the SENTRAVA mark has loaded.
+  // The prints are painted at once with a stand-in letter, and again when the SANTRA mark has loaded.
   const prints = paintPrints(view === 'full', () => {
     if (disposed) return
     for (const texture of parts.printTextures) texture.needsUpdate = true

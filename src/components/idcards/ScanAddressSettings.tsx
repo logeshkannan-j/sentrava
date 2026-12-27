@@ -1,18 +1,11 @@
 // Organization Settings section: the web address printed in every ID card QR code.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { CheckCircle2, Globe, QrCode, Save, Smartphone } from 'lucide-react'
 import { useState } from 'react'
 import { getScanAddressSettings, saveScanAddress } from '../../lib/id-cards'
-import { Badge, Button } from '../ui/primitives'
+import { Button, Panel, SignMark } from '../ui/primitives'
+import { FieldError } from '../ui/controls'
 import { InlineAlert, Skeleton } from '../ui/states'
 import { useToast } from '../ui/toast'
-
-const SOURCE_LABEL = {
-  setting: 'Set here',
-  env: 'From the server setting',
-  browser: 'This browser’s address',
-  server: 'This server’s address',
-} as const
 
 export function ScanAddressSettings() {
   const toast = useToast()
@@ -25,7 +18,7 @@ export function ScanAddressSettings() {
       queryClient.setQueryData(['id-card-scan-address'], data)
       void queryClient.invalidateQueries({ queryKey: ['id-cards'] })
       setDraft(null)
-      toast.success('Scan address saved', data.scanUrl ? `New ID card QR codes open ${data.scanUrl}.` : 'QR codes use the default address again.')
+      toast.success(data.scanUrl ? 'Scan address saved' : 'Scan address back to the default')
     },
   })
   const settings = query.data
@@ -34,30 +27,19 @@ export function ScanAddressSettings() {
   const canEdit = Boolean(settings?.canEdit)
 
   return (
-    <section className="surface p-4 sm:p-5" aria-labelledby="scan-address-title">
-      <div className="flex flex-wrap items-center gap-3">
-        <QrCode size={20} className="shrink-0 text-ink-3" aria-hidden="true" />
-        <div className="min-w-0 flex-1">
-          <h2 id="scan-address-title" className="font-display text-sub font-semibold text-ink">ID card scan address</h2>
-        </div>
-        {settings && <Badge tone={settings.isLocal ? 'warning' : 'success'} dot>{settings.isLocal ? 'Phones can’t open it' : 'Phones can open it'}</Badge>}
-      </div>
-      <p className="mt-3 max-w-3xl text-ui leading-relaxed text-ink-2">
-        When someone scans an ID card with a phone camera, the phone opens this web address to check the card. Use the hosted site, or this computer’s network address (for example <span className="font-mono text-ink">http://192.168.1.20:3001</span>) if phones on the site Wi-Fi should reach it. Cards printed before a change keep their old address, so print new cards after changing it.
+    <Panel title={<span id="scan-address-title">ID card scan address</span>}>
+      <p id="scan-address-help" className="max-w-[75ch] text-ui leading-relaxed text-ink-2">
+        The web address a phone opens when it scans an ID card. Print new cards after you change it.
       </p>
 
       {query.isLoading ? (
-        <Skeleton className="mt-4 h-24 rounded-lg" />
+        <Skeleton className="mt-4 h-10 max-w-[46rem]" />
       ) : query.isError ? (
         <div className="mt-4"><InlineAlert tone="critical">{(query.error as Error).message}</InlineAlert></div>
       ) : settings && (
-        <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,320px)]">
-          <form
-            onSubmit={(event) => { event.preventDefault(); if (canEdit) mutation.mutate(value.trim()) }}
-            className="space-y-2"
-          >
-            <label htmlFor="idCardScanUrl" className="label">Scan address</label>
-            <div className="flex flex-col gap-2 sm:flex-row">
+        <>
+          <form className="mt-4 max-w-[46rem]" onSubmit={(event) => { event.preventDefault(); if (canEdit && dirty) mutation.mutate(value.trim()) }}>
+            <div className="flex flex-wrap gap-2">
               <input
                 id="idCardScanUrl"
                 type="text"
@@ -67,34 +49,27 @@ export function ScanAddressSettings() {
                 value={value}
                 disabled={!canEdit || mutation.isPending}
                 onChange={(event) => setDraft(event.target.value)}
-                placeholder={settings.envUrl || 'https://sentrava-safety.onrender.com'}
-                aria-describedby="idCardScanUrl-hint"
-                className="field h-10 min-w-0 flex-1 font-mono"
+                placeholder={settings.envUrl || settings.effectiveUrl}
+                aria-labelledby="scan-address-title"
+                aria-describedby="scan-address-help"
+                aria-invalid={mutation.isError ? true : undefined}
+                className="field min-w-0 flex-1 basis-48"
               />
-              <div className="flex gap-2">
-                <Button type="submit" variant="primary" size="md" icon={<Save size={14} />} loading={mutation.isPending} disabled={!canEdit || !dirty}>Save</Button>
-                {settings.scanUrl && canEdit && (
-                  <Button variant="ghost" size="md" disabled={mutation.isPending} onClick={() => mutation.mutate('')}>Use default</Button>
-                )}
-              </div>
+              {canEdit && <Button type="submit" variant="secondary" className="h-11" loading={mutation.isPending} disabled={!dirty}>Save</Button>}
+              {canEdit && settings.scanUrl && <Button variant="ghost" className="h-11" disabled={mutation.isPending} onClick={() => mutation.mutate('')}>Use default</Button>}
             </div>
-            <p id="idCardScanUrl-hint" className="text-label text-ink-3">
-              {canEdit ? 'Leave empty to use the default address.' : 'Only organization or project administrators can change this.'}
-            </p>
-            {mutation.isError && <InlineAlert tone="critical">{(mutation.error as Error).message}</InlineAlert>}
+            {mutation.isError && <FieldError message={(mutation.error as Error).message} />}
           </form>
 
-          <div className="rounded-lg bg-surface-2 p-4">
-            <div className="flex items-center gap-2 text-label font-semibold text-ink-2"><Smartphone size={13} />QR codes open now</div>
-            <div className="mt-1.5 break-all font-mono text-ui font-semibold text-ink">{settings.effectiveUrl}/verify/…</div>
-            <div className="mt-2 flex items-center gap-1.5 text-label text-ink-2">
-              {settings.isLocal ? <Globe size={13} className="text-warning" /> : <CheckCircle2 size={13} className="text-success" />}
-              {SOURCE_LABEL[settings.source] ?? settings.source}
-            </div>
-            {settings.isLocal && <p className="mt-2 text-label leading-snug text-ink-2">Phones can’t open this address. Enter the hosted site or this computer’s network address.</p>}
-          </div>
-        </div>
+          <p className="mt-3 flex items-baseline gap-2 text-label leading-relaxed text-ink-2">
+            {settings.isLocal && <SignMark tone="warning" size={11} className="translate-y-px" />}
+            <span>
+              QR codes now open <span className="break-all font-semibold text-ink">{settings.effectiveUrl}/verify/…</span>
+              {settings.isLocal && ' Phones can’t open this address: enter the hosted site or this computer’s network address.'}
+            </span>
+          </p>
+        </>
       )}
-    </section>
+    </Panel>
   )
 }

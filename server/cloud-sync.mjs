@@ -36,7 +36,7 @@ export async function restoreLatestSnapshot({ storage, databasePath, backupDir }
   try {
     backups = await listCloudBackups(storage)
   } catch (error) {
-    throw new Error(`Could not read the database snapshots from cloud storage, so SENTRAVA will not start with an empty database: ${error?.message ?? error}`)
+    throw new Error(`Could not read the database snapshots from cloud storage, so SANTRA will not start with an empty database: ${error?.message ?? error}`)
   }
   if (!backups.length) return { restored: false, reason: 'none' }
   const newest = backups[0]

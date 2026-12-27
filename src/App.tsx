@@ -1,15 +1,16 @@
 import { Component, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ErrorInfo, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, RefreshCw } from 'lucide-react'
+import { AlertTriangle, Menu, RefreshCw } from 'lucide-react'
 import { AppContext, type AppContextValue, type PendingPrompt } from './lib/app-context'
 import { ApiError, authLogout, authMe, getActiveProjectId, getContext, setActiveProjectId, setSessionToken, setUnauthorizedHandler } from './lib/api'
-import { canCreateType, canViewNavItem, getNav, navByKey, quickCreateNavItems, titleLabel, type NavCreateConfig, type NavItem } from './lib/navigation'
+import { canCreateType, canViewNavItem, getNav, knownNavKey, navByKey, quickCreateNavItems, titleLabel, type NavCreateConfig, type NavItem } from './lib/navigation'
 import { registerDefinition } from './lib/registers'
 import type { AuthMeResponse, LoginResponse, PeriodKey } from './lib/types'
 import { cn } from './lib/utils'
 import { BrandLockup } from './components/brand/Logo'
 import { Sidebar } from './components/layout/Sidebar'
-import { Topbar } from './components/layout/Topbar'
+import { MobileTopbar } from './components/layout/Topbar'
+import { NotificationsSheet } from './components/layout/Notifications'
 import { useAiChat } from './components/ai/use-ai-chat'
 import { Button } from './components/ui/primitives'
 import { Skeleton, KpiSkeleton, TableSkeleton } from './components/ui/states'
@@ -107,10 +108,7 @@ function Later({ children }: { children: ReactNode }) {
 function PageSkeleton() {
   return (
     <div role="status" aria-label="Loading the page" className="space-y-6">
-      <div className="space-y-2">
-        <Skeleton className="h-9 w-64 max-w-full" />
-        <Skeleton className="h-5 w-96 max-w-full" />
-      </div>
+      <Skeleton className="h-9 w-64 max-w-full" />
       <KpiSkeleton count={4} />
       <TableSkeleton rows={6} />
     </div>
@@ -126,7 +124,7 @@ class PageErrorBoundary extends Component<{ children: ReactNode; resetKey: strin
   state: { error: Error | null } = { error: null }
   static getDerivedStateFromError(error: Error) { return { error } }
   componentDidCatch(error: Error, info: ErrorInfo) {
-    console.error('SENTRAVA page error:', error, info.componentStack)
+    console.error('SANTRA page error:', error, info.componentStack)
     // A page's code that cannot be fetched usually means a new version was published while this tab was open.
     // Reload once on our own; the flag stops a loop if the problem is something else.
     if (isChunkLoadError(error)) {
@@ -147,7 +145,7 @@ class PageErrorBoundary extends Component<{ children: ReactNode; resetKey: strin
       <div className="surface mx-auto mt-10 max-w-lg p-6 text-center sm:p-7">
         <AlertTriangle size={32} className="mx-auto text-warning" aria-hidden="true" />
         <h2 className="mt-3 font-display text-h3 font-bold text-ink">This page hit a problem</h2>
-        <p className="mx-auto mt-2 max-w-[44ch] text-body text-ink-2">The rest of SENTRAVA still works, and nothing you saved has been lost. Reload this page, or go back to the dashboard.</p>
+        <p className="mx-auto mt-2 max-w-[44ch] text-body text-ink-2">Nothing you saved is lost. Reload this page, or go back to the dashboard.</p>
         <div className="mt-5 flex flex-wrap justify-center gap-2">
           <Button variant="primary" icon={<RefreshCw size={16} aria-hidden="true" />} onClick={() => window.location.reload()}>Reload this page</Button>
           <Button variant="secondary" onClick={() => { this.props.onDashboard(); this.setState({ error: null }) }}>Go to the dashboard</Button>
@@ -161,13 +159,18 @@ class PageErrorBoundary extends Component<{ children: ReactNode; resetKey: strin
   }
 }
 
+/** The page named in the address (#key), with older names such as #dlr opening the page they became. */
+function hashNavKey(): string | null {
+  return knownNavKey(window.location.hash.replace(/^#\/?/, '').split('?')[0])
+}
+
 function readInitialNav(): string {
   if (typeof window === 'undefined') return 'dashboard'
-  const fromHash = window.location.hash.replace(/^#\/?/, '').split('?')[0]
-  if (fromHash && navByKey[fromHash]) return fromHash
+  const fromHash = hashNavKey()
+  if (fromHash) return fromHash
   try {
-    const stored = window.localStorage.getItem('sentrava.activeNav')
-    if (stored && navByKey[stored]) return stored
+    const stored = knownNavKey(window.localStorage.getItem('sentrava.activeNav'))
+    if (stored) return stored
   } catch { /* ignore */ }
   return 'dashboard'
 }
@@ -181,7 +184,9 @@ function readInitialRecent(): string[] {
   } catch { return [] }
 }
 
+/** Pages for the phone's bottom bar, in order of preference; the first four the role may open are shown, then Menu. */
 const mobileNavKeys = ['dashboard', 'departments', 'permits', 'gate-dashboard', 'worker-registration', 'whatsapp', 'ai']
+const MOBILE_NAV_PAGES = 4
 
 export default function App({ onReady }: { onReady?: () => void }) {
   const queryClient = useQueryClient()
@@ -190,6 +195,7 @@ export default function App({ onReady }: { onReady?: () => void }) {
   const [recentNav, setRecentNav] = useState<string[]>(readInitialRecent)
   const [collapsed, setCollapsed] = useLocalStorageState<boolean>('sentrava.sidebarCollapsed', false)
   const [mobileOpen, setMobileOpen] = useState(false)
+  const [notificationsOpen, setNotificationsOpen] = useState(false)
   const [period, setPeriodState] = useLocalStorageState<PeriodKey>('sentrava.period', 'week')
   const [projectId, setProjectIdState] = useState<string>(() => getActiveProjectId())
   const [paletteOpen, setPaletteOpen] = useState(false)
@@ -310,7 +316,7 @@ export default function App({ onReady }: { onReady?: () => void }) {
   }, [queryClient])
 
   const navigate = useCallback((key: string) => {
-    const next = navByKey[key] ? key : 'dashboard'
+    const next = knownNavKey(key) ?? 'dashboard'
     setMobileOpen(false)
     setActiveNav((previous) => {
       if (previous !== next) {
@@ -328,11 +334,22 @@ export default function App({ onReady }: { onReady?: () => void }) {
     }
   }, [])
 
-  // Browser back / forward and manually edited hashes.
+  // Browser back / forward and manually edited hashes. An older page name (#dlr) opens its page and the address
+  // is rewritten to the current name, so it can be bookmarked again.
   useEffect(() => {
+    const readHash = () => {
+      const address = window.location.hash.replace(/^#\/?/, '')
+      const raw = address.split('?')[0]
+      const key = knownNavKey(raw)
+      if (key && key !== raw) {
+        try { window.history.replaceState(null, '', `#${key}${address.slice(raw.length)}`) } catch { /* the old name still works */ }
+      }
+      return key
+    }
+    readHash()
     const onHash = () => {
-      const key = window.location.hash.replace(/^#\/?/, '').split('?')[0]
-      if (key && navByKey[key]) setActiveNav((previous) => (previous === key ? previous : key))
+      const key = readHash()
+      if (key) setActiveNav((previous) => (previous === key ? previous : key))
     }
     window.addEventListener('hashchange', onHash)
     window.addEventListener('popstate', onHash)
@@ -345,6 +362,13 @@ export default function App({ onReady }: { onReady?: () => void }) {
   }, [activeNav, context])
   const effectiveNavKey = activeItem.key
 
+  // A record sheet belongs to the page it was opened on: going to another page (a menu link, browser Back) closes it.
+  const [sheetPage, setSheetPage] = useState(effectiveNavKey)
+  if (sheetPage !== effectiveNavKey) {
+    setSheetPage(effectiveNavKey)
+    if (pendingRecord) setPendingRecord(null)
+  }
+
   // If the signed-in role cannot open the stored page, fall back to its dashboard.
   useEffect(() => {
     if (!context) return
@@ -353,7 +377,7 @@ export default function App({ onReady }: { onReady?: () => void }) {
   }, [context, activeNav, navigate])
 
   useEffect(() => {
-    document.title = `${activeItem.label} - SENTRAVA`
+    document.title = `${activeItem.label} - SANTRA`
   }, [activeItem.label])
 
   useEffect(() => {
@@ -461,10 +485,15 @@ export default function App({ onReady }: { onReady?: () => void }) {
   }), [projectId, setProjectId, context, projects, effectiveNavKey, navigate, recentNav, period, setPeriod, lockWorkspace, openLogin, logout, focusType, focusLabel, openQuickCreate, openAI, openCommandPalette, paletteOpen, paletteSeed, pendingAiPrompt, consumeAiPrompt, pendingRecord, openRecord, consumePendingRecord, warmPage, warmCommandPalette])
 
   const effectiveCollapsed = collapsed && isDesktop
+  // The side menu's visible width (the rail, plus the page list when it is open). Phones and tablets have none.
+  const sidebarWidth = !isDesktop ? '0rem' : effectiveCollapsed ? '4.25rem' : '16.5rem'
   const mobileEntries = useMemo(() => mobileNavKeys
     .map((key) => navByKey[key])
     .filter((item): item is NavItem => Boolean(item) && canViewNavItem(item, context))
-    .slice(0, 5), [context])
+    .slice(0, MOBILE_NAV_PAGES), [context])
+
+  // The phone menu is not drawn on a wide screen, so it never stays open behind the rail.
+  const menuOpen = mobileOpen && !isDesktop
 
   // The first-time guide is only fetched when this person has not seen it yet (or asks for it).
   const tourUserKey = context?.authMode === 'session' && context.user ? `user:${context.user.id}` : 'local'
@@ -482,8 +511,8 @@ export default function App({ onReady }: { onReady?: () => void }) {
       <div className="flex min-h-dvh items-center justify-center bg-canvas p-5 text-ink">
         <div className="surface w-full max-w-md p-6 text-center sm:p-8">
           <BrandLockup size={32} className="justify-center" />
-          <h1 className="mt-6 font-display text-h2 font-bold text-ink">Can’t reach SENTRAVA</h1>
-          <p className="mt-2 text-body text-ink-2">SENTRAVA can’t reach its server right now. Check your connection and try again. If it keeps happening, ask your administrator. Nothing you saved has been lost.</p>
+          <h1 className="mt-6 font-display text-h2 font-bold text-ink">Can’t reach SANTRA</h1>
+          <p className="mt-2 text-body text-ink-2">SANTRA can’t reach its server right now. Check your connection and try again. If it keeps happening, ask your administrator. Nothing you saved has been lost.</p>
           <details className="mt-4 border-t border-line-soft pt-3 text-left"><summary className="min-h-10 cursor-pointer py-2 text-label font-semibold text-ink-2">Details for your administrator</summary><div className="mt-1 font-mono text-meta text-ink-2">{((authMeQuery.error ?? contextQuery.error) as Error)?.message ?? 'Server unreachable'}</div></details>
           <Button variant="primary" size="lg" className="mt-5 w-full" loading={authMeQuery.isFetching || contextQuery.isFetching} icon={<RefreshCw size={16} aria-hidden="true" />} onClick={retry}>Try again</Button>
         </div>
@@ -557,46 +586,59 @@ export default function App({ onReady }: { onReady?: () => void }) {
 
   return (
     <AppContext.Provider value={contextValue}>
-      <div className="app-shell-root min-h-dvh bg-canvas text-ink" style={{ ['--sidebar-w' as string]: effectiveCollapsed ? '4.5rem' : '17rem' }}>
+      <div className="app-shell-root min-h-dvh bg-canvas text-ink" style={{ ['--sidebar-w' as string]: sidebarWidth }}>
         <div className="contents" inert={locked} aria-hidden={locked || undefined}>
         <a href="#main-content" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[400] focus:rounded-lg focus:bg-action focus:px-4 focus:py-2 focus:text-body focus:font-bold focus:text-on-action">Skip to main content</a>
 
-        <Sidebar mobileOpen={mobileOpen} onCloseMobile={() => setMobileOpen(false)} collapsed={effectiveCollapsed} onToggleCollapsed={() => setCollapsed((current) => !current)} desktop={isDesktop} />
+        <Sidebar mobileOpen={menuOpen} onCloseMobile={() => setMobileOpen(false)} collapsed={effectiveCollapsed} onToggleCollapsed={() => setCollapsed((current) => !current)} desktop={isDesktop} onOpenNotifications={() => setNotificationsOpen(true)} />
 
-        <div className={cn('flex min-h-dvh min-w-0 flex-col transition-[padding-left] duration-300 ease-[cubic-bezier(.2,.7,.2,1)]', isDesktop && 'pl-[var(--sidebar-w)]')}>
-          <Topbar />
-          <main id="main-content" tabIndex={-1} className="mx-auto w-full max-w-[1560px] flex-1 px-4 pb-56 pt-5 outline-none sm:px-6 lg:px-7 lg:pb-52">
+        {/* The app frame: the fixed side menu and the page, which starts at the top of the window. A wide screen has
+            no top bar (search, "+", Biggie, notifications and the account are in the side menu); a phone gets a slim
+            one. No website footer: the founder's credit lives at the foot of the side menu and in the account menu. */}
+        <div className={cn('flex min-h-dvh min-w-0 flex-col', isDesktop && 'pl-[var(--sidebar-w)]')}>
+          {!isDesktop && <MobileTopbar onOpenNotifications={() => setNotificationsOpen(true)} />}
+          {/* The generous bottom padding leaves Biggie room to stand below the content without covering it. */}
+          <main id="main-content" tabIndex={-1} className="mx-auto w-full max-w-[1600px] flex-1 px-4 pb-56 pt-5 outline-none sm:px-6 lg:px-10 lg:pb-52 lg:pt-7">
             <PageErrorBoundary resetKey={`${effectiveNavKey}:${projectId}`} onDashboard={() => navigate('dashboard')}>
               <Suspense fallback={<PageSkeleton />}>
                 <div key={`${effectiveNavKey}:${projectId}`}>{page}</div>
               </Suspense>
             </PageErrorBoundary>
-            <footer className="mt-10 flex flex-wrap items-center justify-between gap-x-6 gap-y-1 border-t border-line-soft pt-5 text-meta text-ink-2">
-              <span className="flex flex-wrap gap-x-3"><span className="font-bold text-ink">SENTRAVA</span><span>Your site, your team, your intelligence</span></span>
-              <span className="flex flex-wrap gap-x-3"><span>Founded and envisioned by Logesh Kannan</span><span>Version 2.0</span></span>
-            </footer>
           </main>
         </div>
 
-        {/* Mobile bottom navigation */}
-        <nav aria-label="Mobile navigation" data-theme="dark" className="fixed inset-x-0 bottom-0 z-30 grid auto-cols-fr grid-flow-col border-t border-line bg-sidebar pb-[env(safe-area-inset-bottom)] text-ink lg:hidden">
+        {/* Phones and tablets: the pages used most, then Menu for everything else. The page you are on is the
+            black tag, as in the side menu. */}
+        <nav aria-label="Mobile navigation" className="fixed inset-x-0 bottom-0 z-30 grid auto-cols-fr grid-flow-col border-t border-line bg-canvas px-1 pb-[env(safe-area-inset-bottom)] lg:hidden">
           {mobileEntries.map((item) => {
             const Icon = item.icon
-            const active = effectiveNavKey === item.key
+            const active = effectiveNavKey === item.key && !menuOpen
             const label = item.short ?? item.label
             return (
-              <button key={item.key} type="button" onClick={() => navigate(item.key)} onPointerDown={() => warmPage(item.key)} aria-current={active ? 'page' : undefined} className={cn('relative flex min-h-14 min-w-0 flex-col items-center justify-center gap-0.5 px-1 py-2 text-micro font-semibold', active ? 'text-ink' : 'text-ink-2')}>
-                {active && <span className="absolute inset-x-3 top-0 h-[3px] bg-brand" aria-hidden="true" />}
-                <Icon size={20} strokeWidth={active ? 2.2 : 1.8} aria-hidden="true" />
-                <span className="max-w-full truncate">{label}</span>
+              <button key={item.key} type="button" onClick={() => navigate(item.key)} onPointerDown={() => warmPage(item.key)} aria-current={effectiveNavKey === item.key ? 'page' : undefined} className={cn('flex min-h-[3.75rem] min-w-0 flex-col items-center justify-center gap-1 px-0.5 py-1.5 text-micro transition-colors', active ? 'font-bold text-ink' : 'font-semibold text-ink-3 hover:text-ink')}>
+                <span className={cn('grid h-7 w-12 place-items-center rounded-full transition-colors', active && 'bg-ink text-canvas')}><Icon size={19} strokeWidth={active ? 2.2 : 1.8} aria-hidden="true" /></span>
+                <span className="max-w-full truncate leading-none">{label}</span>
               </button>
             )
           })}
+          <button
+            type="button"
+            data-tour="menu"
+            onClick={() => setMobileOpen(true)}
+            aria-haspopup="dialog"
+            aria-expanded={menuOpen}
+            aria-controls="mobile-menu"
+            className={cn('flex min-h-[3.75rem] min-w-0 flex-col items-center justify-center gap-1 px-0.5 py-1.5 text-micro transition-colors', menuOpen ? 'font-bold text-ink' : 'font-semibold text-ink-3 hover:text-ink')}
+          >
+            <span className={cn('grid h-7 w-12 place-items-center rounded-full transition-colors', menuOpen && 'bg-ink text-canvas')}><Menu size={19} strokeWidth={menuOpen ? 2.2 : 1.8} aria-hidden="true" /></span>
+            <span className="max-w-full truncate leading-none">Menu</span>
+          </button>
         </nav>
         </div>
 
           {idle && <Later><BiggieCompanion hidden={effectiveNavKey === 'ai' || locked} /></Later>}
           {(aiOpen || idle) && <Later><AiDrawer open={aiOpen && !locked} onOpenChange={setAiOpen} chat={aiChat} pendingPrompt={pendingAiPrompt} onConsumePrompt={consumeAiPrompt} onOpenWorkspace={() => { setAiOpen(false); navigate('ai') }} /></Later>}
+          <NotificationsSheet open={notificationsOpen && !locked} onOpenChange={setNotificationsOpen} />
           {(paletteWanted || paletteOpen) && <Later><CommandPalette /></Later>}
           {mountTour && <Later><GuidedTour disabled={locked} startSignal={tourSignal} /></Later>}
           {quickCreate && (

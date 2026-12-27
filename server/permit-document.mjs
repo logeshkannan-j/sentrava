@@ -28,7 +28,7 @@ export const PERMIT_LIMITS = {
 }
 
 const DEFAULT_TIMEZONE = 'Asia/Kolkata'
-const DEFAULT_ORG_NAME = 'SENTRAVA Infra Projects'
+const DEFAULT_ORG_NAME = 'SANTRA Infra Projects'
 const RISK_LEVELS = ['Low', 'Medium', 'High', 'Critical']
 const HOUR = 3600 * 1000
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
@@ -563,7 +563,7 @@ export function createPermitStore(db, deps) {
   function historyFor(record) {
     const names = new Map()
     const nameOf = (actorId) => {
-      if (actorId === 'system') return 'SENTRAVA (automatic)'
+      if (actorId === 'system') return 'SANTRA (automatic)'
       if (!names.has(actorId)) names.set(actorId, sql.userName.get(actorId)?.display_name ?? actorId)
       return names.get(actorId)
     }

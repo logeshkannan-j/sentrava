@@ -1,10 +1,13 @@
 /**
- * SENTRAVA Downloads catalogue — safety forms, checklists, audits and monthly reporting files.
+ * SANTRA Downloads catalogue — safety forms, checklists, audits and monthly reporting files.
  *
- * The actual files live in `public/downloads/<section>/` and are served from `/downloads/<section>/<file>`.
+ * The catalogue metadata lives in `shared/downloads-catalogue.json` so the Downloads page and the
+ * server (Biggie's document handover) read the same list. The actual files live in
+ * `public/downloads/<section>/` and are served from `/downloads/<section>/<file>`.
  * Sizes below are the exact byte sizes of the copied files (verified against the source PDFs/Excel files).
  * Work Permits intentionally leaves room for P-06 between P-05 and P-07 without any placeholder.
  */
+import catalogue from '../../shared/downloads-catalogue.json'
 import type { Tone } from './utils'
 
 export type DownloadFileType = 'pdf' | 'xlsx' | 'xlsm' | 'pptx'
@@ -55,285 +58,61 @@ export interface DownloadSection {
   groups: DownloadGroup[]
 }
 
-const form = (
-  section: DownloadSectionId,
-  fileName: string,
-  type: DownloadFileType,
-  sizeBytes: number | null,
-  options: { note?: string; label?: string } = {},
-): DownloadFileEntry => ({
-  fileName,
-  type,
-  sizeBytes,
-  available: sizeBytes !== null,
-  label: options.label,
-  note: options.note,
-  url: sizeBytes === null ? null : `/downloads/${section}/${fileName}`,
-})
+interface RawCatalogueFile {
+  fileName: string
+  type: DownloadFileType
+  sizeBytes: number | null
+  label?: string
+  note?: string
+}
+
+interface RawCatalogueCard {
+  id: string
+  title: string
+  formNumber?: string
+  description: string
+  archive?: { year: number; month: number }
+  files: RawCatalogueFile[]
+}
+
+interface RawCatalogueGroup {
+  id: string
+  title?: string
+  description?: string
+  archive?: boolean
+  cards: RawCatalogueCard[]
+}
+
+interface RawCatalogueSection {
+  id: DownloadSectionId
+  name: string
+  folder: string
+  navKey: string
+  eyebrow: string
+  description: string
+  groups: RawCatalogueGroup[]
+}
 
 export const MONTH_NAMES = [
   'January', 'February', 'March', 'April', 'May', 'June',
   'July', 'August', 'September', 'October', 'November', 'December',
 ] as const
 
-const workPermits: DownloadSection = {
-  id: 'work-permits',
-  name: 'Work Permits',
-  folder: 'work-permits',
-  navKey: 'downloads-work-permits',
-  eyebrow: 'Downloads · Work Permits',
-  description: 'Permit-to-work forms for general, lifting, height, excavation, electrical, night and confined-space work. View on screen or print.',
-  groups: [
-    {
-      id: 'all',
-      cards: [
-        {
-          id: 'wp-p01',
-          title: 'General Work Permit',
-          formNumber: 'P-01',
-          description: 'Standard permit for general site work with hazard controls, PPE checks and authorisation sign-off.',
-          files: [form('work-permits', 'CG-ORG-SFT-P-01-00_General_Work_Permit.pdf', 'pdf', 110527)],
-        },
-        {
-          id: 'wp-p02',
-          title: 'Lifting Work Permit',
-          formNumber: 'P-02',
-          description: 'Permit for lifting operations covering the lift plan, gear inspection and exclusion-zone controls.',
-          files: [form('work-permits', 'CG-ORG-SFT-P-02-00_Lifting_Work_Permit.pdf', 'pdf', 109922)],
-        },
-        {
-          id: 'wp-p03',
-          title: 'Height Work Permit',
-          formNumber: 'P-03',
-          description: 'Permit for work at height covering fall protection, safe access and rescue arrangements.',
-          files: [form('work-permits', 'CG-ORG-SFT-P-03-00_Height_Work_Permit.pdf', 'pdf', 112268)],
-        },
-        {
-          id: 'wp-p04',
-          title: 'Excavation Work Permit',
-          formNumber: 'P-04',
-          description: 'Permit for excavation covering underground service checks, shoring and edge protection.',
-          files: [form('work-permits', 'CG-ORG-SFT-P-04-00_Excavation_Work_Permit_1.pdf', 'pdf', 109852)],
-        },
-        {
-          id: 'wp-p05',
-          title: 'Electrical Work Permit',
-          formNumber: 'P-05',
-          description: 'Permit for electrical work covering isolation, lock-out/tag-out and live-line precautions.',
-          files: [form('work-permits', 'CG-ORG-SFT-P-05-00_Electrical_Work_Permit.pdf', 'pdf', 216661)],
-        },
-        {
-          id: 'wp-p07',
-          title: 'Night Work Permit',
-          formNumber: 'P-07',
-          description: 'Permit for night work covering illumination, visibility controls and added supervision.',
-          files: [form('work-permits', 'CG-ORG-SFT-P-07-00_Night_Work_Permit.pdf', 'pdf', 213342)],
-        },
-        {
-          id: 'wp-p08',
-          title: 'Confined Space Work Permit',
-          formNumber: 'P-08',
-          description: 'Permit for confined space entry with gas testing, standby attendant and rescue plan.',
-          files: [form('work-permits', 'CG-ORG-SFT-P-08-00_Confined_Space_Work_Permit.pdf', 'pdf', 106831)],
-        },
-      ],
-    },
-  ],
-}
-
-const checklists: DownloadSection = {
-  id: 'checklists',
-  name: 'Site Inspection Checklists',
-  folder: 'checklists',
-  navKey: 'downloads-checklists',
-  eyebrow: 'Downloads · Site Inspection Checklists',
-  description: 'Inspection checklists and test sheets for gondolas, MIVAN working platforms, RCCB / ELCB tests, earth pits and labour camps.',
-  groups: [
-    {
-      id: 'all',
-      cards: [
-        {
-          id: 'ck-rsp',
-          title: 'RSP (Gondola) Safety Checklist – daily M–S tick sheet',
-          description: 'Daily Monday-to-Saturday tick sheet for rope-suspended platform (gondola) safety checks.',
-          files: [form('checklists', 'RSP_Gondola_Safety_Checklist.pdf', 'pdf', 27869)],
-        },
-        {
-          id: 'ck-mivan',
-          title: 'MIVAN Working Platform Pre-Inspection Checklist',
-          formNumber: 'MWP-001',
-          description: 'Pre-use inspection checklist for MIVAN working platforms before erecting or loading.',
-          files: [form('checklists', 'MIVAN_Working_Platform_Pre-Inspection_Checklist.pdf', 'pdf', 47172)],
-        },
-        {
-          id: 'ck-rccb',
-          title: 'RCCB / ELCB Test Report',
-          description: 'Test report for RCCB / ELCB trip time, sensitivity and function checks.',
-          files: [form('checklists', 'RCCB_check_list.xlsx', 'xlsx', 11064)],
-        },
-        {
-          id: 'ck-megger',
-          title: 'Megger Value (Earth Pit) Checklist',
-          description: 'Checklist to record earth-pit megger values against the acceptable limits.',
-          files: [form('checklists', 'Megger_checklist.pdf', 'pdf', 82418)],
-        },
-        {
-          id: 'ck-labour-camp',
-          title: 'Labour Camp Inspection Checklist',
-          description: 'Inspection checklist covering labour camp hygiene, fire safety and welfare.',
-          files: [form('checklists', 'Labour_camp_inspection_Checklist.xlsx', 'xlsx', 11954)],
-        },
-      ],
-    },
-  ],
-}
-
-const audits: DownloadSection = {
-  id: 'audits',
-  name: 'Rapid Safety Audit Reports',
-  folder: 'audits',
-  navKey: 'downloads-audits',
-  eyebrow: 'Downloads · Rapid Safety Audit Reports',
-  description: 'Rapid safety audit forms for housekeeping and electrical checks.',
-  groups: [
-    {
-      id: 'all',
-      cards: [
-        {
-          id: 'aud-f29',
-          title: 'Rapid Safety Audit – Housekeeping',
-          formNumber: 'F-29-00',
-          description: 'Rapid safety audit for housekeeping. Fill in the Excel file, or print the checklist and fill it in by hand.',
-          files: [
-            form('audits', 'CG-ORG-SFT-F-29-00_Rapid_Safety_Audit_Report_-_Housekeeping_1.xlsx', 'xlsx', 30725, { label: 'Working file' }),
-            form('audits', 'Housekeeping_checklist.pdf', 'pdf', 577289, { label: 'Printable checklist' }),
-          ],
-        },
-        {
-          id: 'aud-f30',
-          title: 'Rapid Safety Audit – Electrical',
-          formNumber: 'F-30-00',
-          description: 'Rapid safety audit for electrical installations, tools and temporary power.',
-          files: [form('audits', 'CG-ORG-SFT-F-30-00_Rapid_Safety_Audit_Report_-_Electrical_2.xlsx', 'xlsx', 41333)],
-        },
-      ],
-    },
-  ],
-}
-
-const workerFitness: DownloadSection = {
-  id: 'worker-fitness',
-  name: 'Worker Fitness',
-  folder: 'worker-fitness',
-  navKey: 'downloads-worker-fitness',
-  eyebrow: 'Downloads · Worker Fitness',
-  description: 'Medical fitness screening forms used before workers are cleared for height work.',
-  groups: [
-    {
-      id: 'all',
-      cards: [
-        {
-          id: 'wf-f05',
-          title: 'Acrophobia & Vertigo Test',
-          formNumber: 'F-05-00',
-          description: 'Fitness screening form for acrophobia and vertigo before working at height.',
-          files: [form('worker-fitness', 'CG-ORG-SFT-F-05-00_Acrophobia_and_Vertigo_Test.pdf', 'pdf', 681406)],
-        },
-      ],
-    },
-  ],
-}
-
-const coshh: DownloadSection = {
-  id: 'coshh',
-  name: 'Hazardous Substances (COSHH)',
-  folder: 'coshh',
-  navKey: 'downloads-coshh',
-  eyebrow: 'Downloads · Hazardous Substances (COSHH)',
-  description: 'COSHH risk assessment soft copies for hazardous substances used on site.',
-  groups: [
-    {
-      id: 'all',
-      cards: [
-        {
-          id: 'coshh-sheet',
-          title: 'COSHH Risk Assessment Sheet',
-          description: 'Risk assessment sheet for hazardous substances covering exposure, controls and first aid.',
-          files: [form('coshh', 'COSHH_ASSESSMENT_SHEET.xlsx', 'xlsx', 480342)],
-        },
-      ],
-    },
-  ],
-}
-
-const monthly: DownloadSection = {
-  id: 'monthly',
-  name: 'Monthly Reporting',
-  folder: 'monthly',
-  navKey: 'downloads-monthly',
-  eyebrow: 'Downloads · Monthly Reporting',
-  description: 'The monthly forms and score card, and past monthly safety performance reports.',
-  groups: [
-    {
-      id: 'monthly-forms',
-      title: 'Monthly forms and score card',
-      description: 'Files the safety team fills in every month.',
-      cards: [
-        {
-          id: 'mon-f42',
-          title: 'Monthly Project Safety Data Sheet – Dec 2026',
-          formNumber: 'F-42-02',
-          description: 'Monthly project safety data sheet for December 2026 with safety metrics and man-hours.',
-          files: [
-            form('monthly', 'CG-ORG-SFT-F-42-02_Monthly_Project_Safety_Data_Sheet_Dec.xlsm', 'xlsm', 1268253, {
-              note: 'Click Enable Content after opening',
-            }),
-          ],
-        },
-        {
-          id: 'mon-scorecard',
-          title: 'Monthly Safety Performance Score Card – Dec 2026',
-          description: 'Finalized monthly safety performance score card for December 2026.',
-          files: [form('monthly', 'Finalized_Score_Card_Dec_26.xlsx', 'xlsx', 112167)],
-        },
-      ],
-    },
-    {
-      id: 'monthly-archive',
-      title: 'Monthly safety performance reports',
-      description: 'Past monthly reports, newest first.',
-      archive: true,
-      cards: [
-        {
-          id: 'aria-2026-11',
-          title: 'Aria Monthly Safety Performance Report – November 2026',
-          description: 'Monthly safety performance report deck for Aria, November 2026.',
-          archive: { year: 2026, month: 11 },
-          // The source deck has not been supplied yet, so no file is published: the card shows "Coming soon".
-          files: [
-            {
-              fileName: 'Aria_Monthly_Safety_Performance_Report_-_Nov_26.pptx',
-              type: 'pptx',
-              sizeBytes: null,
-              available: false,
-              url: null,
-            },
-          ],
-        },
-      ],
-    },
-  ],
-}
-
 /** All Downloads sections, in the exact main-menu order: 1 → 6. */
-export const downloadSections: DownloadSection[] = [
-  workPermits,
-  checklists,
-  audits,
-  workerFitness,
-  coshh,
-  monthly,
-]
+export const downloadSections: DownloadSection[] = (catalogue as { sections: RawCatalogueSection[] }).sections.map((section) => ({
+  ...section,
+  groups: section.groups.map((group) => ({
+    ...group,
+    cards: group.cards.map((card) => ({
+      ...card,
+      files: card.files.map((file) => ({
+        ...file,
+        available: file.sizeBytes !== null,
+        url: file.sizeBytes === null ? null : `/downloads/${section.folder}/${file.fileName}`,
+      })),
+    })),
+  })),
+}))
 
 export const downloadSectionById = Object.fromEntries(downloadSections.map((section) => [section.id, section])) as Record<DownloadSectionId, DownloadSection>
 

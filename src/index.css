@@ -3,153 +3,246 @@
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
 /*
- * SENTRAVA design tokens.
+ * SANTRA design tokens (version 4, December 2026).
  *
- * Colour follows the safety-sign code people already know from the board at the site gate:
- *   blue   = an action you must take   (--action, also exposed as "gold" for older class names)
- *   yellow = caution, and the brand    (--brand, also "gold-bright": bright fills and "you are here" lines)
- *   red    = stop / danger             (--critical)
- *   green  = safe / done               (--success)
- * Neutrals are asphalt (ink, sidebar) and concrete (canvas). No decorative colour and no gradients.
+ * A light, quiet web app for one construction site: a white page, one soft grey side menu, and colour only where
+ * it says something. What it borrows from the site:
+ *   - The safety-sign colour code, which everyone on site already reads:
+ *       blue   = an action you must take   (--action; "gold" is an older name for it)
+ *       yellow = caution, and the brand    (--brand; "gold-bright" is an older name)
+ *       red    = stop / danger             (--critical)
+ *       green  = safe / done               (--success)
+ *   - Safety signs (disc, triangle, square, octagon) as the icons of figures: see SafetySign in components/ui/kpi.tsx.
+ *   - Black and yellow, the colours of the brand and of site markings, for the two things that say "look here":
+ *     the page you are on in the side menu, and the safety score on the dashboard.
+ * Figures sit on pale tiles in their sign colour (--tile-*). Everything else is white with hairlines: no shadows
+ * under panels, no gradients, no glows, no blur. Hazard stripes appear only where something is overdue.
  *
- * Older token names are kept so existing classes keep working:
- *   gold = action blue for text and icons · gold-bright = brand yellow · peach = amber · lavender = pale concrete.
+ * Older token names stay so existing classes keep working:
+ *   gold = action blue · gold-bright = brand yellow · peach = amber · lavender = pale grey ·
+ *   rail / sidebar = the ink panel (dark in both themes: the score tile, the sign-in band).
  */
 :root,
 [data-theme="dark"] {
   color-scheme: dark;
-  --canvas: #101214;
-  --canvas-2: #15181b;
-  --surface: #1a1d21;
-  --surface-2: #21252a;
-  --surface-3: #2a2f35;
-  --border: #3b424a;
-  --border-soft: #2b3036;
-  /* Edges of things you can type in or press: at least 3:1 against the surface. */
+  --canvas: #0e1012;
+  --canvas-2: #131619;
+  --surface: #15181b;
+  --surface-2: #1b1f23;
+  --surface-3: #25292f;
+  --border: #2a2f36;
+  --border-soft: #20242a;
+  /* The edge of a quiet button. */
+  --border-control: #3a414a;
+  /* Edges of things you can type in: at least 3:1 against the surface. */
   --border-strong: #6a737d;
-  --text: #f1f2f0;
-  --text-2: #bbc0c6;
-  --text-3: #979da5;
+  --text: #f1f3f5;
+  --text-2: #bbc2ca;
+  --text-3: #959da7;
   --brand: #ffc61a;
-  --brand-ink: #16191d;
-  --action: #8dbbf5;
-  --action-hover: #a8cbf8;
-  --on-action: #0c1b2e;
+  --brand-ink: #101418;
+  --action: #86b6f8;
+  --action-hover: #a3c8fa;
+  --on-action: #0b1a30;
   /* Text on a solid red, green or amber fill. */
   --on-critical: #2a0b08;
   --on-success: #06281a;
   --on-warning: #2b1d00;
   --focus: #ffc61a;
-  --gold: #8dbbf5;
+  --gold: #86b6f8;
   --gold-bright: #ffc61a;
-  --gold-soft: rgba(141, 187, 245, 0.14);
-  --gold-ring: rgba(141, 187, 245, 0.34);
+  --gold-soft: rgba(134, 182, 248, 0.14);
+  --gold-ring: rgba(134, 182, 248, 0.34);
   --peach: #ffb454;
   --peach-bright: #ff8a3d;
   --peach-soft: rgba(255, 180, 84, 0.14);
-  --lavender: #e9ece8;
+  --lavender: #e9ecef;
   --success: #5ccb95;
   --success-bg: rgba(92, 203, 149, 0.14);
   --warning: #ffcb3d;
   --warning-bg: rgba(255, 203, 61, 0.14);
   --critical: #ff8f85;
   --critical-bg: rgba(255, 143, 133, 0.15);
-  --info: #8dbbf5;
-  --info-bg: rgba(141, 187, 245, 0.15);
+  --info: #86b6f8;
+  --info-bg: rgba(134, 182, 248, 0.15);
   --violet: #bdb6ea;
   --violet-bg: rgba(189, 182, 234, 0.14);
-  --input: #14171a;
-  --topbar: rgba(16, 18, 20, 0.94);
-  --sidebar: #0c0e10;
-  --sidebar-line: #23272c;
+  --input: #101316;
+  --topbar: #0e1012;
+  /* The side menu. */
+  --nav: #0b0c0e;
+  --nav-line: #1c2025;
+  --nav-hover: #1a1d21;
+  /* Figure tiles: a pale step of each sign colour. */
+  --tile-info: #12223b;
+  --tile-success: #0f2a1e;
+  --tile-warning: #2d2408;
+  --tile-critical: #351513;
+  --tile-violet: #201c38;
+  --tile-neutral: #1a1d21;
+  /* The ink panel: dark in both themes (the score tile, the sign-in band, the card check header). */
+  --rail: #0a0b0d;
+  --rail-2: #16191d;
+  --rail-3: #20242a;
+  --rail-line: #23272d;
+  --rail-text: #c9ced4;
+  --rail-text-2: #8e959e;
+  --panel: #131619;
+  --panel-line: #20242a;
+  --sidebar: #0a0b0d;
+  --sidebar-line: #23272d;
   /* The dim layer behind something that covers the page (the phone menu, the first-time guide). */
   --scrim: rgba(0, 0, 0, 0.66);
-  /* Page hero areas are flat now; the names stay for older markup. */
-  --hero-glow: none;
-  --hero-band: none;
-  --hero-sheen: transparent;
-  --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.03) inset;
-  --shadow-pop: 0 18px 44px -14px rgba(0, 0, 0, 0.7), 0 0 0 1px rgba(255, 255, 255, 0.06);
-  --chart-grid: #2b3036;
-  --chart-axis: #979da5;
-  --chart-tooltip: #21252a;
-  --chart-tooltip-border: #3b424a;
-  --chart-gold: #8db9f0;
-  --chart-blue: #6fa8e8;
-  --chart-green: #5fd3ae;
-  --chart-red: #f08a8a;
-  --chart-violet: #c9c2f2;
-  --chart-orange: #f5b69e;
+  --shadow-card: 0 0 #0000;
+  --shadow-raise: 0 10px 28px -14px rgba(0, 0, 0, 0.7), 0 0 0 1px rgba(255, 255, 255, 0.06);
+  --shadow-pop: 0 18px 44px -14px rgba(0, 0, 0, 0.7), 0 0 0 1px rgba(255, 255, 255, 0.07);
+  /* Safety-sign fills for SafetySign: signs look the same in both themes, as on a real site. */
+  --sign-blue: #2f7ae5;
+  --sign-yellow: #ffc61a;
+  --sign-green: #1f9d62;
+  --sign-red: #e0483a;
+  --sign-violet: #8b7fd6;
+  --sign-grey: #6f7780;
+  --on-sign: #ffffff;
+  --on-sign-yellow: #101418;
+  /* Charts. Series colours in this order only (checked for colour-blind separation on this surface).
+     Slots 1 and 2 are the closed / open pair. */
+  --chart-1: #338ced;
+  --chart-2: #e76624;
+  --chart-3: #00a888;
+  --chart-4: #d28e05;
+  --chart-5: #e24d8b;
+  --chart-6: #0aac23;
+  --chart-7: #9887ef;
+  --chart-8: #eb6263;
+  /* A receding step of series 1, for earlier months beside the current one. */
+  --chart-muted: #1b64be;
+  /* Status marks in charts (gauge bands, threshold fills): always with an icon or a label beside them. */
+  --chart-good: #0aac23;
+  --chart-warning: #fbb315;
+  --chart-serious: #f18a59;
+  --chart-critical: #dc3c3d;
+  --chart-neutral: #5b636c;
+  --chart-track: #25292f;
+  --chart-grid: #262b31;
+  --chart-axis: #959da7;
+  --chart-tooltip: #1b1f23;
+  --chart-tooltip-border: #2a2f36;
+  /* Older chart names, mapped onto the slots above. */
+  --chart-gold: var(--chart-1);
+  --chart-blue: var(--chart-muted);
+  --chart-green: var(--chart-3);
+  --chart-red: var(--chart-8);
+  --chart-violet: var(--chart-7);
+  --chart-orange: var(--chart-2);
   --chart-slate: #8391a8;
-  /* Closed vs open pairs in report charts: validated for colour-blind separation on this surface. */
-  --viz-closed: #4f93e0;
-  --viz-open: #e07b4c;
+  --viz-closed: var(--chart-1);
+  --viz-open: var(--chart-2);
 }
 
 [data-theme="light"] {
   color-scheme: light;
-  --canvas: #eceeeb;
-  --canvas-2: #e3e6e2;
+  --canvas: #ffffff;
+  --canvas-2: #f6f7f9;
   --surface: #ffffff;
-  --surface-2: #f5f6f4;
-  --surface-3: #e9ece8;
-  --border: #cfd4ce;
-  --border-soft: #e1e5e0;
-  --border-strong: #8a9189;
-  --text: #16191d;
-  --text-2: #434a52;
-  /* Hints and meta text: about 5:1 on the canvas. */
-  --text-3: #5f6770;
+  --surface-2: #f6f7f9;
+  --surface-3: #eceef2;
+  --border: #e3e6eb;
+  --border-soft: #eef0f3;
+  --border-control: #d2d7de;
+  --border-strong: #8b929c;
+  --text: #101418;
+  --text-2: #48515c;
+  /* Hints and meta text: 5.4:1 on white, 4.9:1 on a figure tile. */
+  --text-3: #626b77;
   --brand: #ffc61a;
-  --brand-ink: #16191d;
-  --action: #0b4f9e;
-  --action-hover: #093f80;
+  --brand-ink: #101418;
+  --action: #1660d4;
+  --action-hover: #114db0;
   --on-action: #ffffff;
   --on-critical: #ffffff;
   --on-success: #ffffff;
   --on-warning: #ffffff;
-  --focus: #0b4f9e;
-  --gold: #0b4f9e;
+  --focus: #1660d4;
+  --gold: #1660d4;
   --gold-bright: #ffc61a;
-  --gold-soft: rgba(11, 79, 158, 0.09);
-  --gold-ring: rgba(11, 79, 158, 0.3);
+  --gold-soft: rgba(22, 96, 212, 0.08);
+  --gold-ring: rgba(22, 96, 212, 0.28);
   --peach: #8a5a00;
   --peach-bright: #ff8a3d;
   --peach-soft: rgba(255, 196, 0, 0.2);
-  --lavender: #e9ece8;
-  --success: #19754a;
-  --success-bg: rgba(25, 117, 74, 0.1);
+  --lavender: #eceef2;
+  --success: #12804f;
+  --success-bg: rgba(18, 128, 79, 0.1);
   --warning: #8a5a00;
-  --warning-bg: rgba(255, 196, 0, 0.22);
-  --critical: #b3261e;
-  --critical-bg: rgba(179, 38, 30, 0.08);
-  --info: #0b4f9e;
-  --info-bg: rgba(11, 79, 158, 0.09);
-  --violet: #5e548e;
-  --violet-bg: rgba(94, 84, 142, 0.1);
+  --warning-bg: rgba(255, 198, 26, 0.24);
+  --critical: #c42b1c;
+  --critical-bg: rgba(196, 43, 28, 0.08);
+  --info: #1660d4;
+  --info-bg: rgba(22, 96, 212, 0.08);
+  --violet: #5e4fa8;
+  --violet-bg: rgba(94, 79, 168, 0.1);
   --input: #ffffff;
-  --topbar: rgba(255, 255, 255, 0.96);
-  --sidebar: #15181c;
-  --sidebar-line: #2a2f35;
-  --scrim: rgba(12, 14, 16, 0.6);
-  --hero-glow: none;
-  --hero-band: none;
-  --hero-sheen: transparent;
-  --shadow-card: 0 1px 0 rgba(22, 25, 29, 0.04);
-  --shadow-pop: 0 14px 36px -14px rgba(22, 25, 29, 0.3), 0 0 0 1px rgba(22, 25, 29, 0.07);
-  --chart-grid: #e1e5e0;
-  --chart-axis: #5f6770;
+  --topbar: #ffffff;
+  --nav: #f6f7f9;
+  --nav-line: #e6e9ed;
+  --nav-hover: #e9ebef;
+  --tile-info: #edf3fd;
+  --tile-success: #e8f5ee;
+  --tile-warning: #fff4d4;
+  --tile-critical: #fdecea;
+  --tile-violet: #f0edfb;
+  --tile-neutral: #f3f5f7;
+  --rail: #101418;
+  --rail-2: #1a1e23;
+  --rail-3: #24292f;
+  --rail-line: #262b31;
+  --rail-text: #cdd2d8;
+  --rail-text-2: #9198a1;
+  --panel: #ffffff;
+  --panel-line: #e3e6eb;
+  --sidebar: #101418;
+  --sidebar-line: #262b31;
+  --scrim: rgba(16, 20, 24, 0.5);
+  --shadow-card: 0 0 #0000;
+  --shadow-raise: 0 10px 28px -14px rgba(16, 20, 24, 0.22), 0 0 0 1px rgba(16, 20, 24, 0.06);
+  --shadow-pop: 0 16px 40px -14px rgba(16, 20, 24, 0.26), 0 0 0 1px rgba(16, 20, 24, 0.07);
+  --sign-blue: #1660d4;
+  --sign-yellow: #ffc61a;
+  --sign-green: #12804f;
+  --sign-red: #d0311f;
+  --sign-violet: #6a5bc0;
+  --sign-grey: #7a828b;
+  --on-sign: #ffffff;
+  --on-sign-yellow: #101418;
+  --chart-1: #257de0;
+  --chart-2: #f47230;
+  --chart-3: #00b894;
+  --chart-4: #f2a600;
+  --chart-5: #ee7fac;
+  --chart-6: #008a17;
+  --chart-7: #6a4ce2;
+  --chart-8: #ec4647;
+  --chart-muted: #84b9f3;
+  --chart-good: #0aac23;
+  --chart-warning: #fbb315;
+  --chart-serious: #f18a59;
+  --chart-critical: #dc3c3d;
+  --chart-neutral: #b9bfc7;
+  --chart-track: #eceef2;
+  --chart-grid: #eceef2;
+  --chart-axis: #626b77;
   --chart-tooltip: #ffffff;
-  --chart-tooltip-border: #cfd4ce;
-  --chart-gold: #2f659d;
-  --chart-blue: #5b93cf;
-  --chart-green: #177a5e;
-  --chart-red: #c24a4a;
-  --chart-violet: #7c69c9;
-  --chart-orange: #c97a55;
-  --chart-slate: #7b849b;
-  --viz-closed: #2f659d;
-  --viz-open: #c97a55;
+  --chart-tooltip-border: #e3e6eb;
+  --chart-gold: var(--chart-1);
+  --chart-blue: var(--chart-muted);
+  --chart-green: var(--chart-3);
+  --chart-red: var(--chart-8);
+  --chart-violet: var(--chart-7);
+  --chart-orange: var(--chart-2);
+  --chart-slate: #7b8698;
+  --viz-closed: var(--chart-1);
+  --viz-open: var(--chart-2);
 }
 
 /*
@@ -176,23 +269,26 @@
   --text-d2: 3rem;
   --text-d1: 4rem;
 
-  /* Corners are small and flat, like an enamel sign or a label: 2 · 3 · 4 · 6 · 8 · 10 · 12 · 16. */
-  --radius-xs: 0.125rem;
-  --radius-sm: 0.1875rem;
-  --radius-md: 0.25rem;
-  --radius-lg: 0.375rem;
-  --radius-xl: 0.5rem;
-  --radius-2xl: 0.625rem;
-  --radius-3xl: 0.75rem;
-  --radius-4xl: 1rem;
+  /* Corners grow with the size of the thing: 4 · 6 · 8 · 10 · 12 · 14 · 16 · 20.
+     A status tag 6 (sm), a menu row 8 (md), a button or field 10 (lg), a menu 12 (xl), a panel 14 (2xl),
+     a figure tile or dialog 16 (3xl), a sheet or the sign-in card 20 (4xl). */
+  --radius-xs: 0.25rem;
+  --radius-sm: 0.375rem;
+  --radius-md: 0.5rem;
+  --radius-lg: 0.625rem;
+  --radius-xl: 0.75rem;
+  --radius-2xl: 0.875rem;
+  --radius-3xl: 1rem;
+  --radius-4xl: 1.25rem;
 }
 
 @theme inline {
-  /* The lettering of drawings and signs: one DIN-style family. Semi-condensed for reading, condensed for titles and figures. */
-  --font-sans: "Sofia Sans Semi Condensed Variable", "Noto Sans Tamil", "Nirmala UI", "Segoe UI", system-ui, -apple-system, sans-serif;
-  --font-display: "Sofia Sans Condensed Variable", "Sofia Sans Semi Condensed Variable", "Noto Sans Tamil", "Nirmala UI", "Segoe UI", system-ui, sans-serif;
-  /* Codes and figures use the same face with fixed-width numerals (see .font-mono below), not a coding font. */
-  --font-mono: "Sofia Sans Semi Condensed Variable", "Noto Sans Tamil", "Nirmala UI", "Segoe UI", system-ui, sans-serif;
+  /* One family for English and Tamil: Anek Tamil. Text is set at the normal width; page titles and figures use the
+     same face a little narrower and tighter (see .font-display below), like stencilled site lettering. */
+  --font-sans: "Anek Tamil Variable", "Nirmala UI", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-display: "Anek Tamil Variable", "Nirmala UI", "Segoe UI", system-ui, -apple-system, sans-serif;
+  /* Codes and counts use the same face with fixed-width numerals (see .font-mono below), not a coding font. */
+  --font-mono: "Anek Tamil Variable", "Nirmala UI", "Segoe UI", system-ui, -apple-system, sans-serif;
   --color-canvas: var(--canvas);
   --color-canvas-2: var(--canvas-2);
   --color-surface: var(--surface);
@@ -203,6 +299,7 @@
   --color-ink-3: var(--text-3);
   --color-line: var(--border);
   --color-line-soft: var(--border-soft);
+  --color-line-control: var(--border-control);
   --color-line-strong: var(--border-strong);
   --color-brand: var(--brand);
   --color-brand-ink: var(--brand-ink);
@@ -231,8 +328,40 @@
   --color-violet: var(--violet);
   --color-violet-soft: var(--violet-bg);
   --color-sidebar: var(--sidebar);
+  --color-rail: var(--rail);
+  --color-rail-2: var(--rail-2);
+  --color-rail-3: var(--rail-3);
+  --color-rail-line: var(--rail-line);
+  --color-rail-text: var(--rail-text);
+  --color-rail-text-2: var(--rail-text-2);
+  --color-panel: var(--panel);
+  --color-panel-line: var(--panel-line);
+  --color-topbar: var(--topbar);
+  --color-nav: var(--nav);
+  --color-nav-line: var(--nav-line);
+  --color-tile-info: var(--tile-info);
+  --color-tile-success: var(--tile-success);
+  --color-tile-warning: var(--tile-warning);
+  --color-tile-critical: var(--tile-critical);
+  --color-tile-violet: var(--tile-violet);
+  --color-tile-neutral: var(--tile-neutral);
+  --color-sign-blue: var(--sign-blue);
+  --color-sign-yellow: var(--sign-yellow);
+  --color-sign-green: var(--sign-green);
+  --color-sign-red: var(--sign-red);
+  --color-sign-violet: var(--sign-violet);
+  --color-sign-grey: var(--sign-grey);
+  --color-on-sign: var(--on-sign);
+  --color-on-sign-yellow: var(--on-sign-yellow);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-muted: var(--chart-muted);
+  --color-chart-track: var(--chart-track);
   --color-scrim: var(--scrim);
   --shadow-card: var(--shadow-card);
+  --shadow-raise: var(--shadow-raise);
   --shadow-pop: var(--shadow-pop);
   --animate-fade-up: fade-up 0.2s ease-out both;
   --animate-fade-in: fade-in 0.18s ease-out both;
@@ -260,7 +389,6 @@
 @keyframes draw-line { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
 @keyframes toast-progress { from { transform: scaleX(1); } to { transform: scaleX(0); } }
 @keyframes dot-bounce { 0%, 80%, 100% { transform: translateY(0); opacity: 0.4; } 40% { transform: translateY(-4px); opacity: 1; } }
-@keyframes splash-bar { 0% { transform: translateX(-100%); } 100% { transform: translateX(300%); } }
 @keyframes ring { 0% { box-shadow: 0 0 0 0 var(--gold-ring); } 100% { box-shadow: 0 0 0 14px transparent; } }
 @keyframes breathe { 0%, 100% { transform: scale(1); opacity: 0.75; } 50% { transform: scale(1.06); opacity: 1; } }
 
@@ -275,11 +403,11 @@
   body {
     margin: 0; min-height: 100vh; background: var(--canvas); color: var(--text);
     font-family: var(--font-sans); font-size: 1rem; line-height: 1.5;
-    font-variant-numeric: lining-nums; font-optical-sizing: auto;
+    font-variant-numeric: lining-nums; font-stretch: 100%; font-optical-sizing: auto;
     -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility;
   }
   button, a, input, select, textarea { -webkit-tap-highlight-color: transparent; }
-  :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
+  :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 6px; }
   ::selection { background: color-mix(in srgb, var(--brand) 55%, transparent); color: var(--text); }
   input[type="date"]::-webkit-calendar-picker-indicator { filter: var(--calendar-filter, none); opacity: 0.7; cursor: pointer; }
   [data-theme="dark"] { --calendar-filter: invert(0.8); }
@@ -288,8 +416,10 @@
 
 /* Codes, counts and times line up in columns. */
 .font-mono, .tabular { font-variant-numeric: tabular-nums lining-nums; }
-/* Condensed lettering needs a touch of air at small sizes. */
-.font-display { letter-spacing: 0.005em; }
+/* Titles and figures: the same face, a little narrower and tighter. */
+.font-display { font-stretch: 94%; letter-spacing: -0.012em; }
+/* The printed permit keeps the lettering it was laid out in. */
+.ptw-paper { font-family: "Sofia Sans Variable", "Segoe UI", system-ui, sans-serif; font-stretch: normal; }
 
 ::-webkit-scrollbar { width: 9px; height: 9px; }
 ::-webkit-scrollbar-track { background: transparent; }
@@ -313,28 +443,18 @@
   textarea.field { padding-top: 0.62rem; padding-bottom: 0.62rem; resize: vertical; }
   /* Field labels: sentence case, the same weight everywhere. */
   .label { display: flex; align-items: center; gap: 0.35rem; font-size: var(--text-label); font-weight: 600; color: var(--text-2); margin-bottom: 0.4rem; }
-  .surface { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-xl); }
+  /* A panel of work (a chart, a table, a form): a hairline edge on the white page, no shadow. */
+  .surface { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-2xl); }
   .surface-flat { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); }
   /* The line above a page title that says where you are (sentence case, not a tracked-out caption). */
   .eyebrow { font-size: var(--text-meta); font-weight: 600; color: var(--text-3); }
-  /* Kept for older markup: page headline areas are flat. */
-  .hero-band { background-image: var(--hero-band); }
-  /* Side menu rows. The menu is asphalt (data-theme="dark"), so these tokens are the dark values in both themes. */
-  .sidebar-item {
-    position: relative; display: flex; align-items: center; gap: 0.65rem; width: 100%; min-height: 2.5rem; padding: 0.45rem 0.65rem;
-    border-radius: var(--radius-lg); color: var(--text-2); font-size: var(--text-ui); font-weight: 500; line-height: 1.25; text-align: left;
-    transition: background 0.15s ease, color 0.15s ease;
-  }
-  .sidebar-item:hover { background: var(--surface); color: var(--text); }
-  .sidebar-item[data-active="true"] { background: var(--surface-2); color: var(--text); font-weight: 600; }
-  /* "You are here": a yellow lane line on the asphalt, flush with the menu's left edge.
-     The menu sets --lane-offset to its own side padding (it changes when the menu is folded to icons). */
-  .sidebar-item[data-active="true"]::before { content: ""; position: absolute; left: calc(-1 * var(--lane-offset, 0.75rem)); top: 0; bottom: 0; width: 3px; background: var(--brand); }
-  /* A yellow rule, used once per page at most (the site board, the sign-in pass). */
+  /* Hazard tape: yellow and black diagonal stripes, the one attention device. Use it only where something is
+     overdue or stopped (a thin edge on the "needs action" list, an overdue count), never as decoration. */
+  .hazard-stripe { background-image: repeating-linear-gradient(-45deg, var(--sign-yellow) 0 6px, #101418 6px 12px); }
+  /* A yellow rule, used once per page at most (the sign-in card). */
   .lane-line { height: 3px; background: var(--brand); border: 0; }
   .skeleton { background: linear-gradient(90deg, color-mix(in srgb, var(--surface-3) 70%, transparent) 25%, color-mix(in srgb, var(--surface-3) 100%, transparent) 37%, color-mix(in srgb, var(--surface-3) 70%, transparent) 63%); background-size: 400% 100%; animation: shimmer 1.6s linear infinite; border-radius: var(--radius-lg); }
   .dot-grid { background-image: radial-gradient(color-mix(in srgb, var(--text-3) 26%, transparent) 0.8px, transparent 0.8px); background-size: 18px 18px; }
-  .blueprint-grid { background-image: linear-gradient(color-mix(in srgb, var(--text-3) 13%, transparent) 1px, transparent 1px), linear-gradient(90deg, color-mix(in srgb, var(--text-3) 13%, transparent) 1px, transparent 1px); background-size: 44px 44px; }
   .muted-scroll { scrollbar-width: thin; }
 }
 
@@ -349,9 +469,24 @@
 @media print {
   @page { size: A4; margin: 12mm; }
   body { background: #fff !important; color: #111827 !important; }
-  body * { visibility: hidden !important; }
-  #print-root, #print-root * { visibility: visible !important; }
+  /* A print copy is open (#print-root: a report preview, a permit, ID cards): only the copy prints. */
+  html:has(#print-root) body * { visibility: hidden !important; }
+  html:has(#print-root) #print-root, html:has(#print-root) #print-root * { visibility: visible !important; }
   #print-root { display: block !important; position: absolute; inset: 0; width: 100%; background: #fff; color: #111827; z-index: 9999; }
-  .app-shell-root { display: none !important; }
+  html:has(#print-root) .app-shell-root { display: none !important; }
+  /* No print copy (the monthly report's "Print or save PDF", or Ctrl + P on any page): the page prints as itself,
+     without the menus, the top bar, Biggie or toasts. The theme switches to light while printing (src/lib/theme.tsx). */
+  html:not(:has(#print-root)) body *:not(:has(#main-content)):not(#main-content):not(#main-content *) { display: none !important; }
+  html:not(:has(#print-root)) .app-shell-root { --sidebar-w: 0rem !important; min-height: 0 !important; background: #fff !important; }
+  html:not(:has(#print-root)) .app-shell-root > .contents > div { min-height: 0 !important; padding-left: 0 !important; }
+  html:not(:has(#print-root)) #main-content { max-width: none !important; padding: 0 !important; }
+  html:not(:has(#print-root)) #main-content .surface { box-shadow: none !important; break-inside: avoid; }
+  /* The always-dark site board keeps its colours on paper. */
+  html:not(:has(#print-root)) #main-content [data-theme="dark"] { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  /* Charts keep the size they were drawn at on screen; one wider than the paper is scaled down to fit (each chart
+     has a viewBox). Recharts puts the chart in a zero-size holder inside its container, so the holder gets the width. */
+  html:not(:has(#print-root)) #main-content .recharts-responsive-container > div { width: 100% !important; }
+  html:not(:has(#print-root)) #main-content .recharts-wrapper { max-width: 100% !important; }
+  html:not(:has(#print-root)) #main-content .recharts-surface { max-width: 100% !important; height: auto !important; }
 }
 

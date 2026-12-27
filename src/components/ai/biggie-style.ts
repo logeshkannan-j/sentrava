@@ -1,6 +1,6 @@
 /**
- * The names of Biggie's colours. The values are in `biggie-face.ts` (`BIGGIE_PALETTE`) and match the SENTRAVA
- * reference artwork: a glossy yellow hard hat with the black SENTRAVA mark, a pearl-white body with black
+ * The names of Biggie's colours. The values are in `biggie-face.ts` (`BIGGIE_PALETTE`) and match the SANTRA
+ * reference artwork: a glossy yellow hard hat with the black SANTRA mark, a pearl-white body with black
  * joints and sleeves, a black visor with blue LED eyes, a hi-vis yellow vest with reflective bands, white
  * safety boots trimmed with yellow light, a yellow cape and a black display platform ringed in yellow.
  */

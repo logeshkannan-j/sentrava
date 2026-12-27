@@ -1,95 +1,99 @@
+import type { KpiItem, KpiTrend } from '../ui/kpi'
 import type { DashboardData, MonthlyReport } from '../../lib/types'
 import type { Tone } from '../../lib/utils'
-import { formatCount, latestScore, longMonth, openObservationAge, plural } from './report-format'
+import { recordsKpiItems, reportKpiItems } from './kpi-items'
+import { formatCount, formatDecimal, latestScore, longMonth, monthName, plural, previousScore, scoreTone, shortMonth, spellMonth } from './report-format'
 
-/* What the dashboard's site safety board shows: the handful of figures on the board at a site gate.
-   Each cell reads as a phrase: the numeral, then what it counts ("12,400 safe man-hours this month"). */
+/* What the top row of the dashboard shows: the safety score in the dark tile, and the four figures beside it.
+   A figure the data does not have is left out, never guessed. */
 
-export interface BoardCell {
-  key: string
-  /** The figure, already formatted. */
-  value: string
-  /** What the figure counts, continuing from it in lower case: "safe man-hours this month". */
+/** The score in the dark tile's ring, with its rating. */
+export interface BoardScore {
+  /** The number in the middle of the ring, already formatted ("79", "87.1%"). */
+  display: string
+  value: number
+  max: number
+  /** Small words under the number, inside the ring ("out of 100"). Left out for a percentage. */
+  scale?: string
+  /** What the ring measures: "Site safety score", "Safety compliance". */
   label: string
-  /** One short line of context under the label. */
+  /** The rating in words, drawn with the sign shape of `tone`: "Rated OK", "Meets the 95% target". */
+  rating: string
+  tone: Tone
+  /** The month the score belongs to, written out ("October 2026"). */
+  period: string
+  /** Change since the month before. */
+  trend?: KpiTrend
+  /** A few words of context, such as when the score is older than the figures beside it ("November was not scored"). */
   note?: string
-  /** Set only when the figure needs attention: that sign shape is drawn beside the label. The numeral stays in ink. */
-  sign?: Tone
 }
 
-/** The board for a project with a monthly safety report. A figure the report does not have is left out, never guessed. */
-export function reportBoardCells(report: MonthlyReport): BoardCell[] {
+/** The score for a project with a monthly safety report: the latest scored month, with the report's own rating band. */
+export function reportBoardScore(report: MonthlyReport): BoardScore | null {
   const data = report.data
-  const stats = data.statistics ?? {}
-  const obs = data.observations?.month
-  const age = openObservationAge(data)
   const score = latestScore(data)
-  const cells: BoardCell[] = []
-  if (stats.safeManHours) {
-    cells.push({ key: 'safe-man-hours', value: formatCount(stats.safeManHours.month), label: 'safe man-hours this month', note: `${formatCount(stats.safeManHours.cumulative)} since start` })
+  if (!score) return null
+  const previous = previousScore(data)
+  return {
+    display: String(score.score),
+    value: score.score,
+    max: 100,
+    scale: 'out of 100',
+    label: 'Site safety score',
+    rating: score.band ? `Rated ${score.band}` : `${score.score} out of 100`,
+    tone: scoreTone(score.score),
+    period: longMonth(score.month),
+    trend: previous ? { value: score.score - previous.score, label: `vs ${shortMonth(previous.month)}` } : undefined,
+    note: score.month !== report.month ? `${monthName(report.month)} was not scored` : undefined,
   }
-  if (stats.firstAid) {
-    // Anything worse than first aid this month is named in the note and marked with the red sign.
-    const serious = (stats.medicalTreatment?.month ?? 0) + (stats.permanentDisability?.month ?? 0) + (stats.fatality?.month ?? 0)
-    cells.push({
-      key: 'first-aid',
-      value: formatCount(stats.firstAid.month),
-      label: `first-aid ${stats.firstAid.month === 1 ? 'case' : 'cases'} this month`,
-      note: serious > 0 ? `and ${plural(serious, 'more serious injury', 'more serious injuries')}` : `${formatCount(stats.firstAid.cumulative)} since start`,
-      sign: serious > 0 ? 'critical' : stats.firstAid.month > 0 ? 'warning' : undefined,
-    })
-  }
-  if (stats.nearHits) {
-    cells.push({ key: 'near-hits', value: formatCount(stats.nearHits.month), label: `near ${stats.nearHits.month === 1 ? 'hit' : 'hits'} this month`, note: `${formatCount(stats.nearHits.cumulative)} since start` })
-  }
-  if (obs) {
-    cells.push({
-      key: 'open-observations',
-      value: formatCount(obs.open),
-      label: `open ${obs.open === 1 ? 'observation' : 'observations'}`,
-      note: obs.open === 0 ? `all ${formatCount(obs.total)} closed` : age ? (age.older > 0 ? `${formatCount(age.older)} open for 7 days or more` : 'all under 7 days old') : `of ${formatCount(obs.total)} raised`,
-      sign: obs.open > 0 && age && age.older > 0 ? 'critical' : undefined,
-    })
-  }
-  if (score) {
-    cells.push({ key: 'safety-score', value: String(score.score), label: 'safety score out of 100', note: `${longMonth(score.month)}${score.band ? `, rated ${score.band}` : ''}`, sign: score.score < 71 ? 'critical' : undefined })
-  }
-  // A thin report still gets a board: fill up with the figures it does have.
-  if (cells.length < 4 && typeof data.averageManpower === 'number') {
-    cells.unshift({ key: 'manpower', value: formatCount(data.averageManpower), label: 'workers on site on average', note: data.daysWorked ? `${data.daysWorked} days worked` : 'this month' })
-  }
-  if (cells.length < 4 && obs) {
-    cells.push({ key: 'observations-raised', value: formatCount(obs.total), label: `${obs.total === 1 ? 'observation' : 'observations'} raised this month`, note: `${formatCount(obs.closed)} closed` })
-  }
-  return cells
 }
 
-/** The same board from the live registers, for a project without a monthly report. */
-export function recordsBoardCells(stats: DashboardData['stats']): BoardCell[] {
-  const compliance = Number(stats.compliance.toFixed(1))
-  return [
-    stats.daysSinceLti != null
-      ? { key: 'days-without-lti', value: formatCount(stats.daysSinceLti), label: `${stats.daysSinceLti === 1 ? 'day' : 'days'} without a lost-time injury`, note: stats.lostTime === 0 ? 'none on record' : `${plural(stats.lostTime, 'lost-time injury', 'lost-time injuries')} on record` }
-      : { key: 'lost-time', value: formatCount(stats.lostTime), label: `lost-time ${stats.lostTime === 1 ? 'injury' : 'injuries'}`, note: 'on record' },
-    { key: 'near-misses', value: formatCount(stats.nearMiss), label: `near ${stats.nearMiss === 1 ? 'miss' : 'misses'} reported`, note: stats.incidents === 0 ? 'no incidents recorded' : `of ${plural(stats.incidents, 'incident')} recorded` },
-    {
-      key: 'open-observations',
-      value: formatCount(stats.openObservations),
-      label: `open ${stats.openObservations === 1 ? 'observation' : 'observations'}`,
-      note: stats.openObservationsOverdue > 0 ? `${formatCount(stats.openObservationsOverdue)} overdue` : stats.openObservations === 0 ? 'nothing open' : 'none overdue',
-      sign: stats.openObservationsOverdue > 0 ? 'critical' : undefined,
-    },
-    { key: 'workers', value: formatCount(stats.workforceInside), label: `${stats.workforceInside === 1 ? 'worker' : 'workers'} on site now`, note: `of ${formatCount(stats.totalWorkforce)} registered` },
-    { key: 'compliance', value: `${compliance}%`, label: 'safety compliance', note: `target ${stats.complianceTarget}%`, sign: compliance < stats.complianceTarget ? 'warning' : undefined },
-  ]
+/** The score from the live registers: the latest month's safety compliance against the target. */
+export function recordsBoardScore(stats: DashboardData['stats'], trend: DashboardData['safetyTrend']): BoardScore | null {
+  const latest = trend[trend.length - 1]
+  if (!latest || !Number.isFinite(Number(latest.score))) return null
+  const previous = trend[trend.length - 2]
+  const value = Number(latest.score)
+  const target = stats.complianceTarget
+  const meets = value >= target
+  const gap = Math.round((target - value) * 10) / 10
+  return {
+    display: `${formatDecimal(value)}%`,
+    value,
+    max: 100,
+    label: 'Safety compliance',
+    rating: meets ? `Meets the ${target}% target` : `${formatDecimal(gap)} ${gap === 1 ? 'point' : 'points'} below the ${target}% target`,
+    tone: meets ? 'success' : 'warning',
+    period: spellMonth(latest.name),
+    trend: previous ? { value: Math.round((value - Number(previous.score)) * 10) / 10, label: `vs ${previous.name}` } : undefined,
+    note: trend.length > 2 ? `${trend.length}-month average ${formatDecimal(stats.compliance)}%` : undefined,
+  }
 }
 
-/** One sentence for the strip under the board when there is no monthly report: who is on site and what is waiting. */
-export function recordsHeadline(stats: DashboardData['stats'], needingAttention: number) {
-  const people = stats.totalWorkforce === 0
-    ? 'No workers are registered yet'
-    : `${formatCount(stats.workforceInside)} of ${plural(stats.totalWorkforce, 'worker')} ${stats.totalWorkforce === 1 ? 'is' : 'are'} on site`
-  const permits = stats.activePermits === 0 ? 'no active permits' : plural(stats.activePermits, 'active permit')
-  const attention = needingAttention === 0 ? 'nothing waiting for attention' : `${plural(needingAttention, 'item')} that ${needingAttention === 1 ? 'needs' : 'need'} attention`
-  return `${people}, with ${permits} and ${attention}.`
+/**
+ * The four figures beside the score for a project with a monthly safety report. They carry no sign icons: the
+ * tiles are narrow there, and every label has to stay on one line. A thin report fills up with what it does have.
+ */
+export function reportBoardCells(report: MonthlyReport): KpiItem[] {
+  const main = reportKpiItems(report, ['safeManHours', 'firstAid', 'nearHits', 'openObservations'], { icons: false })
+  if (main.length >= 4) return main
+  const [manpower] = reportKpiItems(report, ['manpower'], { icons: false })
+  const [raised] = reportKpiItems(report, ['observations'], { icons: false })
+  return [...(manpower ? [manpower] : []), ...main, ...(raised ? [raised] : [])].slice(0, 4)
+}
+
+/** The same four from the live registers, for a project without a monthly report. */
+export function recordsBoardCells(stats: DashboardData['stats']): KpiItem[] {
+  return recordsKpiItems(stats, ['daysWithoutLti', 'nearMisses', 'openObservations', 'workers'], { icons: false })
+}
+
+/** One sentence under the dashboard's title when there is no monthly report: where the permits to work stand. */
+export function recordsHeadline(stats: DashboardData['stats']) {
+  const active = stats.activePermits === 0 ? 'No permits are active' : `${plural(stats.activePermits, 'permit')} ${stats.activePermits === 1 ? 'is' : 'are'} active`
+  const more = [
+    stats.pendingPermitApprovals > 0 && `${formatCount(stats.pendingPermitApprovals)} ${stats.pendingPermitApprovals === 1 ? 'is' : 'are'} waiting for approval`,
+    stats.expiringPermits > 0 && `${formatCount(stats.expiringPermits)} ${stats.expiringPermits === 1 ? 'expires' : 'expire'} soon`,
+  ].filter(Boolean) as string[]
+  if (!more.length) return `${active}.`
+  return `${active}, ${more.join(' and ')}.`
 }

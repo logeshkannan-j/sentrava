@@ -1,89 +1,123 @@
 import { useQuery } from '@tanstack/react-query'
-import { ArrowRight, ArrowUpRight, BarChart3, ClipboardCheck, Download, FileBarChart, PieChart, ShieldCheck, TrendingUp, Users } from 'lucide-react'
-import { useState } from 'react'
+import { useState, type ReactElement } from 'react'
 import { useApp } from '../lib/app-context'
 import { getDashboard } from '../lib/api'
-import { exportCsv, exportExcel, formatDateTime, todayISO } from '../lib/utils'
-import { Badge, Button, PageHeader } from '../components/ui/primitives'
-import { ChartCard, ChartEmpty, ChartLegend } from '../components/ui/chart-kit'
-import { SegmentedControl, StatPill } from '../components/ui/tabs'
-import { ErrorState, KpiSkeleton } from '../components/ui/states'
+import { cn, exportCsv, exportExcel, todayISO, type Tone } from '../lib/utils'
+import { PageHeader, Panel, SignMark } from '../components/ui/primitives'
+import { SegmentedControl } from '../components/ui/tabs'
+import { ErrorState, Skeleton } from '../components/ui/states'
 import { useToast } from '../components/ui/toast'
-import {
-  ContractorPerformanceList, CorrectiveActionsChart, IncidentCompositionChart, ManpowerChart, PermitActivityChart, ProjectProgressChart, RiskDistributionChart, SafetyTrendChart,
-} from '../components/analytics/Charts'
-import { closedPercent, formatCount, latestScore, longMonth, reportHas } from '../components/analytics/report-format'
-import { ScoreCard } from '../components/analytics/MonthlyReportParts'
-import type { DashboardData, MonthlyReport } from '../lib/types'
+import { AttendanceCard, ComplianceTrendCard, ContractorCard, IncidentCard, NcrCard, PermitStepsCard, ProjectProgressCard, RiskCard } from '../components/analytics/Charts'
+import { ManpowerCard, ScoreCard } from '../components/analytics/MonthlyReportParts'
+import { PartRing, ReportCard } from '../components/analytics/ReportCharts'
+import { ExportMenu, type ExportKind } from '../components/analytics/ExportMenu'
+import { recordsHas } from '../components/analytics/chart-data'
+import { earlierColor, seriesColor } from '../components/analytics/chart-props'
+import { filterBarClass } from '../components/analytics/filter-bar'
+import { closedPercent, formatCount, longMonth, openObservationAge, plural, reportHas } from '../components/analytics/report-format'
+import type { DashboardData } from '../lib/types'
 
-/** Below this many records a risk split says more about chance than about the site. */
-const MIN_RISK_SAMPLE = 5
-
-/** Same colour rule and wording as the Site safety score card: the report's own rating word. */
-const scoreInsightTone = (score: number): 'success' | 'warning' | 'critical' => (score >= 81 ? 'success' : score >= 71 ? 'warning' : 'critical')
+/*
+ * Analytics: the charts in four groups, one group at a time. A chart with nothing to draw is left out, a group
+ * with no chart at all says so in one line, and under the charts stand the few things the data itself says.
+ * The page has no figure tiles: the dashboard and the monthly report already carry them.
+ */
 
 type View = 'safety' | 'workforce' | 'permits' | 'actions'
 
+interface Insight { title: string; body?: string; tone: Tone }
+
+const views: Array<{ value: View; label: string; empty: string }> = [
+  { value: 'safety', label: 'Safety', empty: 'No safety scores or incidents yet.' },
+  { value: 'workforce', label: 'Workforce', empty: 'No attendance or registered workers yet.' },
+  { value: 'permits', label: 'Permits and risk', empty: 'No permits or risk-rated records yet.' },
+  { value: 'actions', label: 'Actions and contractors', empty: 'No contractors or NCRs yet.' },
+]
+
+const present = <T,>(items: Array<T | false | null | undefined>) => items.filter(Boolean) as T[]
+
 export function AnalyticsPage() {
-  const { projectId, projects, navigate, openAI } = useApp()
+  const { projectId, projects } = useApp()
   const toast = useToast()
   const [view, setView] = useState<View>('safety')
   const query = useQuery({ queryKey: ['dashboard', projectId], queryFn: ({ signal }) => getDashboard(signal) })
   const d = query.data
-  const activeProject = projects.find((project) => project.id === projectId)
-  const scopeLabel = projectId === 'all' ? 'All authorized projects' : activeProject?.name ?? 'Active project'
 
   if (query.isLoading) {
     return (
-      <div className="space-y-5">
-        <PageHeader title="Analytics" description="Safety, workforce, permit and contractor performance analytics built from live records." />
-        <KpiSkeleton count={4} />
-        <div className="surface p-5"><div className="skeleton h-[300px] w-full" /></div>
+      <div className="space-y-6" aria-busy="true">
+        <PageHeader title="Analytics" />
+        <Skeleton className="h-10 w-full max-w-md rounded-lg" />
+        <div className="surface p-5"><Skeleton className="h-4 w-40" /><Skeleton className="mt-4 h-[280px] w-full" /></div>
       </div>
     )
   }
   if (query.isError || !d) {
-    return <div className="surface mt-6 p-6"><ErrorState message={(query.error as Error)?.message ?? 'Analytics could not be loaded.'} onRetry={() => { void query.refetch() }} /></div>
+    return <div className="surface mx-auto mt-8 max-w-xl p-6"><ErrorState message={(query.error as Error)?.message ?? 'Analytics could not be loaded.'} onRetry={() => { void query.refetch() }} /></div>
   }
 
   const s = d.stats
-  const avgContractor = d.contractorPerformance.length ? Math.round(d.contractorPerformance.reduce((sum, item) => sum + item.compliance, 0) / d.contractorPerformance.length) : 0
-  const nearMissRatio = s.incidents ? Math.round((s.nearMiss / s.incidents) * 100) : 0
-  const peakManpower = d.manpower.reduce((best, item) => (item.count > best.count ? item : best), { name: '—', count: 0 })
-  const latest = d.safetyTrend[d.safetyTrend.length - 1]
-  const previous = d.safetyTrend[d.safetyTrend.length - 2]
   const report = d.monthlyReport ?? null
-  const reportScore = report ? latestScore(report.data) : null
-  const inspectionRate = s.inspectionsTotal > 0 ? `${s.inspectionRate}%` : '—'
-  const ncrTotal = s.openNcr + s.closedNcr
+  const scopeLabel = projectId === 'all' ? 'All projects' : projects.find((project) => project.id === projectId)?.name ?? d.projects[0]?.name ?? 'Project'
 
-  const insights: Record<View, Array<{ title: string; body: string; tone: 'success' | 'warning' | 'critical' | 'info'; label?: string }>> = {
-    safety: [
-      reportScore
-        ? { title: `Site safety score ${reportScore.score}${reportScore.band ? `, ${reportScore.band}` : ''}`, body: `${longMonth(reportScore.month)} score from the monthly report${previous ? `, compared with ${previous.score} in ${previous.name}` : ''}.${report && reportScore.month !== report.month ? ` ${longMonth(report.month)} was not scored.` : ''}`, tone: scoreInsightTone(reportScore.score), label: reportScore.band }
-        : { title: `Compliance is ${s.compliance}% (${s.complianceDelta >= 0 ? '+' : ''}${s.complianceDelta} pts)`, body: `Latest month ${latest?.name ?? '—'} scored ${latest?.score ?? '—'}% against the ${s.complianceTarget}% target${previous ? `, compared with ${previous.score}% in ${previous.name}` : ''}.`, tone: s.compliance >= s.complianceTarget ? 'success' : 'warning' },
-      { title: `${s.openObservations} open observation${s.openObservations === 1 ? '' : 's'} in the register`, body: `${s.openObservationsOverdue} past due. ${s.inspectionsTotal ? `${s.inspectionsCompleted} of ${s.inspectionsTotal} inspections complete (${s.inspectionRate}%).` : 'No inspections recorded yet.'}`, tone: s.openObservationsOverdue > 0 ? 'critical' : 'info' },
-      { title: s.daysSinceLti == null ? 'Days without a lost-time injury not recorded' : `${s.daysSinceLti} days without a lost-time injury`, body: s.incidents ? `${s.nearMiss} near miss${s.nearMiss === 1 ? '' : 'es'} reported (${nearMissRatio}% of all incidents). Reporting near misses shows a healthy safety culture.` : 'No incidents or near misses in the register yet. Reporting near misses shows a healthy safety culture.', tone: s.daysSinceLti == null ? 'info' : 'success' },
-    ],
-    workforce: [
-      { title: `${s.workforceInside} of ${s.totalWorkforce} workers inside site`, body: `Peak attendance in the trend window was ${peakManpower.count} on ${peakManpower.name}.`, tone: 'info' },
-      { title: `${s.pendingVisitors} visitor pass${s.pendingVisitors === 1 ? '' : 'es'} awaiting decision`, body: 'Pending visitor approvals slow down gate processing and should be cleared before the next shift.', tone: s.pendingVisitors > 2 ? 'warning' : 'info' },
-      d.contractorPerformance.length
-        ? { title: `Contractor compliance averaging ${avgContractor}%`, body: `${d.contractorPerformance.length} contractor${d.contractorPerformance.length === 1 ? '' : 's'} registered for this project.`, tone: avgContractor >= 90 ? 'success' : 'warning' }
-        : { title: 'No contractors registered yet', body: 'Add contractors in the Contractors register to see their compliance here.', tone: 'info' },
-    ],
-    permits: [
-      { title: `${s.activePermits} active permit${s.activePermits === 1 ? '' : 's'}`, body: `${s.pendingPermitApprovals} pending approval and ${s.expiringPermits} expiring soon. Expiring permits need extension or close-out before work continues.`, tone: s.expiringPermits > 0 ? 'warning' : 'success' },
-      { title: 'Permit-to-work pipeline', body: d.permitActivity.map((item) => `${item.name}: ${item.count}`).join(', ') || 'No permits in scope yet.', tone: 'info' },
-      { title: 'High-risk work control', body: 'Permits marked Critical or High risk should be verified on site by the area authority before each shift.', tone: 'info' },
-    ],
-    actions: [
-      { title: `${s.openNcr} open NCR${s.openNcr === 1 ? '' : 's'}`, body: ncrTotal ? `${s.pendingNcr} in progress and ${s.closedNcr} closed. Closure rate ${Math.round((s.closedNcr / ncrTotal) * 100)}%.` : 'No NCRs recorded in the register yet.', tone: s.openNcr > 1 ? 'warning' : ncrTotal ? 'success' : 'info' },
-      { title: 'Corrective action ageing', body: 'Open NCRs should be assigned an owner and target date; overdue actions escalate to the project manager.', tone: s.pendingNcr > 0 ? 'warning' : 'info' },
-      s.inspectionsTotal
-        ? { title: `Inspection completion at ${s.inspectionRate}%`, body: `${s.inspectionsTotal - s.inspectionsCompleted} inspection${s.inspectionsTotal - s.inspectionsCompleted === 1 ? '' : 's'} still open.`, tone: s.inspectionRate >= 80 ? 'success' : 'warning' }
-        : { title: 'No inspections recorded yet', body: 'Completion is shown once inspections are added to the register.', tone: 'info' },
-    ],
+  // The charts of each group, only those with something to draw.
+  const charts: Record<View, ReactElement[]> = {
+    safety: present([
+      report && reportHas.score(report)
+        ? <ScoreCard key="score" report={report} height={260} />
+        : recordsHas.compliance(d) && <ComplianceTrendCard key="compliance" data={d.safetyTrend} target={s.complianceTarget} height={280} />,
+      recordsHas.incidents(d) && <IncidentCard key="incidents" stats={s} trend={d.safetyTrend} />,
+    ]),
+    workforce: present([
+      report && reportHas.manpower(report)
+        ? <ManpowerCard key="manpower" report={report} height={250} />
+        : recordsHas.attendance(d) && <AttendanceCard key="attendance" data={d.manpower} height={250} />,
+      recordsHas.onSite(d) && <OnSiteCard key="on-site" stats={s} />,
+      recordsHas.projects(d) && <ProjectProgressCard key="projects" projects={d.projects} />,
+    ]),
+    permits: present([
+      recordsHas.permits(d) && <PermitStepsCard key="permits" data={d.permitActivity} />,
+      recordsHas.risk(d) && <RiskCard key="risk" data={d.riskDistribution} />,
+    ]),
+    actions: present([
+      recordsHas.contractors(d) && <ContractorCard key="contractors" data={d.contractorPerformance} />,
+      recordsHas.ncr(d) && <NcrCard key="ncr" data={d.correctiveActions} />,
+    ]),
+  }
+
+  // What the data says that the charts on screen do not already show. An entry with no data behind it is not written.
+  const reportObs = report?.data.observations?.month
+  const reportAge = report ? openObservationAge(report.data) : null
+  const contractors = d.contractorPerformance
+  const avgContractor = contractors.length ? Math.round(contractors.reduce((sum, item) => sum + item.compliance, 0) / contractors.length) : 0
+  const insights: Record<View, Insight[]> = {
+    safety: present<Insight>([
+      reportObs && reportObs.total > 0
+        ? {
+          title: `${formatCount(reportObs.closed)} of ${plural(reportObs.total, 'observation')} closed in ${longMonth(report?.month ?? '')} (${closedPercent(reportObs.closed, reportObs.total)}%)`,
+          body: reportObs.open > 0 ? `${formatCount(reportObs.open)} still open${reportAge ? (reportAge.older > 0 ? `, ${formatCount(reportAge.older)} for 7 days or more` : ', all under 7 days old') : ''}.` : undefined,
+          tone: reportAge && reportAge.older > 0 ? 'warning' : 'success',
+        }
+        : s.openObservations > 0 && {
+          title: `${plural(s.openObservations, 'open observation')} in the register`,
+          body: s.openObservationsOverdue > 0 ? `${formatCount(s.openObservationsOverdue)} past due.` : undefined,
+          tone: s.openObservationsOverdue > 0 ? 'critical' : 'info',
+        },
+      s.inspectionsTotal > 0 && {
+        title: `${formatCount(s.inspectionsCompleted)} of ${plural(s.inspectionsTotal, 'inspection')} complete (${s.inspectionRate}%)`,
+        tone: s.inspectionRate >= 80 ? 'success' : 'warning',
+      },
+    ]),
+    workforce: present<Insight>([
+      s.pendingVisitors > 0 && { title: `${plural(s.pendingVisitors, 'visitor pass', 'visitor passes')} waiting for a decision`, tone: 'warning' },
+    ]),
+    permits: present<Insight>([
+      s.expiringPermits > 0 && { title: `${plural(s.expiringPermits, 'permit')} ${s.expiringPermits === 1 ? 'expires' : 'expire'} soon`, body: 'Extend or close them out before work continues.', tone: 'warning' },
+      s.pendingPermitApprovals > 0 && { title: `${plural(s.pendingPermitApprovals, 'permit')} ${s.pendingPermitApprovals === 1 ? 'is' : 'are'} waiting for approval`, tone: 'info' },
+    ]),
+    actions: present<Insight>([
+      contractors.length > 1 && { title: `Contractor compliance averages ${avgContractor}% across ${plural(contractors.length, 'contractor')}`, tone: avgContractor >= 90 ? 'success' : 'warning' },
+    ]),
   }
 
   const exportRows = [
@@ -93,182 +127,76 @@ export function AnalyticsPage() {
     ...d.permitActivity.map((item) => ({ Section: 'Permit activity', Label: item.name, Value: item.count, Extra: 'Permits' })),
     ...d.contractorPerformance.map((item) => ({ Section: 'Contractor performance', Label: item.name, Value: item.compliance, Extra: `${item.workers} workers, ${item.status}` })),
   ]
-
-  const doExport = (kind: 'csv' | 'excel') => {
+  const doExport = (kind: ExportKind) => {
     const stamp = todayISO()
-    if (kind === 'csv') exportCsv(`sentrava-analytics-${stamp}.csv`, exportRows)
-    else exportExcel(`sentrava-analytics-${stamp}.xls`, `SENTRAVA, Analytics, ${scopeLabel}`, exportRows)
-    toast.success(`${kind === 'csv' ? 'CSV' : 'Excel'} export downloaded`, `${exportRows.length} data points for ${scopeLabel}.`)
+    if (kind === 'csv') exportCsv(`santra-analytics-${stamp}.csv`, exportRows)
+    else exportExcel(`santra-analytics-${stamp}.xls`, `SANTRA, Analytics, ${scopeLabel}`, exportRows)
+    toast.success(`${kind === 'csv' ? 'CSV' : 'Excel'} file downloaded`)
   }
 
+  const shown = charts[view]
+  const notes = insights[view]
+
   return (
-    <div className="space-y-5">
-      <PageHeader
-        title="Analytics"
-        description={report ? `Safety, workforce, permit and corrective-action performance for ${scopeLabel}. The monthly report's figures come first; the charts below read the live registers.` : `Safety, workforce, permit and corrective-action performance for ${scopeLabel}. Every chart reads live project records.`}
-        actions={
-          <>
-            <Button variant="secondary" size="sm" icon={<Download size={13} />} onClick={() => doExport('csv')}>CSV</Button>
-            <Button variant="secondary" size="sm" icon={<FileBarChart size={13} />} onClick={() => doExport('excel')}>Excel</Button>
-            <Button variant="primary" size="sm" icon={<ArrowUpRight size={13} />} onClick={() => navigate('reports')}>Open reports</Button>
-          </>
-        }
+    <div className="space-y-6">
+      <PageHeader title="Analytics" actions={<ExportMenu onExport={doExport} disabled={exportRows.length === 0} />} />
+
+      <div className="space-y-3">
+        <div role="group" aria-label="Choose a group of charts">
+          <SegmentedControl
+            value={view}
+            onChange={setView}
+            options={views}
+            className={filterBarClass(views.length)}
+          />
+        </div>
+
+        {shown.length === 0 ? (
+          <p className="text-ui text-ink-2">{views.find((item) => item.value === view)?.empty}</p>
+        ) : (
+          // An odd number of charts: the first one takes the full width, the rest pair up.
+          <div className={cn('grid grid-cols-1 gap-5 xl:grid-cols-2 [&>*]:min-w-0', shown.length % 2 === 1 && 'xl:[&>*:first-child]:col-span-2')}>{shown}</div>
+        )}
+      </div>
+
+      {notes.length > 0 && (
+        <Panel title="What the data is telling you" flush>
+          <ul className="divide-y divide-line-soft">
+            {notes.map((item) => (
+              <li key={item.title} className="flex items-start gap-3 px-4 py-3 sm:px-5">
+                <SignMark tone={item.tone} size={11} className="mt-[0.3125rem]" />
+                <div className="min-w-0">
+                  <p className="text-ui font-semibold leading-snug text-ink">{item.title}</p>
+                  {item.body && <p className="mt-0.5 text-label leading-snug text-ink-2">{item.body}</p>}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </Panel>
+      )}
+    </div>
+  )
+}
+
+/** Workers inside the site against those registered: a two-part ring with both counts beside it. */
+function OnSiteCard({ stats }: { stats: DashboardData['stats'] }) {
+  const inside = stats.workforceInside
+  const outside = Math.max(0, stats.totalWorkforce - inside)
+  const share = stats.totalWorkforce ? Math.round((inside / stats.totalWorkforce) * 100) : 0
+  return (
+    <ReportCard
+      title="Workers inside the site now"
+      table={{ columns: ['Workers', 'Count', 'Share'], numeric: [1, 2], rows: [['Inside the site', formatCount(inside), `${share}%`], ['Not on site', formatCount(outside), `${100 - share}%`], ['Registered', formatCount(stats.totalWorkforce), '100%']] }}
+      bodyClassName="flex flex-col justify-center pt-4"
+    >
+      <PartRing
+        parts={[{ name: 'Inside the site', value: inside, color: seriesColor }, { name: 'Not on site', value: outside, color: earlierColor }]}
+        unit={stats.totalWorkforce === 1 ? 'worker' : 'workers'}
+        centerValue={`${share}%`}
+        centerLabel="on site"
+        size={156}
+        label={`${formatCount(inside)} of ${plural(stats.totalWorkforce, 'registered worker')} inside the site, ${share}%.`}
       />
-
-      {report && <ReportSummary report={report} onOpen={() => navigate('monthly-report')} />}
-
-      {report && <h2 className="font-display text-title font-semibold text-ink">From the live registers today</h2>}
-      <div className="flex flex-wrap items-center gap-2">
-        {!report && <StatPill label="Compliance" value={`${s.compliance}%`} tone={s.compliance >= s.complianceTarget ? 'success' : 'warning'} />}
-        <StatPill label="Workforce inside" value={`${s.workforceInside}/${s.totalWorkforce}`} tone="info" />
-        <StatPill label="Active permits" value={s.activePermits} tone="success" />
-        <StatPill label="Open NCRs" value={s.openNcr} tone={s.openNcr > 0 ? 'warning' : 'success'} />
-        <StatPill label="Inspections done" value={inspectionRate} tone="neutral" />
-        <span className="ml-auto text-meta text-ink-3">Updated {formatDateTime(d.generatedAt)}</span>
-      </div>
-
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <SegmentedControl
-          value={view}
-          onChange={setView}
-          className="max-w-full flex-wrap"
-          options={[
-            { value: 'safety', label: 'Safety performance', icon: <ShieldCheck size={13} /> },
-            { value: 'workforce', label: 'Workforce', icon: <Users size={13} /> },
-            { value: 'permits', label: 'Permits and risk', icon: <ClipboardCheck size={13} /> },
-            { value: 'actions', label: 'Actions & contractors', icon: <BarChart3 size={13} /> },
-          ]}
-        />
-        <Button variant="ghost" size="sm" icon={<TrendingUp size={13} />} onClick={() => openAI(`Analyse ${view === 'safety' ? 'safety performance' : view === 'workforce' ? 'workforce attendance' : view === 'permits' ? 'permit status and risk' : 'NCR and corrective action'} trends for this project`)}>Ask Biggie to interpret</Button>
-      </div>
-
-      {view === 'safety' && (
-        <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-          {report && reportHas.score(report) ? <ScoreCard report={report} className="xl:col-span-2" /> : (
-            <ChartCard title="Safety score trend" subtitle="Monthly compliance score against the 95% target" className="xl:col-span-2" bodyClassName="pt-3">
-              <SafetyTrendChart data={d.safetyTrend} height={300} />
-            </ChartCard>
-          )}
-          <RiskCard data={d.riskDistribution} height={236} />
-          <ChartCard title="Incident composition" subtitle="Near miss, lost-time and other incidents" bodyClassName="pt-3"><IncidentCompositionChart stats={s} /></ChartCard>
-          <div className="surface p-5 xl:col-span-2">
-            <h2 className="mb-3 font-display text-title font-semibold text-ink">What the data is telling you</h2>
-            <div className="grid gap-3 md:grid-cols-3">
-              {insights.safety.map((item) => <InsightCard key={item.title} {...item} />)}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {view === 'workforce' && (
-        <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-          <ChartCard title="Manpower attendance" subtitle="Daily workforce presence (last 7 working days)" bodyClassName="pt-3"><ManpowerChart data={d.manpower} height={270} /></ChartCard>
-          <ChartCard title="Workforce on site" subtitle="Share of registered workforce currently on site" bodyClassName="px-4 pt-3">
-            {s.totalWorkforce === 0 ? <ChartEmpty message="No workers registered in this scope" height={240} /> : (
-              <div className="flex h-[270px] flex-col justify-center gap-4">
-                <div className="flex items-end justify-between"><div><div className="text-label font-bold text-ink-2">Inside site</div><div className="font-display text-d3 font-semibold text-ink">{s.workforceInside}</div></div><div className="text-right"><div className="text-label font-bold text-ink-2">Registered</div><div className="font-display text-d3 font-semibold text-ink-3">{s.totalWorkforce}</div></div></div>
-                <div className="flex h-4 overflow-hidden rounded-sm bg-surface-3"><div className="h-full rounded-sm" style={{ width: `${Math.round((s.workforceInside / s.totalWorkforce) * 100)}%`, background: 'var(--chart-gold)' }} /></div>
-                <ChartLegend items={[{ label: `Inside site (${s.workforceInside})`, color: 'var(--chart-gold)', shape: 'bar' }, { label: `Not on site (${Math.max(0, s.totalWorkforce - s.workforceInside)})`, color: 'var(--surface-3)', shape: 'bar' }]} />
-                <p className="text-label leading-relaxed text-ink-2">Percentages are calculated from worker gate status in the active scope. Gate moves update this chart immediately.</p>
-              </div>
-            )}
-          </ChartCard>
-          <ChartCard title="Project delivery progress" subtitle="Progress reported on each project" className="xl:col-span-2"><ProjectProgressChart projects={d.projects} /></ChartCard>
-          <div className="surface p-5 xl:col-span-2">
-            <h2 className="mb-3 font-display text-title font-semibold text-ink">Workforce insights</h2>
-            <div className="grid gap-3 md:grid-cols-3">{insights.workforce.map((item) => <InsightCard key={item.title} {...item} />)}</div>
-          </div>
-        </div>
-      )}
-
-      {view === 'permits' && (
-        <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-          <ChartCard title="Permit activity" subtitle="Permit to Work pipeline by status" bodyClassName="pt-3"><PermitActivityChart data={d.permitActivity} /></ChartCard>
-          <ChartCard title="Corrective actions" subtitle="Non-conformance reports closed and still open" bodyClassName="pt-3"><CorrectiveActionsChart data={d.correctiveActions} /></ChartCard>
-          <RiskCard data={d.riskDistribution} height={236} className="xl:col-span-2" />
-          <div className="surface p-5 xl:col-span-2">
-            <h2 className="mb-3 font-display text-title font-semibold text-ink">Permit and risk insights</h2>
-            <div className="grid gap-3 md:grid-cols-3">{insights.permits.map((item) => <InsightCard key={item.title} {...item} />)}</div>
-          </div>
-        </div>
-      )}
-
-      {view === 'actions' && (
-        <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-          <ChartCard title="Contractor performance" subtitle="Compliance score and workers on roll" bodyClassName="pt-3"><ContractorPerformanceList data={d.contractorPerformance} /></ChartCard>
-          <ChartCard title="Corrective actions" subtitle="Non-conformance reports closed and still open" bodyClassName="pt-3"><CorrectiveActionsChart data={d.correctiveActions} /></ChartCard>
-          <ChartCard title="Project delivery progress" subtitle="Progress reported on each project" className="xl:col-span-2"><ProjectProgressChart projects={d.projects} /></ChartCard>
-          <div className="surface p-5 xl:col-span-2">
-            <h2 className="mb-3 font-display text-title font-semibold text-ink">Corrective action insights</h2>
-            <div className="grid gap-3 md:grid-cols-3">{insights.actions.map((item) => <InsightCard key={item.title} {...item} />)}</div>
-          </div>
-        </div>
-      )}
-    </div>
-  )
-}
-
-/** Risk split of the live records, held back while there are too few records for it to mean anything. */
-function RiskCard({ data, height, className }: { data: DashboardData['riskDistribution']; height: number; className?: string }) {
-  const total = data.reduce((sum, item) => sum + item.value, 0)
-  return (
-    <ChartCard title="Risk distribution" subtitle={total ? `Records by priority, based on ${total} record${total === 1 ? '' : 's'}` : 'Records by priority'} className={className} bodyClassName="pt-3">
-      {total < MIN_RISK_SAMPLE ? (
-        <div className="grid place-items-center px-6 text-center" style={{ height }}>
-          <div>
-            <div className="mx-auto mb-3 grid size-11 place-items-center text-ink-3"><PieChart size={24} /></div>
-            <div className="font-display text-body font-semibold text-ink">{total ? `Only ${total} record${total === 1 ? '' : 's'} so far` : 'No records yet'}</div>
-            <p className="mx-auto mt-1 max-w-xs text-label leading-relaxed text-ink-2">The risk split appears once there are at least {MIN_RISK_SAMPLE} records, so a handful of entries doesn't look like a trend.</p>
-          </div>
-        </div>
-      ) : <RiskDistributionChart data={data} />}
-    </ChartCard>
-  )
-}
-
-/** The monthly report's headline figures, kept apart from the live-register charts. */
-function ReportSummary({ report, onOpen }: { report: MonthlyReport; onOpen: () => void }) {
-  const data = report.data
-  const obs = data.observations?.month
-  const stats = data.statistics ?? {}
-  const score = latestScore(data)
-  const figures = [
-    obs && { label: 'Observations raised', value: formatCount(obs.total), hint: `${closedPercent(obs.closed, obs.total)}% closed, ${formatCount(obs.open)} open` },
-    score && { label: 'Site safety score', value: String(score.score), hint: `${score.band ? `${score.band}, ` : ''}${longMonth(score.month)}` },
-    stats.safeManHours && { label: 'Safe man-hours', value: formatCount(stats.safeManHours.month), hint: `${formatCount(stats.safeManHours.cumulative)} since start` },
-    stats.firstAid && { label: 'First-aid cases', value: formatCount(stats.firstAid.month), hint: stats.nearHits ? `${formatCount(stats.nearHits.month)} near hits` : 'This month' },
-  ].filter(Boolean) as Array<{ label: string; value: string; hint: string }>
-  return (
-    <section className="surface overflow-hidden" aria-label={`From the ${longMonth(report.month)} monthly report`}>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line-soft px-4 py-3 sm:px-5">
-        <FileBarChart size={18} className="shrink-0 text-ink-3" />
-        <div className="min-w-0 flex-1 basis-[230px]">
-          <h2 className="font-display text-lead font-semibold text-ink">From the {longMonth(report.month)} monthly report</h2>
-          <p className="mt-0.5 text-meta leading-snug text-ink-2">Figures for the whole month, as reported.</p>
-        </div>
-        <Button variant="secondary" size="xs" icon={<ArrowRight size={12} />} onClick={onOpen}>Open report</Button>
-      </div>
-      <dl className="grid grid-cols-2 gap-px bg-line-soft lg:grid-cols-4">
-        {figures.map((item) => (
-          <div key={item.label} className="bg-surface px-4 py-3">
-            <dt className="text-meta font-semibold text-ink-3">{item.label}</dt>
-            <dd className="mt-1 tabular font-display text-h3 font-bold leading-none text-ink">{item.value}</dd>
-            <dd className="mt-1 text-meta text-ink-2">{item.hint}</dd>
-          </div>
-        ))}
-      </dl>
-    </section>
-  )
-}
-
-function InsightCard({ title, body, tone, label }: { title: string; body: string; tone: 'success' | 'warning' | 'critical' | 'info'; label?: string }) {
-  const badges = { success: 'success', warning: 'warning', critical: 'critical', info: 'info' } as const
-  const labels = { success: 'Positive', warning: 'Watch', critical: 'Action', info: 'Context' }
-  return (
-    <div className={"rounded-lg border border-line-soft bg-surface-2 p-3.5"}>
-      <Badge tone={badges[tone]} className="mb-2">{label ?? labels[tone]}</Badge>
-      <div className="text-ui font-bold leading-snug text-ink">{title}</div>
-      <p className="mt-1.5 text-label leading-relaxed text-ink-2">{body}</p>
-    </div>
+    </ReportCard>
   )
 }

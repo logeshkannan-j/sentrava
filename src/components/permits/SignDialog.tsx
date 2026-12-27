@@ -1,33 +1,24 @@
-import { CheckCircle2, Fingerprint, Keyboard, PenLine, ShieldCheck } from 'lucide-react'
 import { useId, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useApp } from '../../lib/app-context'
 import { signPermit } from '../../lib/permit-api'
-import { formatSiteTime, isoToSiteInput, SIGN_BUTTON_LABELS, siteInputToIso } from '../../lib/permit-format'
+import { formatSiteTime, isoToSiteInput, siteInputToIso } from '../../lib/permit-format'
+import { typedSignatureImage } from '../../lib/permit-signature'
 import type { PermitPayload, SignatureSlot } from '../../lib/permit-types'
+import { cn } from '../../lib/utils'
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog'
 import { Button, SignMark } from '../ui/primitives'
 import { InlineAlert } from '../ui/states'
 import { SegmentedControl } from '../ui/tabs'
-import { typedSignatureImage } from '../../lib/permit-signature'
+import { SIGN_LABELS } from './sign-labels'
 import { SignaturePad, type SignaturePadHandle } from './SignaturePad'
 
-const TITLES: Record<SignatureSlot, string> = {
-  request: 'Sign the permit request',
-  check: 'Sign the safety check',
-  approve: 'Approve and issue the permit',
-  extension: 'Extend the permit',
-  handback: 'Hand back the permit',
-  closure: 'Close the permit',
+/** What the signature sets off, where the statement being signed does not already say it. */
+const AFTER: Partial<Record<SignatureSlot, string>> = {
+  request: 'Signing locks the work details and asks the safety officer to check the site.',
+  check: 'Signing sends the permit to the issuer for approval.',
 }
 
-const INTRO: Record<SignatureSlot, string> = {
-  request: 'You are the permit receiver. After you sign, the details are locked and the safety officer is asked to check the site.',
-  check: 'Check the site and every checklist answer before you sign. After you sign, the permit goes to the issuer for approval.',
-  approve: 'Approving allows the work to start at the place and time on the permit.',
-  extension: 'Recheck the work spot first. The permit will end at the new time you choose.',
-  handback: 'Hand back when the work is finished or stopped for the day.',
-  closure: 'Inspect the work area. Close the permit only when it is safe.',
-}
+const REASON_MIN = 8
 
 export function SignDialog({ open, onClose, permit, slot, onSigned }: {
   open: boolean
@@ -38,12 +29,13 @@ export function SignDialog({ open, onClose, permit, slot, onSigned }: {
 }) {
   const { context } = useApp()
   const padRef = useRef<SignaturePadHandle | null>(null)
-  const statementId = useId()
+  const id = useId()
   const [method, setMethod] = useState<'drawn' | 'typed'>('drawn')
   const [hasInk, setHasInk] = useState(false)
   // A typed signature starts with the signed-in person's name; the local account has no real name to offer.
   const [typedName, setTypedName] = useState(context?.authMode === 'session' ? context?.name ?? '' : '')
   const [note, setNote] = useState('')
+  const [attempted, setAttempted] = useState(false)
   const [error, setError] = useState('')
   const [details, setDetails] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
@@ -58,14 +50,21 @@ export function SignDialog({ open, onClose, permit, slot, onSigned }: {
   })
   const extensionCount = permit.signatures.filter((signature) => signature.slot === 'extension').length
 
+  const allowed = Boolean(capability?.allowed)
   const noteRequired = slot === 'extension'
-  const noteValid = !noteRequired || note.trim().length >= 8
+  const hasNote = slot === 'extension' || slot === 'handback' || slot === 'closure'
+  const noteValid = !noteRequired || note.trim().length >= REASON_MIN
   const markValid = method === 'drawn' ? hasInk : typedName.trim().length >= 2
-  const missing = capability?.missing ?? []
   const extensionValid = slot !== 'extension' || Boolean(siteInputToIso(newEnd, timeZone))
-  const canSubmit = Boolean(capability?.allowed) && markValid && noteValid && extensionValid && !busy
+  const missing = capability?.missing ?? []
+  /** What this dialog still needs before it can sign. Listed only after the button was pressed. */
+  const toFinish = [
+    ...(extensionValid ? [] : ['The new end time']),
+    ...(noteValid ? [] : [`A reason of at least ${REASON_MIN} characters`]),
+    ...(markValid ? [] : [method === 'drawn' ? 'Your signature, drawn in the box' : 'Your full name']),
+  ]
 
-  const checklistSummary = useMemo(() => {
+  const checklist = useMemo(() => {
     const items = permit.document.checklist
     const mandatory = items.filter((item) => item.mandatory)
     return {
@@ -73,10 +72,12 @@ export function SignDialog({ open, onClose, permit, slot, onSigned }: {
       mandatoryYes: mandatory.filter((item) => item.answer === 'yes').length, mandatory: mandatory.length,
     }
   }, [permit.document.checklist])
+  const checklistDone = checklist.answered === checklist.total && checklist.mandatoryYes === checklist.mandatory
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
-    if (!canSubmit) return
+    if (!allowed || busy) return
+    if (toFinish.length > 0) { setAttempted(true); return }
     setBusy(true)
     setError('')
     setDetails([])
@@ -102,98 +103,91 @@ export function SignDialog({ open, onClose, permit, slot, onSigned }: {
 
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!next && !busy) onClose() }}>
-      <DialogContent variant="wide" aria-describedby={`${statementId}-intro`}>
-        <form onSubmit={submit}>
+      <DialogContent variant="wide" {...(AFTER[slot] ? {} : { 'aria-describedby': undefined })}>
+        <form onSubmit={submit} noValidate>
           <DialogHeader>
-            <DialogTitle>{TITLES[slot]}</DialogTitle>
-            <DialogDescription id={`${statementId}-intro`}>{INTRO[slot]}</DialogDescription>
+            <DialogTitle>{SIGN_LABELS[slot]}</DialogTitle>
+            {AFTER[slot] ? <DialogDescription>{AFTER[slot]}</DialogDescription> : null}
           </DialogHeader>
-          <DialogBody className="space-y-4">
-            <div className="flex flex-wrap items-center gap-3 rounded-md bg-surface-2 px-3.5 py-2.5 text-ui">
-              <ShieldCheck size={16} className="text-ink-3" aria-hidden="true" />
-              <span className="text-ink-2">Signing as <strong className="text-ink">{context?.name ?? 'you'}</strong>{context?.roleLabel ? <>, {context.roleLabel}</> : null}</span>
-              <span className="ml-auto inline-flex items-center gap-1 font-mono text-meta text-ink-3" title="A code made from everything written on the permit. It is saved with your signature.">
-                <Fingerprint size={14} aria-hidden="true" /> {permit.fingerprint}
-              </span>
-            </div>
-
+          <DialogBody className="space-y-5">
             {slot === 'approve' && (
-              <div className="grid gap-2 sm:grid-cols-2">
-                <div className="rounded-md bg-surface-2 px-3 py-2 text-ui"><span className="text-ink-3">Checklist answered</span><div className="font-semibold text-ink">{checklistSummary.answered} of {checklistSummary.total}</div></div>
-                <div className="rounded-md bg-surface-2 px-3 py-2 text-ui"><span className="text-ink-3">Mandatory items ticked Yes</span><div className="flex items-center gap-1.5 font-semibold text-ink"><SignMark tone={checklistSummary.mandatoryYes === checklistSummary.mandatory ? 'success' : 'critical'} size={11} />{checklistSummary.mandatoryYes} of {checklistSummary.mandatory}</div></div>
-              </div>
+              <p className="flex items-center gap-2 text-ui text-ink-2">
+                <SignMark tone={checklistDone ? 'success' : 'critical'} size={11} />
+                <span className="tabular">Checklist: {checklist.answered} of {checklist.total} answered, {checklist.mandatoryYes} of {checklist.mandatory} Must items Yes</span>
+              </p>
             )}
 
             {slot === 'extension' && (
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div>
-                  <label className="label" htmlFor={`${statementId}-end`}>New end time</label>
-                  <input id={`${statementId}-end`} type="datetime-local" className="field" value={newEnd} onChange={(event) => setNewEnd(event.target.value)} required />
-                  <p className="mt-1 text-label text-ink-3">Now ends {formatSiteTime(currentEnd, timeZone)}. Up to {limits.maxExtensionHours} hours more.</p>
-                </div>
-                <div className="rounded-md bg-surface-2 px-3 py-2 text-ui text-ink-2">
-                  Extension {extensionCount + 1} of {limits.maxExtensions}. After {limits.maxExtensions} extensions, close this permit and raise a new one.
-                </div>
-              </div>
-            )}
-
-            {(slot === 'extension' || slot === 'handback' || slot === 'closure') && (
               <div>
-                <label className="label" htmlFor={`${statementId}-note`}>{slot === 'extension' ? 'Reason for the extension' : 'Note (optional)'}</label>
-                <textarea
-                  id={`${statementId}-note`} className="field min-h-[70px]" value={note} maxLength={500} onChange={(event) => setNote(event.target.value)}
-                  placeholder={slot === 'extension' ? 'e.g. Concrete pour delayed by rain' : slot === 'handback' ? 'e.g. Work finished. Scrap and tools removed.' : 'e.g. Area inspected, isolations removed.'}
-                  aria-invalid={noteRequired && note.length > 0 && !noteValid}
-                />
-                {noteRequired && <p className="mt-1 text-label text-ink-3">At least 8 characters.</p>}
+                <label className="label" htmlFor={`${id}-end`}>New end time</label>
+                <input id={`${id}-end`} type="datetime-local" className="field sm:max-w-xs" value={newEnd} onChange={(event) => setNewEnd(event.target.value)} aria-invalid={attempted && !extensionValid ? true : undefined} />
+                <p className="mt-1 text-label text-ink-2">
+                  Now ends {formatSiteTime(currentEnd, timeZone)}. Up to {limits.maxExtensionHours} hours more. This is extension {extensionCount + 1} of {limits.maxExtensions}.
+                </p>
               </div>
             )}
 
-            <div className="rounded-md bg-info-soft px-3.5 py-3">
-              <div className="mb-1 text-label font-semibold text-ink-2">By signing you confirm</div>
-              <p id={statementId} className="text-ui leading-relaxed text-ink">{box.statement}</p>
+            {hasNote && (
+              <div>
+                <label className="label" htmlFor={`${id}-note`}>{noteRequired ? 'Reason for the extension' : 'Note (optional)'}</label>
+                <textarea
+                  id={`${id}-note`} className="field min-h-[70px]" value={note} maxLength={500} onChange={(event) => setNote(event.target.value)}
+                  aria-invalid={noteRequired && !noteValid && (attempted || note.length > 0) ? true : undefined}
+                />
+                {noteRequired && <p className="mt-1 text-label text-ink-2">At least {REASON_MIN} characters.</p>}
+              </div>
+            )}
+
+            <div>
+              <div className="label">By signing you confirm</div>
+              <p id={`${id}-statement`} className="border-l-2 border-line-strong pl-3 text-ui leading-relaxed text-ink">{box.statement}</p>
             </div>
 
-            <div className="space-y-2.5">
+            <div className="space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="label mb-0">Your signature</span>
                 <SegmentedControl
                   value={method}
                   onChange={(value) => setMethod(value)}
-                  options={[{ value: 'drawn', label: 'Draw', icon: <PenLine size={14} /> }, { value: 'typed', label: 'Type my name', icon: <Keyboard size={14} /> }]}
+                  options={[{ value: 'drawn', label: 'Draw' }, { value: 'typed', label: 'Type my name' }]}
                 />
               </div>
               {method === 'drawn' ? (
-                <SignaturePad ref={padRef} onInkChange={setHasInk} describedBy={statementId} />
+                <SignaturePad ref={padRef} onInkChange={setHasInk} describedBy={`${id}-statement`} />
               ) : (
                 <div className="space-y-2">
-                  <label className="sr-only" htmlFor={`${statementId}-typed`}>Type your full name</label>
-                  <input id={`${statementId}-typed`} className="field" value={typedName} maxLength={80} onChange={(event) => setTypedName(event.target.value)} placeholder="Your full name" autoComplete="name" />
-                  <div className="grid h-[96px] place-items-center rounded-lg border border-line-strong bg-white px-3" aria-hidden="true">
-                    <span className="truncate text-d3 text-[#13213A]" style={{ fontFamily: '"Segoe Script", "Brush Script MT", "Lucida Handwriting", cursive', fontStyle: 'italic' }}>{typedName.trim() || 'Your name'}</span>
+                  <label className="sr-only" htmlFor={`${id}-typed`}>Your full name</label>
+                  <input id={`${id}-typed`} className="field" value={typedName} maxLength={80} onChange={(event) => setTypedName(event.target.value)} placeholder="Your full name" autoComplete="name" />
+                  {/* The paper stays white in both themes, like the printed permit. */}
+                  <div data-theme="light" className="grid h-24 place-items-center rounded-lg border border-line-strong bg-surface px-3" aria-hidden="true">
+                    <span className={cn('max-w-full truncate text-d3', typedName.trim() ? 'text-ink' : 'text-ink-3')} style={{ fontFamily: '"Segoe Script", "Brush Script MT", "Lucida Handwriting", cursive', fontStyle: 'italic' }}>{typedName.trim() || 'Your name'}</span>
                   </div>
                 </div>
               )}
+              <p className="text-label text-ink-2">Signing as {context?.name ?? 'you'}{context?.roleLabel ? `, ${context.roleLabel}` : ''}</p>
             </div>
 
-            {capability && !capability.allowed && (capability.blocked || missing.length > 0) && (
-              <InlineAlert tone="warning" title={capability.blocked ? 'You cannot sign this box yet' : 'Finish these first'}>
-                {capability.blocked ? capability.blocked : (
-                  <ul className="list-disc space-y-0.5 pl-4">{missing.map((item) => <li key={item}>{item}</li>)}</ul>
-                )}
+            {!allowed && capability?.blocked ? <InlineAlert tone="warning">{capability.blocked}</InlineAlert> : null}
+            {!allowed && !capability?.blocked && missing.length > 0 && (
+              <InlineAlert tone="warning" title="Still needed">
+                <ul className="list-disc space-y-0.5 pl-4">{missing.map((item) => <li key={item}>{item}</li>)}</ul>
+              </InlineAlert>
+            )}
+            {allowed && attempted && toFinish.length > 0 && (
+              <InlineAlert tone="warning" title="Still needed">
+                <ul className="list-disc space-y-0.5 pl-4">{toFinish.map((item) => <li key={item}>{item}</li>)}</ul>
               </InlineAlert>
             )}
             {error && (
-              <InlineAlert tone="critical" title={error}>
-                {details.length > 0 ? <ul className="list-disc space-y-0.5 pl-4">{details.map((item) => <li key={item}>{item}</li>)}</ul> : 'Nothing was signed.'}
+              <InlineAlert tone="critical" title="Not signed">
+                {error}
+                {details.length > 0 ? <ul className="mt-1 list-disc space-y-0.5 pl-4">{details.map((item) => <li key={item}>{item}</li>)}</ul> : null}
               </InlineAlert>
             )}
           </DialogBody>
           <DialogFooter>
             <Button variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
-            <Button type="submit" variant={slot === 'closure' || slot === 'approve' ? 'success' : 'primary'} loading={busy} disabled={!canSubmit} icon={<CheckCircle2 size={15} />}>
-              {SIGN_BUTTON_LABELS[slot]}
-            </Button>
+            <Button type="submit" variant="primary" loading={busy} disabled={!allowed}>{SIGN_LABELS[slot]}</Button>
           </DialogFooter>
         </form>
       </DialogContent>

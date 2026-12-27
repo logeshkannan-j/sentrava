@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Create a consistent SQLite snapshot of the SENTRAVA database and, when free cloud object storage
+ * Create a consistent SQLite snapshot of the SANTRA database and, when free cloud object storage
  * is configured in .env, upload it to the bucket under <prefix>/backups/.
  *
  * Usage: npm run backup:db -- [--local-only] [--keep 14] [--db path/to/sentrava.sqlite]

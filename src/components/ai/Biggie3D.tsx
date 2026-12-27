@@ -87,7 +87,7 @@ interface Biggie3DProps {
 }
 
 /**
- * Biggie, SENTRAVA's site safety assistant. The still picture shows at once. On a device that can afford it,
+ * Biggie, SANTRA's site safety assistant. The still picture shows at once. On a device that can afford it,
  * the live 3D robot (`biggie-scene.ts`) replaces it once the page is idle; it draws only while it moves and
  * stops when the tab is hidden, when it is off screen or covered, and when it is still. Reduced motion,
  * 4 GB of memory or less, a small phone screen, data saver or a browser without hardware 3D keep the still
@@ -196,7 +196,7 @@ export function Biggie3D({
     <div
       ref={hostRef}
       role="img"
-      aria-label={label ?? 'Biggie, SENTRAVA’s site safety assistant'}
+      aria-label={label ?? 'Biggie, SANTRA’s site safety assistant'}
       data-biggie-mode={mode}
       className={cn('relative shrink-0 select-none overflow-hidden', size === 'full' && !width && !height && 'aspect-square w-full', className)}
       style={boxStyle}

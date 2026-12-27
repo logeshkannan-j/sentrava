@@ -193,7 +193,7 @@ export function IdCardFront({ data, className, style, tone = 'dark', state, show
         <div className="flex min-w-0 items-center" style={{ gap: '1.9cqw' }}>
           <ShieldMark size={24} className="size-[6.8cqw]!" />
           <div className="leading-none">
-            <div style={{ fontFamily: DISPLAY_FONT, fontWeight: 700, letterSpacing: '0.2em', fontSize: '3.6cqw', color: BAND_INK }}>SENTRAVA</div>
+            <div style={{ fontFamily: DISPLAY_FONT, fontWeight: 700, letterSpacing: '0.2em', fontSize: '3.6cqw', color: BAND_INK }}>SANTRA</div>
             <div style={{ fontSize: '2.1cqw', fontWeight: 600, color: BAND_MUTED, marginTop: '0.8cqw' }}>Worker ID card</div>
           </div>
         </div>
@@ -299,7 +299,7 @@ export function IdCardBack({ data, className, style, tone = 'dark', state }: IdC
         </div>
       </div>
       <div className="relative flex shrink-0 items-center justify-between" style={{ padding: '1.4cqw 4.6cqw', gap: '2cqw', fontSize: '1.9cqw', fontWeight: 600, color: palette.muted, background: palette.foot, borderTop: `0.25cqw solid ${palette.line}` }}>
-        <span>© 2026 SENTRAVA, Logesh Kannan</span>
+        <span>© 2026 SANTRA, Logesh Kannan</span>
         <span>Your site, your team</span>
       </div>
       <Stamp state={cardState} tone={tone} />

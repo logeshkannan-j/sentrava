@@ -178,7 +178,7 @@ before(async () => {
   smtp = await startFakeSmtp()
   ;[plain, mail] = await Promise.all([
     startServer('no-email'),
-    startServer('with-email', { SMTP_HOST: '127.0.0.1', SMTP_PORT: String(smtp.port), SMTP_SECURE: 'false', MAIL_FROM: 'SENTRAVA Test <safety@example.com>' }),
+    startServer('with-email', { SMTP_HOST: '127.0.0.1', SMTP_PORT: String(smtp.port), SMTP_SECURE: 'false', MAIL_FROM: 'SANTRA Test <safety@example.com>' }),
   ])
 })
 
@@ -240,6 +240,7 @@ test('accounts carry a unique email and people can sign in with it, in any lette
   assert.equal(options.status, 200)
   assert.equal(options.data.email.enabled, false)
   assert.equal(options.data.password.minLength, 8)
+  assert.ok(typeof options.data.siteName === 'string' && options.data.siteName.length > 0, 'the sign-in page gets a name for the site')
 
   const set = await api(plain.baseUrl, `/api/users/${officerId}`, { method: 'PATCH', headers: bearer(admin), body: { email: '  Meera.S@Example.COM ' } })
   assert.equal(set.status, 200)
@@ -591,7 +592,7 @@ test('with email set up, access codes are emailed and activation confirms the em
   const asked = await api(mail.baseUrl, '/api/auth/password/forgot', { method: 'POST', body: { identifier: 'lakshmi' }, device: newDevice() })
   assert.equal(asked.status, 200)
   assert.equal(asked.data.emailEnabled, true)
-  const resetMail = await waitForMessage(smtp, (message) => message.to === 'lakshmi@example.com' && /Reset your SENTRAVA password|reset your password/i.test(message.text))
+  const resetMail = await waitForMessage(smtp, (message) => message.to === 'lakshmi@example.com' && /Reset your SANTRA password|reset your password/i.test(message.text))
   const resetCode = sixDigitCode(resetMail.text)
   const reset = await api(mail.baseUrl, '/api/auth/password/reset', { method: 'POST', body: { identifier: 'lakshmi@example.com', code: resetCode, password: 'Fresh2026x' }, device: newDevice() })
   assert.equal(reset.status, 200)

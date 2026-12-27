@@ -264,6 +264,9 @@ test('SENTRAVA_WORKSPACE_FILE=none keeps the sample dataset', async () => {
   const server = await startServer('workspace-none', { SENTRAVA_WORKSPACE_FILE: 'none', SENTRAVA_AUTH_REQUIRED: 'false', SENTRAVA_DEV_ROLE: 'org_admin' })
   const context = await getJson(server.baseUrl, '/api/context')
   assert.equal(context.data.projects.length, 3)
+  // Several projects: the sign-in page is named after the organization.
+  const options = await getJson(server.baseUrl, '/api/auth/options')
+  assert.equal(options.data.siteName, 'SANTRA Infra Projects')
 })
 
 test('a workspace behind sign-in is a real site: a private administrator password and no sample accounts', async () => {
@@ -279,4 +282,8 @@ test('a workspace behind sign-in is a real site: a private administrator passwor
   const demos = await getJson(server.baseUrl, '/api/auth/demo-accounts')
   assert.deepEqual(demos.data.accounts, [])
   assert.equal(demos.data.visible, false)
+  // One project: the sign-in page is named after it, before anyone has signed in.
+  const options = await getJson(server.baseUrl, '/api/auth/options')
+  assert.equal(options.status, 200)
+  assert.equal(options.data.siteName, 'Harbour Point Pier')
 })

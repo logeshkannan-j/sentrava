@@ -21,7 +21,7 @@ export function mailSettings(env = process.env) {
   const gmail = /(^|\.)gmail\.com$|googlemail\.com$/i.test(host)
   // Google shows app passwords in groups of four ("abcd efgh ijkl mnop"); the spaces are not part of it.
   const pass = gmail ? String(env.SMTP_PASS ?? '').replace(/\s+/g, '') : String(env.SMTP_PASS ?? '')
-  const from = String(env.MAIL_FROM ?? '').trim() || (user.includes('@') ? `SENTRAVA <${user}>` : '')
+  const from = String(env.MAIL_FROM ?? '').trim() || (user.includes('@') ? `SANTRA <${user}>` : '')
   const apiKey = String(env.BREVO_API_KEY ?? '').trim()
   const apiUrl = String(env.BREVO_API_URL ?? '').trim() || 'https://api.brevo.com/v3/smtp/email'
   const api = Boolean(apiKey && from)
@@ -71,7 +71,7 @@ export function createMailer({ env = process.env, outboxDir, log = (line) => con
   /** Send one message through Brevo's HTTPS API. Throws with a short reason when it is refused. */
   async function sendThroughApi(message) {
     const named = settings.from.match(/^\s*(.*?)\s*<([^>]+)>\s*$/)
-    const sender = named ? { name: named[1].replace(/^"|"$/g, '') || 'SENTRAVA', email: named[2].trim() } : { name: 'SENTRAVA', email: settings.from }
+    const sender = named ? { name: named[1].replace(/^"|"$/g, '') || 'SANTRA', email: named[2].trim() } : { name: 'SANTRA', email: settings.from }
     const response = await fetch(settings.apiUrl, {
       method: 'POST',
       headers: { 'api-key': settings.apiKey, 'content-type': 'application/json', accept: 'application/json' },
@@ -93,7 +93,7 @@ export function createMailer({ env = process.env, outboxDir, log = (line) => con
     const file = `${stamp.toISOString().replace(/[:.]/g, '-')}-${String(kind).replace(/[^a-z0-9-]/gi, '')}-${randomBytes(3).toString('hex')}.txt`
     const body = [
       `To: ${to}`,
-      `From: ${settings.from || 'SENTRAVA'}`,
+      `From: ${settings.from || 'SANTRA'}`,
       `Subject: ${subject}`,
       `Date: ${stamp.toUTCString()}`,
       `Kind: ${kind}`,
@@ -101,7 +101,7 @@ export function createMailer({ env = process.env, outboxDir, log = (line) => con
       text,
     ].join('\n')
     writeFileSync(join(outboxDir, file), body, { encoding: 'utf8', mode: 0o600 })
-    log(`SENTRAVA email ${reason}: saved "${subject}" for ${maskAddress(to)} in ${join(outboxDir, file)}`)
+    log(`SANTRA email ${reason}: saved "${subject}" for ${maskAddress(to)} in ${join(outboxDir, file)}`)
     return file
   }
 
@@ -111,7 +111,7 @@ export function createMailer({ env = process.env, outboxDir, log = (line) => con
       try {
         return { delivered: false, via: 'outbox', file: saveToOutbox(message, 'is not set up (BREVO_API_KEY or SMTP_HOST)') }
       } catch (error) {
-        log(`SENTRAVA email is not set up and the outbox could not be written: ${error.message}`)
+        log(`SANTRA email is not set up and the outbox could not be written: ${error.message}`)
         return { delivered: false, via: 'none', error: error.message }
       }
     }

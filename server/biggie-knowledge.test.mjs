@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs'
 import { PERMIT_TYPES } from './permit-catalog.mjs'
 import { registers } from './registers.mjs'
 import {
-  SOURCE_COMPANY, SOURCE_GENERAL, SOURCE_SENTRAVA, allTopics, bestTopic, checklistFor, knowledgeTopicCount, permitTypeIn, processFor,
+  SOURCE_COMPANY, SOURCE_GENERAL, SOURCE_SENTRAVA, allTopics, bestTopic, checklistFor, guidanceForModel, knowledgeOutline, knowledgeTopicCount, permitTypeIn, processFor,
   searchKnowledge, stepVerbIn, stepsForVerb, topicById,
 } from './biggie-knowledge.mjs'
 
@@ -40,7 +40,7 @@ test('company checklist lines are quoted word for word, and every figure comes f
   for (const topic of file.topics.filter((item) => item.source === SOURCE_COMPANY)) {
     for (const line of topic.before ?? []) assert.ok(material.includes(line), `${topic.id}: “${line}” is not in the company checklist`)
   }
-  // Limits and figures may only come from the company forms and SENTRAVA's registers. The two injury-rate
+  // Limits and figures may only come from the company forms and SANTRA's registers. The two injury-rate
   // formulas carry the standard 1,000,000 and 200,000 bases and a sum marked as a made-up example.
   for (const topic of file.topics) {
     const { id, keywords: _keywords, related: _related, formula, list, ...rest } = topic
@@ -122,4 +122,17 @@ test('workflows come from the workflow catalog, with hand-back shown as keeping 
   assert.ok(stepsForVerb(processFor('ncr'), 'close').length > 0)
   assert.equal(processFor('no_such_register'), null)
   assert.ok(allTopics().length === knowledgeTopicCount())
+})
+
+test('the knowledge base can be given to a model as an outline and as sourced guidance results', () => {
+  const outline = knowledgeOutline()
+  for (const topic of allTopics()) assert.ok(outline.includes(topic.title), topic.title)
+  const guidance = guidanceForModel('confined space gas limits', { kinds: ['guidance', 'checklist', 'procedure'], limit: 3 })
+  assert.equal(guidance.results[0].kind, 'guidance')
+  assert.equal(guidance.results[0].source, SOURCE_COMPANY)
+  assert.ok(guidance.results.some((hit) => hit.kind === 'checklist' && hit.title && hit.required))
+  assert.match(JSON.stringify(guidance.results), /oxygen 19\.5 % to 23\.5 %/)
+  const procedure = guidanceForModel('NCR procedure close', { kinds: ['procedure'], limit: 2 })
+  assert.ok(procedure.results.some((hit) => hit.kind === 'procedure' && hit.source === SOURCE_SENTRAVA && hit.steps.length > 0))
+  assert.deepEqual(guidanceForModel('', {}), { error: 'No guidance matches.' })
 })

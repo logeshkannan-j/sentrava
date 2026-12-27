@@ -1,18 +1,18 @@
 import { useMemo, useState, type FormEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Ban, Check, Copy, Mail, Plus, RefreshCw, Send, Ticket, UserPlus } from 'lucide-react'
+import { Ban, Check, Copy, Mail, Plus, Ticket } from 'lucide-react'
 import { createAccessCode, emailAccessCode, getAccessCodes, revokeAccessCode } from '../../lib/api'
 import type { AccessCode, AccessCodeStatus, AccessType, MailStatus, ProjectSummary } from '../../lib/types'
 import { useCopyToClipboard } from '../../lib/hooks'
 import { cn, formatDate, formatRelative } from '../../lib/utils'
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog'
-import { Badge, Button, SignMark } from '../ui/primitives'
+import { DropdownMenuItem, DropdownMenuSeparator, MoreMenu } from '../ui/menu'
+import { Badge, Button, Panel } from '../ui/primitives'
 import { Checkbox } from '../ui/controls'
 import { EmptyState, ErrorState, InlineAlert, Skeleton } from '../ui/states'
 import { SegmentedControl } from '../ui/tabs'
 import { useToast } from '../ui/toast'
 
-const labelClass = 'label'
 const MAIN_TYPES = ['staff', 'contractor', 'store', 'security']
 const EXPIRY_CHOICES = [1, 3, 7, 14, 30]
 
@@ -37,7 +37,7 @@ function projectText(ids: string[] | '*', names: Map<string, string>) {
 function accessCodeMessage(code: AccessCode, names: Map<string, string>) {
   const link = `${appAddress()}/#activate=${code.code}`
   return [
-    `Hello ${code.name}, here is your SENTRAVA access code: ${code.code}`,
+    `Hello ${code.name}, here is your SANTRA access code: ${code.code}`,
     '',
     `1. Open ${link}`,
     '2. Check the code, then pick your username and password.',
@@ -52,6 +52,17 @@ function expiryText(code: AccessCode) {
   if (code.status === 'expired') return `Ended ${formatDate(code.expiresAt)}`
   const days = Math.ceil((new Date(code.expiresAt).getTime() - Date.now()) / 86_400_000)
   return days <= 1 ? 'Ends within a day' : `Ends in ${days} days, on ${formatDate(code.expiresAt)}`
+}
+
+/** One choice in a row of either/or tiles. The chosen one is tinted and ticked: solid blue is kept for the button that saves. */
+function ChoiceTile({ name, value, checked, onChoose, className, children }: { name: string; value: string; checked: boolean; onChoose: () => void; className?: string; children: string }) {
+  return (
+    <label className={cn('flex min-h-11 cursor-pointer items-center justify-between gap-1 rounded-lg border px-3 text-ui font-semibold transition-colors has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-focus', checked ? 'border-action bg-info-soft text-ink' : 'border-line-control bg-surface text-ink-2 hover:bg-surface-2 hover:text-ink', className)}>
+      <input type="radio" name={name} value={value} checked={checked} onChange={onChoose} className="sr-only" />
+      {children}
+      {checked && <Check size={15} className="shrink-0 text-action" aria-hidden="true" />}
+    </label>
+  )
 }
 
 // ---------- Create dialog ----------
@@ -82,6 +93,8 @@ function CreateCodeDialog({ open, onClose, accessTypes, email, projects, project
   const mainTypes = MAIN_TYPES.map((id) => accessTypes.find((type) => type.id === id)).filter((type): type is AccessType => Boolean(type))
   const chosen = accessTypes.find((type) => type.id === accessType)
   const isOther = !MAIN_TYPES.includes(accessType)
+  // With one project there is nothing to choose: the code is for that project.
+  const chooseProjects = projects.length > 1
 
   const reset = () => {
     setName('')
@@ -108,8 +121,8 @@ function CreateCodeDialog({ open, onClose, accessTypes, email, projects, project
     event.preventDefault()
     setError(null)
     if (name.trim().length < 2) { setError('Enter the person’s name.'); return }
-    if (personEmail.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(personEmail.trim())) { setError('Enter a valid email address, like name@example.com, or leave it empty.'); return }
-    if (!allProjects && selectedProjects.length === 0) { setError('Choose at least one project, or all projects.'); return }
+    if (personEmail.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(personEmail.trim())) { setError('Enter a full email address, like name@example.com, or leave it empty.'); return }
+    if (!allProjects && selectedProjects.length === 0) { setError(chooseProjects ? 'Choose at least one project.' : 'Add a project before making access codes.'); return }
     setSaving(true)
     try {
       const created = await createAccessCode({
@@ -125,8 +138,8 @@ function CreateCodeDialog({ open, onClose, accessTypes, email, projects, project
     }
   }
 
-  const copyCode = async (text: string, label: string) => {
-    if (await copy(text, label)) toast.success(label === 'code' ? 'Code copied' : 'Message copied', label === 'code' ? undefined : 'Paste it into WhatsApp or a text message.')
+  const copyText = async (text: string, label: string) => {
+    if (await copy(text, label)) toast.success(label === 'code' ? 'Code copied' : 'Message copied')
     else toast.error('Could not copy', 'Select the text and copy it by hand.')
   }
 
@@ -137,118 +150,106 @@ function CreateCodeDialog({ open, onClose, accessTypes, email, projects, project
           <>
             <DialogHeader>
               <DialogTitle>Access code ready</DialogTitle>
-              <DialogDescription>Give this code to {result.code.name.replace(/\.+$/, '')}. It works once, until {formatDate(result.code.expiresAt)}.</DialogDescription>
+              <DialogDescription>For {result.code.name.replace(/\.+$/, '')}. It works once, until {formatDate(result.code.expiresAt)}.</DialogDescription>
             </DialogHeader>
             <DialogBody className="space-y-4">
-              <div className="flex flex-col items-center gap-3 rounded-lg border border-line bg-surface-2 px-4 py-5 text-center">
-                <span className="text-label font-semibold text-ink-2">Access code</span>
-                <span className="tabular font-display text-d3 font-bold text-ink" aria-label={`Access code ${result.code.code.split('').join(' ')}`}>{result.code.code}</span>
-                <span className="text-ui text-ink-2">{result.code.accessLabel}, {projectText(result.code.projectIds, projectNames)}</span>
-                <Button variant="secondary" icon={copied === 'code' ? <Check size={15} /> : <Copy size={15} />} onClick={() => { void copyCode(result.code.code, 'code') }}>{copied === 'code' ? 'Copied' : 'Copy code'}</Button>
+              <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 rounded-xl bg-surface-2 px-4 py-3.5">
+                <div className="min-w-0">
+                  <div className="tabular font-display text-h2 font-bold leading-tight text-ink" aria-label={`Access code ${result.code.code.split('').join(' ')}`}>{result.code.code}</div>
+                  <div className="mt-0.5 text-label text-ink-2">{result.code.accessLabel}{chooseProjects ? `, ${projectText(result.code.projectIds, projectNames)}` : ''}</div>
+                </div>
+                <Button variant="secondary" icon={copied === 'code' ? <Check size={15} /> : <Copy size={15} />} onClick={() => { void copyText(result.code.code, 'code') }}>{copied === 'code' ? 'Copied' : 'Copy code'}</Button>
               </div>
-              {result.emailed && <InlineAlert tone="success" title="Emailed">We sent the code and the steps to {result.code.email}.</InlineAlert>}
+              {result.emailed && <InlineAlert tone="success">Emailed to {result.code.email}.</InlineAlert>}
               {result.emailError && <InlineAlert tone="warning" title="Not emailed">{result.emailError}</InlineAlert>}
               <div>
-                <span className={labelClass}>Message to share</span>
-                <textarea readOnly value={accessCodeMessage(result.code, projectNames)} rows={7} className="field resize-none text-ui leading-relaxed" aria-label="Message to share with the person" onFocus={(event) => event.currentTarget.select()} />
-                <div className="mt-2 flex justify-end">
-                  <Button variant="outline" icon={copied === 'message' ? <Check size={15} /> : <Copy size={15} />} onClick={() => { void copyCode(accessCodeMessage(result.code, projectNames), 'message') }}>{copied === 'message' ? 'Copied' : 'Copy message'}</Button>
-                </div>
+                <label htmlFor="access-code-message" className="label">Message to send</label>
+                <textarea id="access-code-message" readOnly value={accessCodeMessage(result.code, projectNames)} rows={7} className="field resize-none text-ui leading-relaxed" onFocus={(event) => event.currentTarget.select()} />
               </div>
             </DialogBody>
-            <DialogFooter>
-              <Button variant="ghost" icon={<Plus size={15} />} onClick={reset}>Create another</Button>
-              <Button variant="primary" icon={<Check size={15} />} onClick={onClose}>Done</Button>
+            <DialogFooter className="sticky bottom-0 bg-surface">
+              <Button variant="ghost" className="mr-auto" icon={<Plus size={15} />} onClick={reset}>Create another</Button>
+              <Button variant="secondary" onClick={onClose}>Done</Button>
+              <Button variant="primary" icon={copied === 'message' ? <Check size={15} /> : <Copy size={15} />} onClick={() => { void copyText(accessCodeMessage(result.code, projectNames), 'message') }}>{copied === 'message' ? 'Copied' : 'Copy message'}</Button>
             </DialogFooter>
           </>
         ) : (
           <>
             <DialogHeader>
               <DialogTitle>New access code</DialogTitle>
-              <DialogDescription>The person uses this one-time code to create their own sign-in. They get the access you choose here.</DialogDescription>
+              <DialogDescription>A one-time code the person uses to set up their own sign-in.</DialogDescription>
             </DialogHeader>
             <form onSubmit={submit} noValidate>
-              <DialogBody className="space-y-4">
-                {error && <InlineAlert tone="critical" title="Could not create the code">{error}</InlineAlert>}
-                <div className="grid gap-3 sm:grid-cols-2">
+              <DialogBody className="space-y-5">
+                {error && <InlineAlert tone="critical">{error}</InlineAlert>}
+                <div className="grid gap-x-3 gap-y-4 sm:grid-cols-2">
                   <label className="block">
-                    <span className={labelClass}>Person’s name</span>
-                    <input value={name} onChange={(event) => setName(event.target.value)} className="field" placeholder="For example, Ravi Kumar" autoComplete="off" autoFocus />
+                    <span className="label">Name</span>
+                    <input value={name} onChange={(event) => setName(event.target.value)} className="field" autoComplete="off" autoFocus />
                   </label>
                   <label className="block">
-                    <span className={labelClass}>Email <span className="font-normal text-ink-3">(optional)</span></span>
+                    <span className="label">Email <span className="font-normal text-ink-3">(optional)</span></span>
                     <input value={personEmail} onChange={(event) => setPersonEmail(event.target.value)} type="email" className="field" placeholder="name@example.com" autoComplete="off" spellCheck={false} />
                   </label>
                 </div>
 
                 <fieldset>
-                  <legend className={labelClass}>What will they do on site?</legend>
+                  <legend className="label">Access</legend>
                   <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
                     {mainTypes.map((type) => (
-                      <label key={type.id} className={cn('flex min-h-10 cursor-pointer items-center rounded-lg border px-3 py-2.5 text-left transition-colors has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-focus', accessType === type.id ? 'border-action bg-action text-on-action' : 'border-line bg-surface text-ink hover:border-line-strong hover:bg-surface-2')}>
-                        <input type="radio" name="access-type" value={type.id} checked={accessType === type.id} onChange={() => setAccessType(type.id)} className="sr-only" />
-                        <span className="flex w-full items-center justify-between gap-1 text-ui font-semibold">{type.label}{accessType === type.id && <Check size={15} aria-hidden="true" />}</span>
-                      </label>
+                      <ChoiceTile key={type.id} name="access-type" value={type.id} checked={accessType === type.id} onChoose={() => setAccessType(type.id)}>{type.label}</ChoiceTile>
                     ))}
-                    <label className={cn('col-span-2 flex min-h-10 cursor-pointer items-center rounded-lg border px-3 py-2.5 text-left transition-colors has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-focus sm:col-span-1', isOther ? 'border-action bg-action text-on-action' : 'border-line bg-surface text-ink hover:border-line-strong hover:bg-surface-2')}>
-                      <input type="radio" name="access-type" value="other" checked={isOther} onChange={() => setAccessType(otherTypes[0]?.id ?? 'staff')} className="sr-only" />
-                      <span className="flex w-full items-center justify-between gap-1 text-ui font-semibold">Other role{isOther && <Check size={15} aria-hidden="true" />}</span>
-                    </label>
+                    {otherTypes.length > 0 && (
+                      <ChoiceTile name="access-type" value="other" checked={isOther} onChoose={() => setAccessType(otherTypes[0].id)} className="col-span-2 sm:col-span-1">Other</ChoiceTile>
+                    )}
                   </div>
                   {isOther && (
-                    <select value={accessType} onChange={(event) => setAccessType(event.target.value)} className="field mt-2" aria-label="Choose the role">
+                    <select value={accessType} onChange={(event) => setAccessType(event.target.value)} className="field mt-2" aria-label="Role">
                       {otherTypes.map((type) => <option key={type.id} value={type.id}>{type.label}</option>)}
                     </select>
                   )}
-                  {chosen && <p className="mt-2 text-label leading-relaxed text-ink-2"><span className="font-semibold text-ink">{chosen.label}:</span> {chosen.description}</p>}
+                  {/* What the chosen access opens: it changes with the choice. */}
+                  {chosen && <p className="mt-2 text-label leading-snug text-ink-2">{chosen.description}</p>}
                 </fieldset>
 
-                <fieldset>
-                  <legend className={labelClass}>Projects they can see</legend>
-                  {projects.length > 1 && (
-                    <label className="flex min-h-10 cursor-pointer items-center gap-2.5 rounded-lg border border-line bg-surface-2 px-3 py-2 text-ui font-semibold text-ink">
+                {chooseProjects && (
+                  <fieldset>
+                    <legend className="label">Projects</legend>
+                    <label className="flex min-h-10 cursor-pointer items-center gap-2.5 text-ui text-ink">
                       <Checkbox checked={allProjects} onCheckedChange={(value) => setAllProjects(value === true)} />
-                      <span className="flex-1">All projects <span className="font-normal text-ink-3">(including any added later)</span></span>
+                      All projects, and any added later
                     </label>
-                  )}
-                  {!allProjects && (
-                    <div className={cn('grid gap-2 sm:grid-cols-2', projects.length > 1 && 'mt-2')}>
-                      {projects.map((project) => {
-                        const checked = selectedProjects.includes(project.id)
-                        return (
-                          <label key={project.id} className={cn('flex min-h-10 cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-2 text-ui transition-colors', checked ? 'border-action bg-info-soft text-ink' : 'border-line bg-surface text-ink-2 hover:border-line-strong')}>
-                            <Checkbox checked={checked} onCheckedChange={() => toggleProject(project.id)} />
-                            <span className="min-w-0 flex-1 truncate font-semibold">{project.name}</span>
+                    {!allProjects && (
+                      <div className="grid gap-x-4 sm:grid-cols-2">
+                        {projects.map((project) => (
+                          <label key={project.id} className="flex min-h-10 min-w-0 cursor-pointer items-center gap-2.5 text-ui text-ink">
+                            <Checkbox checked={selectedProjects.includes(project.id)} onCheckedChange={() => toggleProject(project.id)} />
+                            <span className="min-w-0 truncate">{project.name}</span>
                           </label>
-                        )
-                      })}
-                    </div>
-                  )}
-                </fieldset>
+                        ))}
+                      </div>
+                    )}
+                  </fieldset>
+                )}
 
-                <div className="grid gap-3 sm:grid-cols-2">
+                <div className="grid items-end gap-x-3 gap-y-4 sm:grid-cols-2">
                   <label className="block">
-                    <span className={labelClass}>Code works for</span>
+                    <span className="label">Works for</span>
                     <select value={days} onChange={(event) => setDays(Number(event.target.value))} className="field">
-                      {EXPIRY_CHOICES.map((value) => <option key={value} value={value}>{value === 1 ? '1 day' : `${value} days`}{value === 7 ? ' (usual)' : ''}</option>)}
+                      {EXPIRY_CHOICES.map((value) => <option key={value} value={value}>{value === 1 ? '1 day' : `${value} days`}</option>)}
                     </select>
                   </label>
-                  <div>
-                    <span className={labelClass}>Send by email</span>
-                    {emailReady ? (
-                      <label className={cn('flex min-h-10 cursor-pointer items-center gap-2.5 rounded-lg border border-line bg-surface-2 px-3 text-ui font-semibold', personEmail.trim() ? 'text-ink' : 'cursor-not-allowed text-ink-3')}>
-                        <Checkbox checked={sendEmail && Boolean(personEmail.trim())} disabled={!personEmail.trim()} onCheckedChange={(value) => setSendEmail(value === true)} />
-                        {personEmail.trim() ? 'Email the code to this person' : 'Add an email above first'}
-                      </label>
-                    ) : (
-                      <p className="flex min-h-10 items-center rounded-lg border border-dashed border-line-strong px-3 py-2 text-label leading-snug text-ink-2">Email is not set up. You can copy the code and share it by phone or WhatsApp.</p>
-                    )}
-                  </div>
+                  {emailReady && (
+                    <label className={cn('flex min-h-11 items-center gap-2.5 text-ui', personEmail.trim() ? 'cursor-pointer text-ink' : 'text-ink-3')}>
+                      <Checkbox checked={sendEmail && Boolean(personEmail.trim())} disabled={!personEmail.trim()} onCheckedChange={(value) => setSendEmail(value === true)} />
+                      Email the code to them
+                    </label>
+                  )}
                 </div>
               </DialogBody>
-              <DialogFooter>
+              <DialogFooter className="sticky bottom-0 bg-surface">
                 <Button variant="ghost" onClick={onClose} disabled={saving}>Cancel</Button>
-                <Button type="submit" variant="primary" loading={saving} icon={<Ticket size={15} />}>Create code</Button>
+                <Button type="submit" variant="primary" loading={saving}>Create code</Button>
               </DialogFooter>
             </form>
           </>
@@ -260,20 +261,27 @@ function CreateCodeDialog({ open, onClose, accessTypes, email, projects, project
 
 // ---------- Panel ----------
 
-export function AccessCodesPanel({ projects }: { projects: ProjectSummary[] }) {
+/**
+ * The access codes list. The page owns the "New access code" button (in its header), so the create dialog is
+ * controlled from outside: `creating` opens it, `onCreatingChange` reports when it closes or should open.
+ */
+export function AccessCodesPanel({ projects, creating, onCreatingChange }: { projects: ProjectSummary[]; creating: boolean; onCreatingChange: (open: boolean) => void }) {
   const queryClient = useQueryClient()
   const toast = useToast()
   const [copied, copy] = useCopyToClipboard()
   const [filter, setFilter] = useState<'waiting' | 'all'>('waiting')
-  const [creating, setCreating] = useState(false)
+  const setCreating = onCreatingChange
   const [busyId, setBusyId] = useState<string | null>(null)
   const [revoking, setRevoking] = useState<AccessCode | null>(null)
   const codesQuery = useQuery({ queryKey: ['access-codes'], queryFn: ({ signal }) => getAccessCodes(signal), staleTime: 15_000 })
   const codes = useMemo(() => codesQuery.data?.codes ?? [], [codesQuery.data])
   const email = codesQuery.data?.email
   const projectNames = useMemo(() => new Map(projects.map((project) => [project.id, project.name])), [projects])
+  const multiProject = projects.length > 1
   const waiting = codes.filter((code) => code.status === 'waiting')
-  const shown = filter === 'waiting' ? waiting : codes
+  // The choice is worth showing only when its two answers differ: some codes waiting, some finished.
+  const canChoose = waiting.length > 0 && waiting.length < codes.length
+  const shown = canChoose && filter === 'waiting' ? waiting : codes
 
   const refresh = () => { void queryClient.invalidateQueries({ queryKey: ['access-codes'] }) }
 
@@ -307,36 +315,19 @@ export function AccessCodesPanel({ projects }: { projects: ProjectSummary[] }) {
   }
 
   const copyText = async (text: string, label: string, what: string) => {
-    if (await copy(text, label)) toast.success(what === 'code' ? 'Code copied' : 'Message copied', what === 'code' ? undefined : 'Paste it into WhatsApp or a text message.')
+    if (await copy(text, label)) toast.success(what === 'code' ? 'Code copied' : 'Message copied')
     else toast.error('Could not copy', 'Select the text and copy it by hand.')
   }
 
-  return (
-    <section className="surface overflow-hidden" aria-labelledby="access-codes-title">
-      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line-soft px-4 py-4 sm:px-5">
-        <div className="min-w-0 max-w-[70ch]">
-          <h2 id="access-codes-title" className="font-display text-title font-semibold text-ink">Access codes</h2>
-          <p className="mt-1 text-ui leading-relaxed text-ink-2">Give each new person a one-time code. On the sign-in page they tap <span className="font-semibold text-ink">“First time here? Activate your account”</span>, enter the code and choose their own username and password.</p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Button variant="secondary" icon={<RefreshCw size={15} className={codesQuery.isFetching ? 'animate-spin' : ''} />} onClick={() => { void codesQuery.refetch() }}>Refresh</Button>
-          <Button variant="primary" icon={<UserPlus size={15} />} onClick={() => setCreating(true)}>New access code</Button>
-        </div>
-      </div>
+  const blank = !codesQuery.isLoading && !codesQuery.isError && codes.length === 0
 
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line-soft bg-surface-2 px-4 py-2.5 sm:px-5">
-        <SegmentedControl
-          value={filter}
-          onChange={setFilter}
-          options={[{ value: 'waiting', label: `Waiting (${waiting.length})` }, { value: 'all', label: `All (${codes.length})` }]}
-        />
-        {email && (
-          <span className="inline-flex items-center gap-1.5 text-label font-semibold text-ink">
-            <SignMark tone={email.enabled ? 'success' : 'warning'} size={11} />
-            {email.enabled ? `Email is set up${email.provider ? ` (${email.provider})` : ''}` : 'Email not set up: share codes by phone or WhatsApp'}
-          </span>
-        )}
-      </div>
+  return (
+    <Panel flush className="@container" aria-label="Access codes">
+      {canChoose && (
+        <div className="border-b border-line-soft px-4 py-3 sm:px-5">
+          <SegmentedControl value={filter} onChange={setFilter} options={[{ value: 'waiting', label: 'Waiting' }, { value: 'all', label: 'All' }]} />
+        </div>
+      )}
 
       {codesQuery.isError && <div className="p-4"><ErrorState message={(codesQuery.error as Error).message} onRetry={() => { void codesQuery.refetch() }} compact /></div>}
       {codesQuery.isLoading && (
@@ -347,52 +338,54 @@ export function AccessCodesPanel({ projects }: { projects: ProjectSummary[] }) {
         </div>
       )}
 
-      {!codesQuery.isLoading && !codesQuery.isError && (shown.length === 0 ? (
+      {blank && (
         <EmptyState
-          icon={<Ticket size={21} />}
-          title={codes.length === 0 ? 'No access codes yet' : 'No codes waiting'}
-          description={codes.length === 0 ? 'Create a code for each new staff member, contractor, store or security person.' : 'Every code has been used, has ended or was cancelled. Choose “All” to see them.'}
+          icon={<Ticket size={22} strokeWidth={1.7} />}
+          title="No access codes yet"
+          description="Give a new person a code and they set up their own sign-in."
           action={<Button variant="secondary" icon={<Plus size={15} />} onClick={() => setCreating(true)}>New access code</Button>}
         />
-      ) : (
+      )}
+
+      {shown.length > 0 && (
         <ul className="divide-y divide-line-soft">
           {shown.map((code) => {
             const view = STATUS_VIEW[code.status]
             const live = code.status === 'waiting'
             return (
-              <li key={code.id} className="grid gap-3 px-4 py-3.5 sm:px-5 md:grid-cols-[minmax(0,170px)_minmax(0,1fr)_auto] md:items-center">
-                <div className="flex items-center gap-2">
-                  <span className={cn('tabular font-display text-sub font-bold', live ? 'text-ink' : 'text-ink-3 line-through decoration-1')}>{code.code}</span>
+              <li key={code.id} className="grid items-center gap-x-5 gap-y-1.5 px-4 py-3 sm:px-5 @3xl:grid-cols-[10.5rem_minmax(0,1fr)_minmax(0,15rem)_12.5rem]">
+                <span className={cn('tabular font-display text-sub font-bold', live ? 'text-ink' : 'text-ink-3 line-through decoration-1')}>{code.code}</span>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <span className="min-w-0 truncate text-ui font-semibold text-ink">{code.name}</span>
+                    <Badge tone={view.tone}>{view.label}</Badge>
+                  </div>
+                  <div className="mt-0.5 break-words text-label text-ink-2">{[code.accessLabel, multiProject ? projectText(code.projectIds, projectNames) : '', code.email].filter(Boolean).join(', ')}</div>
+                </div>
+                <div className="min-w-0 text-label text-ink-2">
+                  {expiryText(code)}
+                  {code.lastEmailedAt && live && <div className="text-meta text-ink-3">Emailed {formatRelative(code.lastEmailedAt)}</div>}
+                </div>
+                <div className="flex items-center gap-1 @3xl:justify-end">
                   {live && (
-                    <button type="button" onClick={() => { void copyText(code.code, `code:${code.id}`, 'code') }} className="grid size-10 place-items-center rounded-lg text-ink-3 transition-colors hover:bg-surface-3 hover:text-ink" aria-label={`Copy code ${code.code}`}>
-                      {copied === `code:${code.id}` ? <Check size={15} className="text-success" /> : <Copy size={15} />}
-                    </button>
+                    <>
+                      <Button size="sm" variant="secondary" className="h-10" icon={copied === `msg:${code.id}` ? <Check size={15} /> : <Copy size={15} />} onClick={() => { void copyText(accessCodeMessage(code, projectNames), `msg:${code.id}`, 'message') }}>Copy message</Button>
+                      <MoreMenu label={`More for the code for ${code.name}`}>
+                        <DropdownMenuItem onSelect={() => { void copyText(code.code, `code:${code.id}`, 'code') }}><Copy size={15} />Copy code only</DropdownMenuItem>
+                        {email?.enabled && code.email && (
+                          <DropdownMenuItem disabled={busyId === code.id} onSelect={() => { void sendEmail(code) }}><Mail size={15} />{code.lastEmailedAt ? 'Email again' : 'Email code'}</DropdownMenuItem>
+                        )}
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem onSelect={() => setRevoking(code)} className="text-critical data-[highlighted]:bg-critical-soft data-[highlighted]:text-critical"><Ban size={15} />Cancel code</DropdownMenuItem>
+                      </MoreMenu>
+                    </>
                   )}
                 </div>
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="truncate text-ui font-bold text-ink">{code.name}</span>
-                    <Badge tone={view.tone}>{view.label}</Badge>
-                    <Badge tone="neutral">{code.accessLabel}</Badge>
-                  </div>
-                  <div className="mt-0.5 text-label text-ink-2">
-                    {[code.email || 'No email', projectText(code.projectIds, projectNames), expiryText(code), code.lastEmailedAt && live ? `Emailed ${formatRelative(code.lastEmailedAt)}` : ''].filter(Boolean).join('. ')}
-                  </div>
-                </div>
-                {live && (
-                  <div className="flex flex-wrap items-center gap-1.5 md:justify-end">
-                    <Button size="sm" variant="secondary" className="h-10" icon={copied === `msg:${code.id}` ? <Check size={15} /> : <Copy size={15} />} onClick={() => { void copyText(accessCodeMessage(code, projectNames), `msg:${code.id}`, 'message') }}>Copy message</Button>
-                    {email?.enabled && code.email && (
-                      <Button size="sm" variant="secondary" className="h-10" loading={busyId === code.id} icon={code.lastEmailedAt ? <Send size={15} /> : <Mail size={15} />} onClick={() => { void sendEmail(code) }}>{code.lastEmailedAt ? 'Email again' : 'Email code'}</Button>
-                    )}
-                    <Button size="sm" variant="ghost" className="h-10" icon={<Ban size={15} />} onClick={() => setRevoking(code)}>Cancel code</Button>
-                  </div>
-                )}
               </li>
             )
           })}
         </ul>
-      ))}
+      )}
 
       <CreateCodeDialog
         open={creating}
@@ -408,14 +401,14 @@ export function AccessCodesPanel({ projects }: { projects: ProjectSummary[] }) {
         <DialogContent className="max-w-[420px]">
           <DialogHeader>
             <DialogTitle>Cancel this code?</DialogTitle>
-            <DialogDescription>{revoking ? `${revoking.name} will not be able to use ${revoking.code}. You can create a new code later.` : ''}</DialogDescription>
+            <DialogDescription>{revoking ? `${revoking.name} will not be able to use ${revoking.code}.` : ''}</DialogDescription>
           </DialogHeader>
-          <DialogFooter>
+          <DialogFooter className="sticky bottom-0 bg-surface">
             <Button variant="ghost" onClick={() => setRevoking(null)} disabled={Boolean(busyId)}>Keep it</Button>
-            <Button variant="danger" loading={Boolean(busyId)} icon={<Ban size={15} />} onClick={() => { void confirmRevoke() }}>Cancel code</Button>
+            <Button variant="danger" loading={Boolean(busyId)} onClick={() => { void confirmRevoke() }}>Cancel code</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </section>
+    </Panel>
   )
 }

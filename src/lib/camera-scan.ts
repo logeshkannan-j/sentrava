@@ -31,5 +31,5 @@ export async function cameraScanSupport(): Promise<CameraScanSupport> {
 export const CAMERA_SUPPORT_MESSAGE: Record<Exclude<CameraScanSupport, 'yes'>, string> = {
   'no-reader': 'This browser cannot read QR codes from the camera. Use a USB or Bluetooth QR scanner, or type the ID. Chrome on an Android phone or tablet can scan with its camera.',
   'no-camera': 'No camera is available in this browser. Use a QR scanner or type the ID.',
-  insecure: 'The camera only works on a secure (https) address. Use a QR scanner or type the ID, or open SENTRAVA on its https address.',
+  insecure: 'The camera only works on a secure (https) address. Use a QR scanner or type the ID, or open SANTRA on its https address.',
 }

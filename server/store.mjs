@@ -182,6 +182,14 @@ export function createStore(path = ':memory:', { seed = false, workspace = null,
       uploader_role TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
       FOREIGN KEY (worker_id) REFERENCES records(id) ON DELETE CASCADE
     );
+    CREATE TABLE IF NOT EXISTS download_documents (
+      id TEXT PRIMARY KEY, project_id TEXT NOT NULL, section_id TEXT NOT NULL, title TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '', attachment_id TEXT NOT NULL,
+      extracted_text TEXT, extracted_format TEXT NOT NULL DEFAULT '', extracted_note TEXT NOT NULL DEFAULT '',
+      uploaded_by TEXT NOT NULL DEFAULT '', uploader_name TEXT NOT NULL DEFAULT '', uploader_role TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_download_documents_section ON download_documents(section_id, project_id);
   `)
 
   const ensureColumns = (table, columns) => {
@@ -209,6 +217,10 @@ export function createStore(path = ':memory:', { seed = false, workspace = null,
   ensureColumns('attendance_metrics', [['project_id', "TEXT NOT NULL DEFAULT 'PR-2026-001'"]])
   ensureColumns('attachments', [
     ['storage_driver', "TEXT NOT NULL DEFAULT 'sqlite'"], ['storage_key', "TEXT NOT NULL DEFAULT ''"],
+  ])
+  // Readable text cached from uploaded Downloads documents so Biggie can search them without re-reading the file.
+  ensureColumns('download_documents', [
+    ['extracted_text', 'TEXT'], ['extracted_format', "TEXT NOT NULL DEFAULT ''"], ['extracted_note', "TEXT NOT NULL DEFAULT ''"],
   ])
   // Sign-in by email, password reset codes, site access codes and the first-time guide (server/account-store.mjs).
   const accounts = createAccountStore(db, { getUser: (id) => getUser(id), createUser: (input) => createUser(input), updateUser: (id, patch) => updateUser(id, patch) })
@@ -357,13 +369,13 @@ export function createStore(path = ':memory:', { seed = false, workspace = null,
       const staffSeeds = [
         ['PR-2026-001', 'contractor', 'CON-0004', 'Lakshmi N.', 'Metro Contractors', '', 'Welder', '+91 98410 50014', 'lakshmi.n@metrocontractors.in', 'ID-TN-882014', 'In', '2025-06-18', at(0, 8, 40), at(2, 18, 10), '6G certified welder · working at Block C', at(9, 10, 15)],
         ['PR-2026-001', 'contractor', 'CON-0002', 'Fathima A.', 'North Infra Ltd.', '', 'Electrician', '+91 98410 50012', 'fathima.a@northinfra.in', 'ID-KL-771902', 'Out', '2026-10-15', at(3, 8, 5), at(3, 17, 45), 'Valid wireman licence on file', at(6, 11, 20)],
-        ['PR-2026-001', 'employee', 'EMP-0001', 'Kavitha R.', 'SENTRAVA Infra Projects', 'Projects', 'Planning Engineer', '+91 98400 10001', 'kavitha.r@sentrava.in', 'ID-TN-441020', 'In', '2024-03-11', at(0, 8, 12), at(1, 18, 20), 'Primavera P6 lead for Metro Rail Depot', at(18, 9, 0)],
+        ['PR-2026-001', 'employee', 'EMP-0001', 'Kavitha R.', 'SANTRA Infra Projects', 'Projects', 'Planning Engineer', '+91 98400 10001', 'kavitha.r@santra.example', 'ID-TN-441020', 'In', '2024-03-11', at(0, 8, 12), at(1, 18, 20), 'Primavera P6 lead for Metro Rail Depot', at(18, 9, 0)],
         ['PR-2026-001', 'contractor', 'CON-0001', 'Murugan S.', 'Metro Contractors', '', 'Steel Fixer', '+91 98410 50011', 'murugan.s@metrocontractors.in', 'ID-TN-661184', 'In', '2026-12-01', at(0, 8, 25), at(1, 18, 5), 'Induction batch W50-A completed', at(4, 9, 30)],
-        ['PR-2026-001', 'employee', 'EMP-0002', 'Suresh Babu', 'SENTRAVA Infra Projects', 'Operations', 'Site Supervisor', '+91 98400 10002', 'suresh.b@sentrava.in', 'ID-TN-441021', 'In', '2025-01-06', at(0, 7, 55), at(2, 18, 30), 'Supervises Block A & B works', at(14, 15, 10)],
+        ['PR-2026-001', 'employee', 'EMP-0002', 'Suresh Babu', 'SANTRA Infra Projects', 'Operations', 'Site Supervisor', '+91 98400 10002', 'suresh.b@santra.example', 'ID-TN-441021', 'In', '2025-01-06', at(0, 7, 55), at(2, 18, 30), 'Supervises Block A & B works', at(14, 15, 10)],
         ['PR-2026-001', 'contractor', 'CON-0003', 'Imran K.', 'East Safety Co.', '', 'Scaffolder', '+91 98410 50013', 'imran.k@eastsafety.in', 'ID-AP-550391', 'In', '2026-12-10', at(0, 8, 18), at(5, 18, 0), 'Scaffold inspector Level 1', at(2, 16, 40)],
-        ['PR-2026-001', 'employee', 'EMP-0004', 'Divya S.', 'SENTRAVA Infra Projects', 'Human Resources', 'HR Executive', '+91 98400 10004', 'divya.s@sentrava.in', 'ID-TN-441023', 'Out', '2023-08-21', at(4, 8, 50), at(4, 17, 35), 'Handles labour compliance records', at(25, 12, 5)],
-        ['PR-2026-001', 'employee', 'EMP-0003', 'Naveen P.', 'SENTRAVA Infra Projects', 'Procurement', 'Stores Incharge', '+91 98400 10003', 'naveen.p@sentrava.in', 'ID-TN-441022', 'Out', '2026-11-02', at(6, 8, 15), at(6, 18, 40), 'PPE store custody', at(11, 14, 25)],
-        ['PR-2026-014', 'employee', 'EMP-0001', 'Harini M.', 'SENTRAVA Infra Projects', 'Quality', 'QA/QC Engineer', '+91 98400 20001', 'harini.m@sentrava.in', 'ID-TN-451001', 'In', '2025-09-08', at(0, 8, 30), at(3, 18, 15), 'Station QA/QC coordination', at(13, 10, 45)],
+        ['PR-2026-001', 'employee', 'EMP-0004', 'Divya S.', 'SANTRA Infra Projects', 'Human Resources', 'HR Executive', '+91 98400 10004', 'divya.s@santra.example', 'ID-TN-441023', 'Out', '2023-08-21', at(4, 8, 50), at(4, 17, 35), 'Handles labour compliance records', at(25, 12, 5)],
+        ['PR-2026-001', 'employee', 'EMP-0003', 'Naveen P.', 'SANTRA Infra Projects', 'Procurement', 'Stores Incharge', '+91 98400 10003', 'naveen.p@santra.example', 'ID-TN-441022', 'Out', '2026-11-02', at(6, 8, 15), at(6, 18, 40), 'PPE store custody', at(11, 14, 25)],
+        ['PR-2026-014', 'employee', 'EMP-0001', 'Harini M.', 'SANTRA Infra Projects', 'Quality', 'QA/QC Engineer', '+91 98400 20001', 'harini.m@santra.example', 'ID-TN-451001', 'In', '2025-09-08', at(0, 8, 30), at(3, 18, 15), 'Station QA/QC coordination', at(13, 10, 45)],
       ]
       for (const [projectId, staffType, code, name, company, department, roleTitle, phone, email, idNumber, status, joinedOn, lastInAt, lastOutAt, notes, createdAt] of staffSeeds) {
         const id = randomUUID()
@@ -806,7 +818,7 @@ export function createStore(path = ':memory:', { seed = false, workspace = null,
       return {
         found: true, kind: 'visitor', id: visitor.id, code: visitor.code, name: visitor.name, subtitle: `${visitor.meta.company ?? 'Visitor'}, host ${visitor.meta.host ?? 'Reception'}`,
         status: visitor.status, eligible, currentState: state, suggestedDirection: state === 'Inside' ? 'OUT' : 'IN', projectId: visitor.projectId,
-        identification: { label: 'Government ID', value: `Verified, ${visitor.meta.company ?? 'Visitor'}`, verified: visitor.status !== 'Pending' },
+        identification: { label: 'Government ID', value: visitor.status === 'Pending' ? 'Not checked yet' : `Verified, ${visitor.meta.company ?? 'Visitor'}`, verified: visitor.status !== 'Pending' },
         induction: { label: 'Safety briefing', value: visitor.status === 'Pending' ? 'Awaiting host approval' : 'Visitor safety briefing acknowledged', verified: visitor.status !== 'Pending' },
         authorization: { label: 'Host approval', value: visitor.status === 'Pending' ? 'Host approval pending' : `Approved by ${visitor.meta.host ?? 'Reception'}`, verified: visitor.status !== 'Pending' },
         message: eligible ? 'The host has approved this visit.' : 'The host has not approved this visit yet.', worker: visitor, record: visitor,
@@ -834,13 +846,20 @@ export function createStore(path = ':memory:', { seed = false, workspace = null,
     }
   }
 
-  function gateScanLog(code, reason, projectIds = ALL_PROJECT_IDS, gate = 'North Gate', direction = 'IN') {
-    const activeProject = scopeOf(projectIds)[0]
+  /**
+   * Write a refusal to the gate register. A person, pass or vehicle the site knows keeps its own name and kind,
+   * so the register says who was refused; only a card the site has never seen is logged as unregistered.
+   */
+  function gateScanLog(code, reason, projectIds = ALL_PROJECT_IDS, gate = 'North Gate', direction = 'IN', { scan = null, method = 'QR scan' } = {}) {
+    const known = Boolean(scan?.found && scan.name)
+    const projectId = (known && scan.projectId) || scopeOf(projectIds)[0]
+    const kind = known ? scan.kind : 'unknown'
+    const name = known ? scan.name : 'Unregistered credential'
     const now = nowIso()
     const id = randomUUID()
     db.prepare('INSERT INTO gate_events (id, project_id, code, kind, name, direction, gate, method, result, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(id, activeProject, code, 'unknown', 'Unregistered credential', direction, gate, 'QR scan', 'Denied', reason, now)
-    return { id, projectId: activeProject, code, kind: 'unknown', name: 'Unregistered credential', direction, gate, method: 'QR scan', result: 'Denied', detail: reason, createdAt: now }
+      .run(id, projectId, code, kind, name, direction, gate, method, 'Denied', reason, now)
+    return { id, projectId, code, kind, name, direction, gate, method, result: 'Denied', detail: reason, createdAt: now }
   }
 
   function gateAction(input, context) {
@@ -851,11 +870,11 @@ export function createStore(path = ':memory:', { seed = false, workspace = null,
     const ids = scopeOf(context.projectIds)
     const scan = getGateScan(code, ids)
     if (!scan.found) {
-      if (input.logDenied) gateScanLog(String(scan.code || code).toUpperCase(), scan.logReason || 'Invalid ID — not registered', ids, gate, direction)
+      if (input.logDenied) gateScanLog(String(scan.code || code).toUpperCase(), scan.logReason || 'Invalid ID — not registered', ids, gate, direction, { method })
       return { error: scan.message, status: 404, scan }
     }
     if (!scan.eligible) {
-      if (input.logDenied) gateScanLog(scan.code, scan.message, ids, gate, direction)
+      if (input.logDenied) gateScanLog(scan.code, scan.message, ids, gate, direction, { scan, method })
       return { error: scan.message, status: 403, scan }
     }
     if (input.direction && scan.suggestedDirection !== direction) {
@@ -1778,6 +1797,97 @@ export function createStore(path = ':memory:', { seed = false, workspace = null,
     return true
   }
 
+  // ---------- Downloads library uploads (extra documents stored under each Downloads section) ----------
+
+  const toDownloadDocument = (row, attachment) => ({
+    id: row.id, projectId: row.project_id, sectionId: row.section_id, title: row.title, description: row.description ?? '',
+    fileName: attachment?.fileName ?? '', mimeType: attachment?.mimeType ?? 'application/octet-stream',
+    sizeBytes: attachment?.sizeBytes ?? 0, uploadedBy: row.uploaded_by ?? '', uploaderName: row.uploader_name ?? '',
+    uploaderRole: row.uploader_role ?? '', createdAt: row.created_at,
+  })
+
+  function listDownloadDocuments(projectIds = ALL_PROJECT_IDS, { sectionId } = {}) {
+    const ids = scopeOf(projectIds)
+    if (!ids.length) return []
+    const params = [...ids]
+    let where = `project_id IN (${inClause(ids)})`
+    if (sectionId) { where += ' AND section_id = ?'; params.push(sectionId) }
+    const rows = db.prepare(`SELECT * FROM download_documents WHERE ${where} ORDER BY created_at DESC, rowid DESC`).all(...params)
+    const attachmentsByDoc = new Map(listAttachments('download_document', rows.map((row) => row.id)).map((attachment) => [attachment.entityId, attachment]))
+    return rows.map((row) => toDownloadDocument(row, attachmentsByDoc.get(row.id) ?? null))
+  }
+
+  function getDownloadDocument(id, projectIds = ALL_PROJECT_IDS) {
+    const ids = scopeOf(projectIds)
+    const row = db.prepare(`SELECT * FROM download_documents WHERE id = ? AND project_id IN (${inClause(ids)})`).get(id, ...ids)
+    if (!row) return null
+    const attachment = listAttachments('download_document', [row.id])[0] ?? null
+    return toDownloadDocument(row, attachment)
+  }
+
+  /** Full stored attachment (bytes or cloud reference) for an uploaded Downloads document. */
+  function getDownloadDocumentAttachment(id, projectIds = ALL_PROJECT_IDS) {
+    const ids = scopeOf(projectIds)
+    const row = db.prepare(`SELECT attachment_id FROM download_documents WHERE id = ? AND project_id IN (${inClause(ids)})`).get(id, ...ids)
+    if (!row) return null
+    return getAttachment(row.attachment_id, projectIds)
+  }
+
+  /** Cached readable text for one uploaded Downloads document (extracted: false means not read yet). */
+  function getDownloadDocumentExtraction(id, projectIds = ALL_PROJECT_IDS) {
+    const ids = scopeOf(projectIds)
+    const row = db.prepare(`SELECT extracted_text, extracted_format, extracted_note FROM download_documents WHERE id = ? AND project_id IN (${inClause(ids)})`).get(id, ...ids)
+    if (!row) return null
+    return {
+      extracted: row.extracted_text !== null && row.extracted_text !== undefined,
+      text: row.extracted_text ?? '', format: row.extracted_format ?? '', note: row.extracted_note ?? '',
+    }
+  }
+
+  function saveDownloadDocumentExtraction(id, extraction = {}, projectIds = ALL_PROJECT_IDS) {
+    const ids = scopeOf(projectIds)
+    const text = typeof extraction.text === 'string' ? extraction.text : ''
+    const format = clean(extraction.format, 40)
+    const note = clean(extraction.note, 500)
+    return db.prepare(`UPDATE download_documents SET extracted_text = ?, extracted_format = ?, extracted_note = ? WHERE id = ? AND project_id IN (${inClause(ids)})`)
+      .run(text.slice(0, 200_000), format, note, id, ...ids).changes > 0
+  }
+
+  function createDownloadDocument(input, attachment, context = {}) {
+    const id = randomUUID()
+    const attachmentId = attachment.id || randomUUID()
+    const title = clean(input.title, 160) || clean(attachment.fileName, 160) || 'Document'
+    const extraction = input.extraction && typeof input.extraction === 'object' ? input.extraction : null
+    db.exec('BEGIN')
+    try {
+      insertAttachment({
+        id: attachmentId, projectId: input.projectId, entityType: 'download_document', entityId: id,
+        fileName: attachment.fileName, mimeType: attachment.mimeType, sizeBytes: attachment.sizeBytes, data: attachment.data,
+        label: title, storageDriver: attachment.storageDriver, storageKey: attachment.storageKey,
+      }, context)
+      db.prepare(`INSERT INTO download_documents (id, project_id, section_id, title, description, attachment_id, extracted_text, extracted_format, extracted_note, uploaded_by, uploader_name, uploader_role, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(id, input.projectId, clean(input.sectionId, 40), title, clean(input.description, 1000), attachmentId,
+          extraction ? String(extraction.text ?? '').slice(0, 200_000) : null, clean(extraction?.format, 40), clean(extraction?.note, 500),
+          context.actorId ?? '', context.name ?? '', context.actorRole ?? context.role ?? '', nowIso())
+      db.exec('COMMIT')
+    } catch (error) { db.exec('ROLLBACK'); throw error }
+    return getDownloadDocument(id, [input.projectId])
+  }
+
+  function deleteDownloadDocument(id, projectIds = ALL_PROJECT_IDS) {
+    const ids = scopeOf(projectIds)
+    const row = db.prepare(`SELECT id FROM download_documents WHERE id = ? AND project_id IN (${inClause(ids)})`).get(id, ...ids)
+    if (!row) return false
+    db.exec('BEGIN')
+    try {
+      db.prepare("DELETE FROM attachments WHERE entity_type = 'download_document' AND entity_id = ?").run(row.id)
+      db.prepare('DELETE FROM download_documents WHERE id = ?').run(row.id)
+      db.exec('COMMIT')
+    } catch (error) { db.exec('ROLLBACK'); throw error }
+    return true
+  }
+
   // Worker photos and QR ID cards (server/id-cards.mjs).
   const idCards = createIdCardStore(db)
 
@@ -1813,6 +1923,7 @@ export function createStore(path = ':memory:', { seed = false, workspace = null,
     listAttachments, getAttachment, insertAttachment, deleteAttachment, copyAttachment, listAttachmentStorage,
     listSqliteAttachments, markAttachmentMoved, getAttachmentStorageStats, backupTo, totalChanges,
     listInductionDocuments, getInductionDocument, listInductionWorkers, createInductionDocument, reviewInductionDocument, deleteInductionDocument,
+    listDownloadDocuments, getDownloadDocument, getDownloadDocumentAttachment, getDownloadDocumentExtraction, saveDownloadDocumentExtraction, createDownloadDocument, deleteDownloadDocument,
     INDUCTION_DOCUMENT_TYPES,
     listMonthlyReports, getWorkspaceInfo, workspaceResult,
     ...accounts,

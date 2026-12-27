@@ -13,15 +13,15 @@ const overlayClass = 'fixed inset-0 z-[80] bg-scrim data-[state=open]:animate-fa
 
 type Variant = 'center' | 'wide' | 'xl' | 'sheet' | 'full' | 'palette'
 
-const centered = 'fixed left-1/2 top-1/2 z-[90] w-[calc(100vw-1.5rem)] -translate-x-1/2 -translate-y-1/2 max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-xl border border-line bg-surface shadow-pop data-[state=open]:animate-scale-in'
+const centered = 'fixed left-1/2 top-1/2 z-[90] w-[calc(100vw-1.5rem)] -translate-x-1/2 -translate-y-1/2 max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-3xl border border-line bg-surface shadow-pop data-[state=open]:animate-scale-in'
 
 const variantClass: Record<Variant, string> = {
   center: `${centered} max-w-lg`,
   wide: `${centered} max-w-2xl`,
   xl: `${centered} max-w-4xl`,
   sheet: 'fixed right-0 top-0 z-[90] h-dvh w-full max-w-[560px] overflow-y-auto border-l border-line bg-surface shadow-pop data-[state=open]:animate-slide-in',
-  full: 'fixed inset-0 z-[90] h-dvh w-full overflow-y-auto bg-canvas data-[state=open]:animate-fade-in sm:inset-3 sm:h-[calc(100dvh-1.5rem)] sm:rounded-xl sm:border sm:border-line sm:shadow-pop',
-  palette: 'fixed left-1/2 top-[10vh] z-[90] w-[calc(100vw-1.5rem)] max-w-2xl -translate-x-1/2 overflow-hidden rounded-xl border border-line bg-surface shadow-pop data-[state=open]:animate-scale-in',
+  full: 'fixed inset-0 z-[90] h-dvh w-full overflow-y-auto bg-canvas data-[state=open]:animate-fade-in sm:inset-3 sm:h-[calc(100dvh-1.5rem)] sm:rounded-3xl sm:border sm:border-line sm:shadow-pop',
+  palette: 'fixed left-1/2 top-[10vh] z-[90] w-[calc(100vw-1.5rem)] max-w-2xl -translate-x-1/2 overflow-hidden rounded-3xl border border-line bg-surface shadow-pop data-[state=open]:animate-scale-in',
 }
 
 export interface DialogContentProps extends ComponentPropsWithoutRef<typeof DialogPrimitive.Content> {
@@ -53,7 +53,7 @@ export function DialogHeader({ className, ...props }: HTMLAttributes<HTMLDivElem
 }
 
 export const DialogTitle = forwardRef<ElementRef<typeof DialogPrimitive.Title>, ComponentPropsWithoutRef<typeof DialogPrimitive.Title>>(function DialogTitle({ className, ...props }, ref) {
-  return <DialogPrimitive.Title ref={ref} className={cn('font-display text-h3 font-bold leading-tight text-ink', className)} {...props} />
+  return <DialogPrimitive.Title ref={ref} className={cn('font-display text-title font-bold leading-tight text-ink sm:text-h3', className)} {...props} />
 })
 
 export const DialogDescription = forwardRef<ElementRef<typeof DialogPrimitive.Description>, ComponentPropsWithoutRef<typeof DialogPrimitive.Description>>(function DialogDescription({ className, ...props }, ref) {
@@ -65,5 +65,5 @@ export function DialogBody({ className, ...props }: HTMLAttributes<HTMLDivElemen
 }
 
 export function DialogFooter({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
-  return <div className={cn('flex flex-wrap items-center justify-end gap-2 border-t border-line-soft bg-surface-2 px-5 py-3.5 sm:px-6', className)} {...props} />
+  return <div className={cn('flex flex-wrap items-center justify-end gap-2 border-t border-line-soft px-5 py-3.5 sm:px-6', className)} {...props} />
 }

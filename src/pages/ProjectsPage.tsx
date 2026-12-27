@@ -1,140 +1,137 @@
 import { useQuery } from '@tanstack/react-query'
-import { ArrowRight, Building2, CalendarRange, CheckCircle2, FolderKanban, Layers, Map, MapPin, RefreshCw, UserRound, Users } from 'lucide-react'
+import { ChevronRight, FolderKanban } from 'lucide-react'
 import { useApp } from '../lib/app-context'
 import { getProjects } from '../lib/api'
 import type { ProjectSummary } from '../lib/types'
-import { cn, formatDate, roleLabel, statusTone } from '../lib/utils'
-import { Badge, Button, PageHeader, ProgressBar } from '../components/ui/primitives'
-import { EmptyState, ErrorState, InlineAlert, Skeleton } from '../components/ui/states'
+import { cn, formatDate, statusTone } from '../lib/utils'
+import { Badge, PageHeader, Panel, ProgressBar } from '../components/ui/primitives'
+import { EmptyState, ErrorState, Skeleton } from '../components/ui/states'
 
+const DAY = 86_400_000
+const plural = (count: number, word: string) => `${count.toLocaleString('en-IN')} ${word}${count === 1 ? '' : 's'}`
+
+/** Reported progress from 0 to 100, or null when the project has not reported any. */
+function progressOf(project: ProjectSummary): number | null {
+  return typeof project.progress === 'number' ? Math.max(0, Math.min(100, Math.round(project.progress))) : null
+}
+
+/** The completion date, with the days left while the project is still running. */
+function completion(project: ProjectSummary): string {
+  if (!project.endDate) return ''
+  const date = formatDate(project.endDate)
+  const days = Math.ceil((new Date(`${project.endDate}T23:59:59`).getTime() - Date.now()) / DAY)
+  if (days < 1 || /complete|closed|handed over/i.test(project.status)) return date
+  return `${date}, in ${plural(days, 'day')}`
+}
+
+/** One project when there is only one; a list to pick from when there are several. */
 export function ProjectsPage() {
-  const { projectId, setProjectId, navigate, projects: contextProjects, context } = useApp()
+  const { projectId, setProjectId, navigate, projects: contextProjects } = useApp()
   const projectsQuery = useQuery({ queryKey: ['projects'], queryFn: ({ signal }) => getProjects(signal) })
   const projects = projectsQuery.data?.projects ?? contextProjects
-  const activeProject = projects.find((project) => project.id === projectId)
-  const portfolio = projectId === 'all'
+  const several = projects.length > 1
 
-  const reported = projects.filter((project) => typeof project.progress === 'number')
-  const averageProgress = reported.length
-    ? Math.round(reported.reduce((sum, project) => sum + (project.progress ?? 0), 0) / reported.length)
-    : null
-  const singleProject = projects.length === 1
-  const activeCount = projects.filter((project) => /active|in progress/i.test(project.status)).length
-
-  const openProject = (project: ProjectSummary, target: 'dashboard' | 'project-overview') => {
+  const open = (project: ProjectSummary) => {
     setProjectId(project.id)
-    navigate(target)
+    navigate('dashboard')
   }
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       <PageHeader
         title="Projects"
-        description={singleProject
-          ? 'Your site. Dashboards, registers, the gate and Biggie all show this project.'
-          : 'Your sites. Pick a project to see its dashboards, registers, gate and Biggie. The all-projects view is read-only.'}
-        actions={
-          <>
-            <Button variant="secondary" size="sm" icon={<RefreshCw size={13} className={projectsQuery.isFetching ? 'animate-spin' : undefined} />} onClick={() => { void projectsQuery.refetch() }} disabled={projectsQuery.isFetching}>Refresh</Button>
-            {!singleProject && <Button variant={portfolio ? 'outline' : 'secondary'} size="sm" icon={<Layers size={14} />} onClick={() => setProjectId('all')} aria-pressed={portfolio}>Portfolio scope</Button>}
-          </>
-        }
+        note={several && projectId === 'all' ? 'Showing all projects together. Pick one project to add or change records.' : undefined}
       />
 
-      {/* Portfolio summary */}
-      <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        {[
-          { label: 'Authorised projects', value: String(projects.length), hint: `${activeCount} active in delivery`, icon: FolderKanban },
-          { label: 'Showing', value: portfolio ? 'All projects' : activeProject?.name ?? '—', hint: portfolio ? 'Read-only view' : activeProject?.location ?? 'Select a project', icon: Layers, tone: portfolio ? 'border-warning/25 bg-warning-soft text-warning' : 'border-info/25 bg-info-soft text-info' },
-          { label: singleProject ? 'Delivery progress' : 'Average delivery progress', value: averageProgress === null ? '—' : `${averageProgress}%`, hint: averageProgress === null ? 'Progress not reported yet' : singleProject ? 'Reported progress' : 'Mean reported progress across projects', icon: CheckCircle2 },
-          { label: 'Your role', value: context?.roleLabel ?? (context?.role ? roleLabel(context.role) : '—'), hint: projects.length ? `You can open ${projects.length} project${projects.length === 1 ? '' : 's'}` : 'No projects yet', icon: Users },
-        ].map((item) => {
-          const Icon = item.icon
-          return (
-            <div key={item.label} className="surface flex items-center gap-3 p-4">
-              <Icon size={20} className="shrink-0 text-ink-3" />
-              <div className="min-w-0">
-                <div className="text-meta font-semibold text-ink-3">{item.label}</div>
-                <div className="truncate font-display text-h3 font-bold leading-tight text-ink">{item.value}</div>
-                <div className="truncate text-meta text-ink-2">{item.hint}</div>
-              </div>
-            </div>
-          )
-        })}
-      </section>
-
-      {portfolio && (
-        <InlineAlert tone="warning" title="You are viewing all projects together">To add or change records or use the gate, pick one project.</InlineAlert>
-      )}
-
       {projectsQuery.isLoading && !projects.length ? (
-        <div className="grid gap-4 lg:grid-cols-2">
-          {Array.from({ length: 2 }).map((_, index) => (
-            <div key={index} className="surface p-5">
-              <div className="flex items-center gap-3"><Skeleton className="size-11 rounded-lg" /><div className="flex-1 space-y-2"><Skeleton className="h-4 w-44" /><Skeleton className="h-3 w-28" /></div></div>
-              <Skeleton className="mt-4 h-3 w-full" /><Skeleton className="mt-2 h-3 w-3/4" /><Skeleton className="mt-5 h-2 w-full" /><Skeleton className="mt-4 h-9 w-48" />
-            </div>
-          ))}
-        </div>
+        <div className="surface space-y-3 p-5" aria-busy="true"><Skeleton className="h-5 w-56" /><Skeleton className="h-4 w-full max-w-lg" /><Skeleton className="h-4 w-full max-w-xs" /></div>
       ) : projectsQuery.isError && !projects.length ? (
         <ErrorState message={(projectsQuery.error as Error).message} onRetry={() => { void projectsQuery.refetch() }} />
       ) : projects.length === 0 ? (
-        <div className="surface"><EmptyState icon={<FolderKanban size={21} />} title="No projects yet" description="Ask your administrator to give you access to a project." /></div>
+        <Panel><EmptyState icon={<FolderKanban size={22} strokeWidth={1.7} />} title="No projects yet" description="Ask your administrator for access to a project." /></Panel>
+      ) : !several ? (
+        <ProjectSummaryPanel project={projects[0]} />
       ) : (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          {projects.map((project) => {
-            const current = project.id === projectId
-            const progress = typeof project.progress === 'number' ? Math.max(0, Math.min(100, project.progress)) : null
-            return (
-              <article key={project.id} className={cn('surface flex flex-col overflow-hidden p-5', current && 'border-action')}>
-                <div className="flex items-start gap-3.5">
-                  <Building2 size={22} className="mt-1 shrink-0 text-ink-3" />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Badge tone={statusTone(project.status)} dot>{project.status}</Badge>
-                      {current && <Badge tone="gold">Current project</Badge>}
-                    </div>
-                    <h2 className="mt-1 font-display text-title font-bold leading-snug text-ink">{project.name}</h2>
-                    {project.description && <p className="mt-1.5 text-ui leading-relaxed text-ink-2">{project.description}</p>}
-                  </div>
-                </div>
-
-                <dl className="mt-4 grid gap-x-4 gap-y-2.5 text-label sm:grid-cols-2">
-                  {project.client && (
-                    <div className="flex items-start gap-2"><Building2 size={14} className="mt-0.5 shrink-0 text-ink-3" /><div className="min-w-0"><dt className="text-meta font-semibold text-ink-3">Client</dt><dd className="truncate font-semibold text-ink-2">{project.client}</dd></div></div>
-                  )}
-                  {project.location && (
-                    <div className="flex items-start gap-2"><MapPin size={14} className="mt-0.5 shrink-0 text-ink-3" /><div className="min-w-0"><dt className="text-meta font-semibold text-ink-3">Location</dt><dd className="truncate font-semibold text-ink-2">{project.location}</dd></div></div>
-                  )}
-                  {project.manager && (
-                    <div className="flex items-start gap-2"><UserRound size={14} className="mt-0.5 shrink-0 text-ink-3" /><div className="min-w-0"><dt className="text-meta font-semibold text-ink-3">Project manager</dt><dd className="truncate font-semibold text-ink-2">{project.manager}</dd></div></div>
-                  )}
-                  {(project.startDate || project.endDate) && (
-                    <div className="flex items-start gap-2"><CalendarRange size={14} className="mt-0.5 shrink-0 text-ink-3" /><div className="min-w-0"><dt className="text-meta font-semibold text-ink-3">Delivery window</dt><dd className="truncate font-semibold text-ink-2">{project.startDate ? formatDate(project.startDate) : '—'} to {project.endDate ? formatDate(project.endDate) : '—'}</dd></div></div>
-                  )}
-                </dl>
-
-                <div className="mt-4">
-                  <div className="mb-1.5 flex items-center justify-between text-meta">
-                    <span className="font-semibold text-ink-3">Reported progress</span>
-                    <span className="tabular font-bold text-ink">{progress === null ? '—' : `${progress}%`}</span>
-                  </div>
-                  <ProgressBar value={progress ?? 0} tone={progress !== null && progress >= 70 ? 'success' : 'gold'} label={`${project.name} progress`} />
-                </div>
-
-                <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-line-soft pt-4">
-                  <Button variant={current ? 'primary' : 'secondary'} size="sm" icon={<ArrowRight size={14} />} onClick={() => openProject(project, 'dashboard')}>{current ? 'Open dashboard' : 'Switch to project'}</Button>
-                  <Button variant="secondary" size="sm" icon={<Map size={14} />} onClick={() => openProject(project, 'project-overview')}>Site map</Button>
-                </div>
-              </article>
-            )
-          })}
-        </div>
+        <Panel flush aria-label="Projects">
+          <ul className="divide-y divide-line-soft">
+            {projects.map((project) => <ProjectRow key={project.id} project={project} current={project.id === projectId} onOpen={() => open(project)} />)}
+          </ul>
+        </Panel>
       )}
-
-      <p className="px-1 text-meta leading-relaxed text-ink-3">
-        To add a project or change who can open it, ask your administrator.
-      </p>
     </div>
+  )
+}
+
+/** The only project: what it is, where, who runs it and how far along it is. */
+function ProjectSummaryPanel({ project }: { project: ProjectSummary }) {
+  const progress = progressOf(project)
+  const facts = [
+    { label: 'Client', value: project.client },
+    { label: 'Location', value: project.location },
+    { label: 'Project manager', value: project.manager },
+    { label: 'Start', value: project.startDate ? formatDate(project.startDate) : '' },
+    { label: 'Completion', value: completion(project) },
+  ].filter((fact): fact is { label: string; value: string } => Boolean(fact.value))
+  return (
+    <Panel title={project.name} action={<Badge tone={statusTone(project.status)} dot>{project.status}</Badge>}>
+      {project.description && <p className="max-w-[75ch] text-ui leading-relaxed text-ink-2">{project.description}</p>}
+      {(facts.length > 0 || progress !== null) && (
+        <dl className={cn('grid gap-x-8 gap-y-4 sm:grid-cols-2 lg:grid-cols-3', project.description && 'mt-4')}>
+          {facts.map((fact) => (
+            <div key={fact.label} className="min-w-0">
+              <dt className="text-label text-ink-3">{fact.label}</dt>
+              <dd className="mt-0.5 break-words text-ui font-semibold leading-snug text-ink">{fact.value}</dd>
+            </div>
+          ))}
+          {progress !== null && (
+            <div className="min-w-0">
+              <dt className="text-label text-ink-3">Progress</dt>
+              <dd className="mt-0.5">
+                <span className="tabular text-ui font-semibold text-ink">{progress}%</span>
+                <ProgressBar value={progress} tone="info" className="mt-1.5 max-w-56" label={`${project.name} progress`} />
+              </dd>
+            </div>
+          )}
+        </dl>
+      )}
+    </Panel>
+  )
+}
+
+/** One project in the list. Pressing it switches to that project and opens its dashboard. */
+function ProjectRow({ project, current, onOpen }: { project: ProjectSummary; current: boolean; onOpen: () => void }) {
+  const progress = progressOf(project)
+  const where = [project.client, project.location].filter(Boolean).join(', ')
+  const end = completion(project)
+  return (
+    <li>
+      <button
+        type="button"
+        onClick={onOpen}
+        aria-current={current ? 'true' : undefined}
+        className="flex w-full items-center gap-4 px-4 py-4 text-left transition-colors hover:bg-surface-2 focus-visible:-outline-offset-2 sm:px-5"
+      >
+        <span className="grid min-w-0 flex-1 gap-x-8 gap-y-3 md:grid-cols-[minmax(0,1fr)_14rem] md:items-center">
+          <span className="min-w-0">
+            <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+              <span className="text-lead font-semibold leading-snug text-ink">{project.name}</span>
+              <Badge tone={statusTone(project.status)} dot>{project.status}</Badge>
+              {current && <Badge tone="info">Current project</Badge>}
+            </span>
+            {where && <span className="mt-1 block text-label leading-snug text-ink-2">{where}</span>}
+            {end && <span className="mt-0.5 block text-meta text-ink-3">Completion {end}</span>}
+          </span>
+          {progress !== null && (
+            <span className="block min-w-0">
+              <span className="mb-1.5 flex items-baseline justify-between gap-3 text-meta text-ink-3">
+                Progress <span className="tabular text-label font-semibold text-ink">{progress}%</span>
+              </span>
+              <span className="block h-1.5 overflow-hidden rounded-full bg-surface-3"><span className="block h-full rounded-full bg-action" style={{ width: `${progress}%` }} /></span>
+            </span>
+          )}
+        </span>
+        <ChevronRight size={18} className="shrink-0 text-ink-3" aria-hidden="true" />
+      </button>
+    </li>
   )
 }

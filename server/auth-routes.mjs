@@ -25,6 +25,7 @@ export const AUTH_LIMITS = {
 const text = (value, max = 200) => (typeof value === 'string' ? value.trim().slice(0, max) : '')
 const fail = (status, message, extra = {}) => Object.assign(new Error(message), { status, extra })
 
+const DEFAULT_ORG_NAME = 'SANTRA Infra Projects'
 const WRONG_SIGN_IN = 'That username, email or password is not right. Check them and try again.'
 const WRONG_EMAIL_CODE = 'That code is not right, or it has expired. Check the newest email, or ask for a new code.'
 const ACCESS_CODE_PROBLEMS = {
@@ -80,6 +81,17 @@ export function createAuthRoutes({ store, mailer, send, readJson, sessionCookie,
     const projects = store.listProjects()
     if (projectIds === '*') return []
     return projectIds.map((id) => projects.find((project) => project.id === id)?.name ?? id)
+  }
+
+  /**
+   * The name the sign-in page shows before anyone has signed in: the project when the site runs one project,
+   * otherwise the organization. It is the same name the public card check already shows on a scanned card.
+   */
+  function siteName() {
+    const projects = store.listProjects()
+    if (projects.length === 1 && projects[0].name) return projects[0].name
+    const orgName = store.getSettings().orgName
+    return typeof orgName === 'string' && orgName.trim() ? orgName.trim() : DEFAULT_ORG_NAME
   }
 
   /** The projects an access code still grants: removed projects drop out. */
@@ -142,6 +154,7 @@ export function createAuthRoutes({ store, mailer, send, readJson, sessionCookie,
 
     if (request.method === 'GET' && path === '/api/auth/options') {
       send(response, 200, {
+        siteName: siteName(),
         email: { enabled: mailer.enabled },
         password: { minLength: PASSWORD_MIN_LENGTH, rule: PASSWORD_RULE_TEXT },
         codeMinutes: EMAIL_CODE_TTL_MINUTES,

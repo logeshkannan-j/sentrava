@@ -11,7 +11,8 @@ import { deepSeekConfig } from './deepseek.mjs'
 
 const DEFAULT_OLLAMA_URL = 'http://127.0.0.1:11434'
 const DEFAULT_TIMEOUT_MS = 120_000
-const OLLAMA_CALL_TIMEOUT_MS = 90_000
+// A warm qwen3:4b at 8K context on a 4 GB GPU can take ~120 s for the final answer after tool results.
+const OLLAMA_CALL_TIMEOUT_MS = 150_000
 const CLOUD_CALL_TIMEOUT_MS = 30_000
 const MAX_TOOL_OUTPUT = 6000
 // Small local models get shorter tool results and replies so the prompt fits a 4 GB GPU and answers stay quick.

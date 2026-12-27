@@ -1,5 +1,5 @@
 // Read a QR code with the device camera (see src/lib/camera-scan.ts for which browsers can).
-import { Camera, SwitchCamera, X } from 'lucide-react'
+import { SwitchCamera, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { CAMERA_SUPPORT_MESSAGE, detectorClass } from '../../lib/camera-scan'
 import { Button } from '../ui/primitives'
@@ -58,7 +58,11 @@ export function CameraQrScanner({ onResult, onClose }: { onResult: (value: strin
         void tick()
       } catch (cameraError) {
         const name = (cameraError as { name?: string } | null)?.name
-        setError(name === 'NotAllowedError' ? 'The camera is blocked. Allow the camera for this site in the browser settings.' : name === 'NotFoundError' ? 'No camera was found on this device.' : 'The camera could not be opened.')
+        setError(
+          name === 'NotAllowedError' ? 'The camera is blocked. Allow the camera for this site in the browser settings, or type the ID.'
+          : name === 'NotFoundError' ? 'No camera was found on this device. Type the ID instead.'
+          : 'The camera could not be opened. Close other apps that use it and try again, or type the ID.',
+        )
       }
     }
     void start()
@@ -71,18 +75,18 @@ export function CameraQrScanner({ onResult, onClose }: { onResult: (value: strin
 
   return (
     <div className="w-full">
-      <div className="relative mx-auto aspect-square w-full max-w-[300px] overflow-hidden rounded-xl border border-line-strong bg-black">
+      <div className="relative mx-auto aspect-square w-full max-w-[320px] overflow-hidden rounded-xl border border-line-strong bg-rail">
         <video ref={videoRef} playsInline muted autoPlay aria-label="Camera view for scanning a QR code" className="absolute inset-0 h-full w-full object-cover" />
-        <div className="pointer-events-none absolute inset-[14%] rounded-xl border-2 border-white/80 shadow-[0_0_0_999px_rgba(0,0,0,.35)]" aria-hidden="true" />
-        {!ready && !error && <div className="absolute inset-0 grid place-items-center text-ui font-semibold text-white/85"><span className="flex items-center gap-2"><Camera size={15} />Opening camera…</span></div>}
-        {error && <div className="absolute inset-0 grid place-items-center bg-black/80 p-5 text-center text-ui font-semibold leading-relaxed text-white" role="alert">{error}</div>}
+        {!error && <div className="pointer-events-none absolute inset-[14%] rounded-xl border-2 border-on-sign/80 shadow-[0_0_0_999px_var(--scrim)]" aria-hidden="true" />}
+        {!ready && !error && <div className="absolute inset-0 grid place-items-center text-ui font-semibold text-rail-text" role="status">Opening the camera…</div>}
+        {error && <div className="absolute inset-0 grid place-items-center bg-rail p-5 text-center text-ui font-semibold leading-relaxed text-rail-text" role="alert">{error}</div>}
       </div>
-      <p className="mt-2.5 text-center text-ui text-ink-2" aria-live="polite">{error ? 'Use a QR scanner or type the ID instead.' : 'Hold the card’s QR code inside the square.'}</p>
-      <div className="mt-3 flex justify-center gap-2">
+      {!error && <p className="mt-2.5 text-center text-ui text-ink-2">Hold the QR code inside the square.</p>}
+      <div className="mt-3 flex justify-center gap-2 max-sm:[&>button]:flex-1">
         {cameras > 1 && !error && (
-          <Button type="button" variant="secondary" size="md" icon={<SwitchCamera size={14} />} onClick={() => setFacing((current) => (current === 'environment' ? 'user' : 'environment'))}>Switch camera</Button>
+          <Button type="button" variant="secondary" size="lg" icon={<SwitchCamera size={16} />} onClick={() => setFacing((current) => (current === 'environment' ? 'user' : 'environment'))}>Switch camera</Button>
         )}
-        <Button type="button" variant="secondary" size="md" icon={<X size={14} />} onClick={() => { stop(); onClose() }}>Close camera</Button>
+        <Button type="button" variant="secondary" size="lg" icon={<X size={16} />} onClick={() => { stop(); onClose() }}>Close camera</Button>
       </div>
     </div>
   )

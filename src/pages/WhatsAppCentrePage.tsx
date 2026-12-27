@@ -1,14 +1,14 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowDownLeft, ArrowUpRight, ChevronDown, FileText, Loader2, MessageCircle, Phone, RefreshCw, Search, Send, Wrench } from 'lucide-react'
-import { useMemo, useState, type FormEvent, type ReactNode } from 'react'
+import { ArrowDownLeft, ArrowUpRight, ChevronDown, CircleAlert, Loader2, MessageCircle, MessageSquareReply, Phone, Search, Send } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { useApp } from '../lib/app-context'
 import { getRecords, getWhatsAppHealth, getWhatsAppStatus, sendWhatsApp } from '../lib/api'
 import { useCopyToClipboard, useDebounced } from '../lib/hooks'
-import { getNav, navKeyForRecord } from '../lib/navigation'
 import { registerDefinition } from '../lib/registers'
 import type { RecordRow, WhatsAppHealth, WhatsAppMessage, WhatsAppSendResponse, WhatsAppStatus } from '../lib/types'
-import { cn, formatDate, formatDateTime, formatRelative, statusTone } from '../lib/utils'
-import { Badge, Button, PageHeader, ProgressBar, SignMark } from '../components/ui/primitives'
+import { cn, formatDate, formatDateTime, formatTime, statusTone, todayISO } from '../lib/utils'
+import { KpiStrip, type KpiItem } from '../components/ui/kpi'
+import { Badge, Button, PageHeader, Panel, RefreshButton, SignMark } from '../components/ui/primitives'
 import { EmptyState, ErrorState, InlineAlert, Skeleton } from '../components/ui/states'
 import { SegmentedControl } from '../components/ui/tabs'
 import { useToast } from '../components/ui/toast'
@@ -23,6 +23,18 @@ const ENV_SAMPLE = [
   'WHATSAPP_GRAPH_VERSION=v21.0',
   'WHATSAPP_AUTHORIZED_USERS={"919876543210":{"role":"safety_officer","projects":["<project code>"],"name":"Meera S."}}',
 ].join('\n')
+
+/** Days of history in the small bar charts on the figures. */
+const SPARK_DAYS = 14
+/** Messages listed before "Show more". */
+const PAGE_SIZE = 25
+
+/** A search box earns its place only on a long log. */
+const SEARCH_FROM = 9
+/** The figure tiles show from this many messages. */
+const FIGURES_FROM = 6
+
+type LogFilter = 'all' | 'inbound' | 'sent' | 'failed'
 
 interface HelpExample { title: string; example: string; note: string }
 
@@ -46,7 +58,10 @@ function agentExamples(projectName: string | null): HelpExample[] {
 }
 
 function phoneLabel(phone: string) {
-  return phone ? `+${phone.replace(/^\+/, '')}` : 'Unknown number'
+  if (!phone) return 'Unknown number'
+  const digits = phone.replace(/^\+/, '')
+  // Indian mobile numbers read best in the usual 5 + 5 groups.
+  return /^91\d{10}$/.test(digits) ? `+91 ${digits.slice(2, 7)} ${digits.slice(7)}` : `+${digits}`
 }
 
 function statusWord(status: string) {
@@ -68,9 +83,49 @@ function splitFailure(detail: string): { reason: string; body: string } {
   return { reason, body }
 }
 
-function recordIcon(record: Pick<RecordRow, 'type' | 'module'>) {
-  const key = navKeyForRecord(record)
-  return key === 'dashboard' ? FileText : getNav(key).icon
+const isInbound = (message: WhatsAppMessage) => message.direction === 'inbound'
+const isFailed = (message: WhatsAppMessage) => message.status === 'failed'
+/** Handed to WhatsApp by this server: record alerts, typed messages and replies to staff. */
+const isSent = (message: WhatsAppMessage) => message.direction === 'outbound' && !isFailed(message)
+
+const pad = (value: number) => String(value).padStart(2, '0')
+
+/** The calendar day of a time on this device's clock, as YYYY-MM-DD. */
+function dayKey(iso: string): string {
+  const date = new Date(iso)
+  return Number.isNaN(date.getTime()) ? '' : `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+}
+
+function dayHeading(day: string): string {
+  if (day === todayISO()) return 'Today'
+  if (day === todayISO(-1)) return 'Yesterday'
+  const weekday = new Intl.DateTimeFormat('en-IN', { weekday: 'long' }).format(new Date(`${day}T00:00:00`))
+  return `${weekday}, ${formatDate(day)}`
+}
+
+/** Messages a day over the last SPARK_DAYS days, oldest first, for the figures' bar charts. */
+function perDay(messages: WhatsAppMessage[], keep: (message: WhatsAppMessage) => boolean): number[] {
+  const counts = new Map<string, number>()
+  for (const message of messages) {
+    if (!keep(message)) continue
+    const day = dayKey(message.createdAt)
+    counts.set(day, (counts.get(day) ?? 0) + 1)
+  }
+  return Array.from({ length: SPARK_DAYS }, (_, index) => counts.get(todayISO(index - (SPARK_DAYS - 1))) ?? 0)
+}
+
+/** Staff messages that got something back: a message sent to the same number after them. */
+function answeredCount(messages: WhatsAppMessage[]): number {
+  const waiting = new Map<string, number>()
+  let answered = 0
+  for (const message of [...messages].sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
+    if (isInbound(message)) waiting.set(message.phone, (waiting.get(message.phone) ?? 0) + 1)
+    else if (isSent(message) && waiting.get(message.phone)) {
+      answered += waiting.get(message.phone) ?? 0
+      waiting.delete(message.phone)
+    }
+  }
+  return answered
 }
 
 type ConnectionTone = 'success' | 'critical' | 'warning' | 'neutral'
@@ -80,7 +135,7 @@ interface Connection { tone: ConnectionTone; badge: string; title: string; text:
 function connectionOf(status: WhatsAppStatus, health: WhatsAppHealth | undefined, checking: boolean, agentOn: boolean): Connection {
   const notSetUp: Connection = {
     tone: 'neutral', badge: 'Not set up', title: 'WhatsApp is not set up yet',
-    text: 'Messages can’t be sent or received until IT adds the WhatsApp account details to the settings file. The steps are under “For your IT person” at the bottom of this page.',
+    text: 'Messages can’t be sent or received until IT adds the WhatsApp account details. The steps are under “For your IT person” at the end of this page.',
   }
   if (!status.configured) return notSetUp
   if (!health) {
@@ -94,39 +149,58 @@ function connectionOf(status: WhatsAppStatus, health: WhatsAppHealth | undefined
     return { tone: 'success', badge: 'Connected', title: 'WhatsApp is connected', text: `${from}Messages from staff arrive here and get ${agentOn ? 'an answer from Biggie' : 'an automatic reply'}.` }
   }
   if (meta.state === 'token_invalid') {
-    return { tone: 'critical', badge: 'Not working', title: 'Not working: the WhatsApp access has expired', text: 'Create a new access token in Meta and put it in the settings file. Until then, messages can’t be sent or received.' }
+    return { tone: 'critical', badge: 'Not working', title: 'The WhatsApp access has expired', text: 'Ask IT to create a new access token in Meta and put it in the settings file. Until then messages can’t be sent or received.' }
   }
   if (meta.state === 'unconfigured') return notSetUp
   return { tone: 'warning', badge: 'Needs attention', title: 'Couldn’t reach WhatsApp just now', text: 'WhatsApp (Meta) did not answer the connection check. It may still be working. Check again in a few minutes.' }
 }
 
+/** One message in the log: time, number and result, then the words sent or received. */
 function MessageRow({ message, actorLabel, projectLabel, onOpenRecord }: { message: WhatsAppMessage; actorLabel: string | null; projectLabel: string | null; onOpenRecord: (record: { id: string }) => void }) {
   const [expanded, setExpanded] = useState(false)
-  const inbound = message.direction === 'inbound'
-  const failed = message.status === 'failed'
+  const inbound = isInbound(message)
+  const failed = isFailed(message)
   const tone = failed ? 'critical' : inbound ? 'info' : message.status === 'sent' ? 'success' : 'neutral'
   const failure = failed ? splitFailure(message.detail) : null
   const text = failure ? failure.body : message.detail
-  const long = text.length > 180
+  // Offer "Show all" only when the words really run past three lines at this width.
+  const textRef = useRef<HTMLSpanElement>(null)
+  const [overflowing, setOverflowing] = useState(false)
+  useEffect(() => {
+    const element = textRef.current
+    if (!element || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => setOverflowing(element.scrollHeight > element.clientHeight + 1))
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
+  const long = expanded || overflowing
   return (
-    <li className="px-4 py-3 sm:px-5">
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <span className="shrink-0 text-ink-3" aria-hidden="true">{inbound ? <ArrowDownLeft size={15} /> : <ArrowUpRight size={15} />}</span>
-        <span className="text-ui font-bold text-ink">{inbound ? 'From' : 'To'} {phoneLabel(message.phone)}</span>
-        <Badge tone={tone}>{statusWord(message.status)}</Badge>
-        {actorLabel && <span className="truncate text-label text-ink-2">{inbound ? 'linked to' : 'by'} <span className="font-semibold text-ink">{actorLabel}</span></span>}
-        {projectLabel && <span className="truncate text-label text-ink-2">{projectLabel}</span>}
-        <span className="ml-auto shrink-0 text-label text-ink-2" title={formatDateTime(message.createdAt)}>{formatRelative(message.createdAt)}</span>
-      </div>
-      <div className="mt-1.5 flex flex-wrap items-start gap-2 sm:pl-6">
-        <div className="min-w-0 flex-1 basis-full sm:basis-0">
-          {failure && <p className="mb-1 text-label font-semibold text-ink">Reason: {failure.reason}</p>}
-          {(text || !failure) && <p className={cn('whitespace-pre-wrap break-words rounded-md bg-surface-2 px-2.5 py-1.5 text-ui leading-relaxed text-ink', !expanded && 'line-clamp-2')}>{text || '—'}</p>}
+    <li className="grid grid-cols-[4.25rem_minmax(0,1fr)] gap-x-3 px-4 py-3 sm:px-5 @3xl:grid-cols-[5rem_minmax(0,1fr)] @3xl:gap-x-5">
+      <time dateTime={message.createdAt} title={formatDateTime(message.createdAt)} className="tabular whitespace-nowrap pt-0.5 text-label font-semibold text-ink-2">{formatTime(message.createdAt)}</time>
+      <div className="min-w-0">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="tabular text-ui font-semibold text-ink">{inbound ? 'From' : 'To'} {phoneLabel(message.phone)}</span>
+          <Badge tone={tone}>{statusWord(message.status)}</Badge>
         </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-1">
-          {long && <button type="button" onClick={() => setExpanded((current) => !current)} className="h-10 rounded-md px-2 text-label font-semibold text-ink-2 hover:bg-surface-3 hover:text-ink">{expanded ? 'Less' : 'More'}</button>}
-          {message.recordId && <button type="button" onClick={() => onOpenRecord({ id: message.recordId as string })} className="inline-flex h-10 items-center gap-1 rounded-md px-2 text-label font-semibold text-action hover:bg-info-soft">Open record</button>}
-        </div>
+        {(actorLabel || projectLabel) && (
+          <div className="mt-0.5 text-label text-ink-2">
+            {actorLabel && <>{inbound ? 'Linked to ' : 'By '}<span className="font-semibold text-ink">{actorLabel}</span></>}
+            {actorLabel && projectLabel ? ', ' : ''}
+            {projectLabel}
+          </div>
+        )}
+        {failure && <p className="mt-1.5 text-label font-semibold text-ink">Reason: {failure.reason}</p>}
+        {(text || !failure) && (
+          <p className="mt-1.5 rounded-md bg-surface-2 px-2.5 py-1.5 text-ui leading-relaxed text-ink">
+            <span ref={textRef} className={cn('block whitespace-pre-wrap break-words', !expanded && 'line-clamp-3')}>{text || '—'}</span>
+          </p>
+        )}
+        {(long || message.recordId) && (
+          <div className="-ml-2 mt-0.5 flex flex-wrap items-center">
+            {long && <button type="button" onClick={() => setExpanded((current) => !current)} aria-expanded={expanded} className="h-10 rounded-md px-2 text-label font-semibold text-ink-2 hover:bg-surface-3 hover:text-ink">{expanded ? 'Show less' : 'Show all'}</button>}
+            {message.recordId && <button type="button" onClick={() => onOpenRecord({ id: message.recordId as string })} className="inline-flex h-10 items-center gap-1 rounded-md px-2 text-label font-semibold text-action hover:bg-info-soft">Open record</button>}
+          </div>
+        )}
       </div>
     </li>
   )
@@ -141,6 +215,58 @@ function TechRow({ label, children }: { label: string; children: ReactNode }) {
   )
 }
 
+const detailsSummary = 'flex min-h-12 cursor-pointer list-none items-center gap-3 px-4 py-2.5 text-ui font-semibold text-ink transition-colors hover:bg-surface-2 sm:px-5 [&::-webkit-details-marker]:hidden'
+
+/** What staff can send from their phone, and the limits that keep it safe and free. */
+function StaffGuide({ agentOn, examples, freeTier, linkedPhones, canManageUsers, onOpenUsers }: {
+  agentOn: boolean
+  examples: HelpExample[]
+  freeTier?: WhatsAppHealth['freeTier']
+  linkedPhones: number
+  canManageUsers: boolean
+  onOpenUsers: () => void
+}) {
+  return (
+    <details className="group">
+      <summary className={detailsSummary}>
+        <span className="min-w-0 flex-1">How staff use it</span>
+        <ChevronDown size={16} className="shrink-0 text-ink-3 transition-transform group-open:rotate-180" aria-hidden="true" />
+      </summary>
+      <div className="border-t border-line-soft p-4 sm:p-5">
+        <h3 className="text-ui font-semibold text-ink">{agentOn ? 'Staff can write normally, for example:' : 'Messages staff can send:'}</h3>
+        <ul className="mt-3 grid gap-x-8 gap-y-4 @3xl:grid-cols-2">
+          {examples.map((item) => (
+            <li key={item.title} className="min-w-0">
+              <div className="text-label font-semibold text-ink-2">{item.title}</div>
+              <p className="mt-1 whitespace-pre-wrap break-words rounded-md bg-surface-2 px-2.5 py-1.5 text-ui leading-relaxed text-ink">“{item.example}”</p>
+              <p className="mt-1.5 text-label leading-relaxed text-ink-2">{item.note}</p>
+            </li>
+          ))}
+        </ul>
+        <div className="mt-5 grid gap-x-8 gap-y-3 border-t border-line-soft pt-4 text-label leading-relaxed text-ink-2 @3xl:grid-cols-2">
+          <p className="flex gap-2.5">
+            <SignMark tone="success" size={12} className="mt-1 shrink-0" />
+            <span>
+              <span className="font-semibold text-ink">Safe by design. </span>
+              Only linked phones get answers ({linkedPhones.toLocaleString('en-IN')} linked now), and unknown numbers get no data. Each person only sees records their role and project allow. {agentOn ? 'Biggie can read and prepare drafts, but nothing is saved or changed until the person replies YES.' : 'Records are only created when the person’s role allows it.'}
+              {canManageUsers && <> <button type="button" onClick={onOpenUsers} className="font-semibold text-action underline-offset-2 hover:underline">Add staff phones</button></>}
+            </span>
+          </p>
+          {freeTier && (
+            <p className="flex gap-2.5">
+              <SignMark tone="info" size={12} className="mt-1 shrink-0" />
+              <span>
+                <span className="font-semibold text-ink">Never charged. </span>
+                Meta gives {freeTier.limit.toLocaleString('en-IN')} free replies a month. With no payment card on the WhatsApp account, replies pause after that until {formatDate(freeTier.resetsOn)}. Messages staff send in are always free.
+              </span>
+            </p>
+          )}
+        </div>
+      </div>
+    </details>
+  )
+}
+
 /** Setup details for whoever looks after the server: hidden by default so site staff see plain words only. */
 function TechnicalDetails({ status, health, copied, onCopy }: { status: WhatsAppStatus; health?: WhatsAppHealth; copied: string | null; onCopy: (text: string, key: string, done: string) => void }) {
   const meta = health?.meta
@@ -150,24 +276,20 @@ function TechnicalDetails({ status, health, copied, onCopy }: { status: WhatsApp
     <button type="button" onClick={() => onCopy(text, key, done)} className="h-10 rounded-md px-2 text-label font-semibold text-action hover:bg-info-soft">{copied === key ? 'Copied' : 'Copy'}</button>
   )
   return (
-    <details className="surface group overflow-hidden">
-      <summary className="flex min-h-10 cursor-pointer list-none items-center gap-2.5 px-4 py-3 sm:px-5 [&::-webkit-details-marker]:hidden">
-        <Wrench size={16} className="shrink-0 text-ink-3" />
-        <span className="min-w-0 flex-1">
-          <span className="block text-body font-bold text-ink">For your IT person</span>
-          <span className="block text-label text-ink-2">Connection settings, webhook and AI model. Site staff don’t need this.</span>
-        </span>
-        <ChevronDown size={16} className="shrink-0 text-ink-3 transition-transform group-open:rotate-180" />
+    <details className="group">
+      <summary className={detailsSummary}>
+        <span className="min-w-0 flex-1">For your IT person</span>
+        <ChevronDown size={16} className="shrink-0 text-ink-3 transition-transform group-open:rotate-180" aria-hidden="true" />
       </summary>
-      <div className="grid gap-4 border-t border-line-soft p-4 sm:p-5 lg:grid-cols-2">
-        <div className="space-y-4">
+      <div className="grid gap-5 border-t border-line-soft p-4 sm:p-5 @4xl:grid-cols-2 @4xl:gap-8">
+        <div className="min-w-0 space-y-5">
           <div>
             <h3 className="mb-1.5 text-ui font-semibold text-ink">Set-up steps</h3>
             <ol className="list-decimal space-y-1.5 pl-5 text-label leading-relaxed text-ink-2">
               <li>Create a WhatsApp Business app in Meta and note its access token and phone number ID.</li>
               <li>Copy the settings file example below into the server’s settings file and fill in your values.</li>
               <li>Restart the server, then give Meta the webhook link shown under Webhook.</li>
-              <li>Add each staff member’s WhatsApp number to their account under Users &amp; Access.</li>
+              <li>Add each staff member’s WhatsApp number to their account under Users and access.</li>
             </ol>
           </div>
           <div>
@@ -181,14 +303,14 @@ function TechnicalDetails({ status, health, copied, onCopy }: { status: WhatsApp
             {meta?.message && <p className="mt-2 whitespace-pre-wrap break-words rounded-md bg-critical-soft px-2.5 py-1.5 text-label leading-relaxed text-ink">{meta.message}</p>}
             <ul className="mt-2 space-y-1.5 text-label leading-relaxed text-ink-2">
               {meta?.state === 'token_invalid' && <li>Create a never-expiring <b>System User</b> token (in Meta Business Settings, under Users, then System users), set it as WHATSAPP_ACCESS_TOKEN in .env and restart the server.</li>}
-              {meta?.testNumber && <li>This is Meta’s free test number: it only talks to up to 5 phone numbers verified in Meta → WhatsApp → API Setup.</li>}
+              {meta?.testNumber && <li>This is Meta’s free test number: it only talks to up to 5 phone numbers verified in Meta, under WhatsApp, then API Setup.</li>}
               {meta?.state === 'ok' && (
                 <li>
                   {deliveringHere
                     ? 'Meta delivers incoming messages to this server’s current link (updated automatically on every start).'
                     : meta.deliveringTo
                       ? `Meta delivers to a different link than this server’s current one.${publicUrl ? ' Restart npm run dev:full to update it.' : ''}`
-                      : 'Meta has no callback URL yet. Do the one-time webhook setup in the Meta app (WhatsApp → Configuration).'}
+                      : 'Meta has no callback URL yet. Do the one-time webhook setup in the Meta app (under WhatsApp, then Configuration).'}
                 </li>
               )}
             </ul>
@@ -209,7 +331,7 @@ function TechnicalDetails({ status, health, copied, onCopy }: { status: WhatsApp
             </dl>
           </div>
         </div>
-        <div className="space-y-4">
+        <div className="min-w-0 space-y-5">
           <div>
             <h3 className="mb-1.5 text-ui font-semibold text-ink">Webhook</h3>
             <div className="rounded-md bg-surface-2 px-3 py-2.5">
@@ -241,7 +363,7 @@ function TechnicalDetails({ status, health, copied, onCopy }: { status: WhatsApp
               {copyButton(ENV_SAMPLE, 'env', 'Example settings copied')}
             </div>
             <pre className="muted-scroll overflow-x-auto rounded-md border border-line bg-surface-2 px-3 py-2.5 font-mono text-label leading-relaxed text-ink">{ENV_SAMPLE}</pre>
-            <p className="mt-2 text-label leading-relaxed text-ink-2">Optional: WHATSAPP_API_BASE_URL points at a mock or proxy; WHATSAPP_GRAPH_VERSION overrides v21.0. Restart the server after changing the file. Staff can also be linked by adding a phone number to their account under Users &amp; Access.</p>
+            <p className="mt-2 text-label leading-relaxed text-ink-2">Optional: WHATSAPP_API_BASE_URL points at a mock or proxy; WHATSAPP_GRAPH_VERSION overrides v21.0. Restart the server after changing the file. Staff can also be linked by adding a phone number to their account under Users and access.</p>
           </div>
         </div>
       </div>
@@ -296,7 +418,9 @@ export function WhatsAppCentrePage() {
   const [lastSent, setLastSent] = useState<WhatsAppSendResponse | null>(null)
 
   // Log filter state
-  const [logFilter, setLogFilter] = useState<'all' | 'inbound' | 'outbound' | 'failed'>('all')
+  const [logFilter, setLogFilter] = useState<LogFilter>('all')
+  const [logSearch, setLogSearch] = useState('')
+  const [shown, setShown] = useState(PAGE_SIZE)
 
   const recordsQuery = useQuery({
     queryKey: ['wa-share-records', projectId, debouncedRecordQuery],
@@ -307,18 +431,18 @@ export function WhatsAppCentrePage() {
   const shareRecords = recordsQuery.data?.records ?? []
   const selectedDefinition = selectedRecord ? registerDefinition(selectedRecord.type) : null
 
-  const counts = useMemo(() => ({
-    sent: messages.filter((item) => item.direction === 'outbound' && item.status === 'sent').length,
-    failed: messages.filter((item) => item.direction === 'outbound' && item.status === 'failed').length,
-    inbound: messages.filter((item) => item.direction === 'inbound').length,
-  }), [messages])
-
-  const filteredMessages = useMemo(() => messages.filter((item) => {
-    if (logFilter === 'inbound') return item.direction === 'inbound'
-    if (logFilter === 'outbound') return item.direction === 'outbound'
-    if (logFilter === 'failed') return item.status === 'failed'
-    return true
-  }), [messages, logFilter])
+  const figures = useMemo(() => {
+    const failedMessages = messages.filter((item) => item.direction === 'outbound' && isFailed(item))
+    const sentMessages = messages.filter(isSent)
+    return {
+      inbound: messages.filter(isInbound).length,
+      sent: sentMessages.length,
+      failed: failedMessages.length,
+      answered: answeredCount(messages),
+      receivedPerDay: perDay(messages, isInbound),
+      sentPerDay: perDay(messages, isSent),
+    }
+  }, [messages])
 
   const currentProject = projects.find((project) => project.id === projectId) ?? (projects.length === 1 ? projects[0] : undefined)
   const projectName = (id: string) => projects.find((project) => project.id === id)?.name ?? null
@@ -327,6 +451,46 @@ export function WhatsAppCentrePage() {
     if (actorId === context?.actorId) return 'you'
     return actorId === 'local-developer' ? 'the local test account' : actorId
   }
+
+  // The filter offers only the kinds of message that are in the log, and shows only when there are two or more.
+  const kinds = [
+    { value: 'inbound' as const, label: 'Received', count: figures.inbound },
+    { value: 'sent' as const, label: 'Sent', count: figures.sent },
+    { value: 'failed' as const, label: 'Not sent', count: messages.filter(isFailed).length },
+  ].filter((kind) => kind.count > 0)
+  const filterOptions: Array<{ value: LogFilter; label: string }> = kinds.length > 1
+    ? [{ value: 'all', label: 'All' }, ...kinds.map(({ value, label }) => ({ value, label }))]
+    : []
+  const activeFilter: LogFilter = filterOptions.some((option) => option.value === logFilter) ? logFilter : 'all'
+  const showLogSearch = messages.length >= SEARCH_FROM
+
+  const filteredMessages = useMemo(() => {
+    const words = showLogSearch ? logSearch.trim().toLowerCase() : ''
+    const digits = words.replace(/\D/g, '')
+    return messages.filter((item) => {
+      if (activeFilter === 'inbound' && !isInbound(item)) return false
+      if (activeFilter === 'sent' && !isSent(item)) return false
+      if (activeFilter === 'failed' && !isFailed(item)) return false
+      if (!words) return true
+      return item.detail.toLowerCase().includes(words)
+        || (digits.length >= 3 && item.phone.includes(digits))
+        || statusWord(item.status).toLowerCase().includes(words)
+    })
+  }, [messages, activeFilter, logSearch, showLogSearch])
+
+  const visibleMessages = filteredMessages.slice(0, shown)
+  const dayGroups = useMemo(() => {
+    const groups: Array<{ day: string; items: WhatsAppMessage[] }> = []
+    for (const item of visibleMessages) {
+      const day = dayKey(item.createdAt)
+      const last = groups[groups.length - 1]
+      if (last && last.day === day) last.items.push(item)
+      else groups.push({ day, items: [item] })
+    }
+    return groups
+  }, [visibleMessages])
+
+  const clearLogFilters = () => { setLogFilter('all'); setLogSearch(''); setShown(PAGE_SIZE) }
 
   const refresh = () => {
     void statusQuery.refetch()
@@ -342,12 +506,21 @@ export function WhatsAppCentrePage() {
   const agent = status?.agent
   const agentOn = Boolean(agent?.enabled)
   const connection = status ? connectionOf(status, health, healthQuery.isLoading || healthRefreshing, agentOn) : null
-    const examples = agentOn ? agentExamples(currentProject?.name ?? null) : ruleExamples(currentProject?.id ?? null)
+  const examples = agentOn ? agentExamples(currentProject?.name ?? null) : ruleExamples(currentProject?.id ?? null)
   const linkedPhones = (status?.registeredPhoneUsers ?? 0) + (status?.authorizedSenders ?? 0)
   const freeTier = health?.freeTier
-  const freePercent = freeTier ? Math.min(100, Math.round((freeTier.used / Math.max(1, freeTier.limit)) * 100)) : 0
+  const usedShare = freeTier ? Math.min(1, freeTier.used / Math.max(1, freeTier.limit)) : 0
   const nearLimit = freeTier ? freeTier.used >= freeTier.limit * 0.9 : false
   const tokenExpired = health?.meta.state === 'token_invalid'
+  const canManageUsers = Boolean(context?.canManageUsers)
+  const checking = connection?.badge === 'Checking'
+  // When WhatsApp isn't working the page says so once, under its title.
+  const connectionAlert: { tone: 'critical' | 'warning'; title: string; text: string } | null = !connection || connection.tone === 'success' || checking
+    ? null
+    : { tone: connection.tone === 'critical' ? 'critical' : 'warning', title: connection.title, text: connection.text }
+  // The form is left out for a role that cannot send, and while sending is certain to fail: WhatsApp is not set up
+  // or its access has expired. The alert under the title says what to do.
+  const showComposer = canSend && configured && connection?.tone !== 'critical'
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
@@ -376,7 +549,8 @@ export function WhatsAppCentrePage() {
     }
   }
 
-  const sendErrorHint = sendError
+  // What to do about a failed send, unless the page already says it at the top.
+  const sendErrorHint = sendError && !connectionAlert
     ? sendError.toLowerCase().includes('not configured')
       ? ' WhatsApp is not set up yet. Ask IT to finish the setup.'
       : tokenExpired || /auth|token/i.test(sendError)
@@ -384,153 +558,148 @@ export function WhatsAppCentrePage() {
         : ''
     : ''
 
+  // A small chart of the last days is drawn only when at least three of them have messages.
+  const enoughDays = (days: number[]) => days.filter((count) => count > 0).length >= 3
+  const kpis: KpiItem[] = [
+    {
+      id: 'received', label: 'Received', value: figures.inbound, icon: ArrowDownLeft, tone: 'info',
+      hint: figures.inbound ? `${figures.answered.toLocaleString('en-IN')} answered` : undefined,
+      ...(enoughDays(figures.receivedPerDay) ? { spark: figures.receivedPerDay, sparkKind: 'bars' as const } : {}),
+    },
+    {
+      id: 'sent', label: 'Sent', value: figures.sent, icon: ArrowUpRight, tone: 'success',
+      ...(enoughDays(figures.sentPerDay) ? { spark: figures.sentPerDay, sparkKind: 'bars' as const } : {}),
+    },
+    { id: 'failed', label: 'Not sent', value: figures.failed, icon: CircleAlert, tone: figures.failed ? 'critical' : 'neutral' },
+    ...(freeTier ? [{
+      id: 'free', label: 'Free replies left', value: freeTier.remaining, unit: `of ${freeTier.limit.toLocaleString('en-IN')}`, icon: MessageSquareReply,
+      tone: nearLimit ? 'critical' as const : usedShare >= 0.75 ? 'warning' as const : 'success' as const,
+      hint: `Resets ${formatDate(freeTier.resetsOn)}`,
+    }] : []),
+  ]
+
   return (
     <div className="space-y-6">
       <PageHeader
         title="WhatsApp centre"
-        description="Send record alerts to staff on WhatsApp, and let linked staff ask Biggie about site records or report issues from their phone."
         actions={
-          <Button variant="secondary" icon={<RefreshCw size={15} className={statusQuery.isFetching ? 'animate-spin' : ''} />} onClick={refresh}>Refresh</Button>
+          <>
+            <RefreshButton onClick={refresh} busy={statusQuery.isFetching} />
+            {configured && <Button variant="secondary" loading={healthRefreshing} onClick={() => void refreshHealth()}>Check connection</Button>}
+          </>
         }
       />
 
       {statusQuery.isError && <ErrorState message={(statusQuery.error as Error).message} onRetry={refresh} />}
 
       {statusQuery.isLoading && (
-        <div className="surface space-y-3 p-5"><Skeleton className="h-5 w-56" /><Skeleton className="h-3 w-full max-w-xl" /><Skeleton className="h-3 w-2/3" /></div>
+        <div className="surface space-y-3 p-5" aria-busy="true"><Skeleton className="h-5 w-56" /><Skeleton className="h-3 w-full max-w-xl" /><Skeleton className="h-3 w-2/3" /></div>
       )}
 
       {status && connection && (
         <>
-          {/* Connection status, from the live check with Meta */}
-          <section className="surface p-4 sm:p-5" role={connection.tone === 'critical' ? 'alert' : 'status'}>
-            <div className="flex flex-wrap items-start gap-3">
-              {connection.badge === 'Checking' ? <Loader2 size={20} className="mt-1 animate-spin text-ink-3" aria-hidden="true" /> : <SignMark tone={connection.tone} size={20} className="mt-1" />}
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="font-display text-title font-semibold text-ink">{connection.title}</h2>
-                </div>
-                <p className="mt-1 max-w-[70ch] text-body leading-relaxed text-ink-2">{connection.text}</p>
-                <p className="mt-2 text-label text-ink-2">
-                  {agent ? (agentOn ? 'Biggie replies are on. ' : 'Basic automatic replies. ') : ''}
-                  {linkedPhones} staff phone{linkedPhones === 1 ? '' : 's'} linked.
-                  {freeTier ? ` ${freeTier.remaining.toLocaleString('en-IN')} free replies left this month.` : ''}
-                  {status.pendingReplies ? ` Replying to ${status.pendingReplies} now.` : ''}
-                </p>
-              </div>
-              {configured && (
-                <Button variant="secondary" className="w-full sm:w-auto" icon={<RefreshCw size={15} className={healthRefreshing ? 'animate-spin' : undefined} />} onClick={() => void refreshHealth()} disabled={healthRefreshing}>
-                  Check again
-                </Button>
-              )}
-            </div>
-          </section>
+          {connectionAlert && <InlineAlert tone={connectionAlert.tone} title={connectionAlert.title}>{connectionAlert.text}</InlineAlert>}
 
-          <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
-            {/* Composer */}
-            <section className="surface overflow-hidden">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line-soft px-4 py-3 sm:px-5">
-                <h2 className="font-display text-title font-semibold text-ink">Send a WhatsApp message</h2>
-                <Badge tone={connection.tone}>{connection.badge}</Badge>
-              </div>
+          {/* Figures sum up a log; a log of a few rows is read faster than its figures. */}
+          {messages.length >= FIGURES_FROM && <KpiStrip items={kpis} columns={4} hideWhenEmpty label="WhatsApp messages" />}
 
-              {!canSend ? (
-                <div className="p-4 sm:p-5">
-                  <InlineAlert tone="warning" title="Your role can’t send WhatsApp messages">You can see the messages you sent or received in the log below. Ask a supervisor or safety officer to send one.</InlineAlert>
-                </div>
-              ) : (
-                <form onSubmit={submit} className="space-y-4 p-4 sm:p-5" noValidate>
-                  {(connection.tone === 'critical' || !configured) && (
-                    <InlineAlert tone={connection.tone === 'critical' ? 'critical' : 'warning'} title={connection.tone === 'critical' ? 'Messages will not be delivered' : 'WhatsApp is not set up yet'}>
-                      {connection.tone === 'critical' ? 'WhatsApp is disconnected, so anything you send now will fail. It will be kept in the log as not sent.' : 'Anything you send now will fail and be kept in the log as not sent.'}
-                    </InlineAlert>
-                  )}
+          <div className={cn('grid gap-5', showComposer && 'xl:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]')}>
+            {/* Sending: first on a phone, on the right on a wide screen. */}
+            {showComposer && (
+              <Panel
+                title="Send a message"
+                className="@container self-start xl:order-2"
+                action={checking
+                  ? <Badge tone="neutral" icon={<Loader2 size={12} className="animate-spin" />}>Checking</Badge>
+                  : connection.tone === 'success' ? <Badge tone="success">{connection.badge}</Badge> : undefined}
+              >
+                <form onSubmit={submit} className="space-y-4" noValidate>
                   <SegmentedControl
                     value={mode}
                     onChange={(value) => { setMode(value); setSendError(null) }}
-                    options={[{ value: 'record', label: 'Share a record', icon: <FileText size={15} /> }, { value: 'custom', label: 'Write a message', icon: <MessageCircle size={15} /> }]}
+                    options={[{ value: 'record', label: 'Share a record' }, { value: 'custom', label: 'Write a message' }]}
+                    className="w-full [&>button]:flex-1 [&>button]:justify-center"
                   />
 
-                  <label className="block">
-                    <span className="label">WhatsApp number</span>
-                    <span className="relative block">
-                      <Phone size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-3" />
-                      <input value={to} onChange={(event) => setTo(event.target.value)} className="field pl-9" placeholder="+91 98765 43210" inputMode="tel" autoComplete="off" aria-label="WhatsApp number" />
-                    </span>
-                    <span className="mt-1.5 block text-label leading-relaxed text-ink-2">Include the country code (+91 for India). Spaces don’t matter.</span>
-                  </label>
-
-                  {mode === 'record' ? (
-                    <div className="space-y-3">
-                      <div>
-                        <span className="label">Record to share</span>
-                        {selectedRecord ? (
-                          <div className="rounded-lg border border-action bg-info-soft p-3">
-                            <div className="flex flex-wrap items-start justify-between gap-2">
-                              <div className="min-w-0">
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <Badge tone={statusTone(selectedRecord.status)}>{selectedRecord.status}</Badge>
-                                  {selectedRecord.priority && <Badge tone="neutral">{selectedRecord.priority}</Badge>}
-                                  <span className="tabular text-label font-semibold text-ink-2">{selectedRecord.code}</span>
-                                </div>
-                                <div className="mt-1 text-body font-bold text-ink">{selectedRecord.name}</div>
-                                <div className="mt-0.5 text-label text-ink-2">{selectedDefinition?.label ?? selectedRecord.type}. {selectedDefinition?.dateLabel ?? 'Due date'} {formatDate(selectedRecord.date)}. {selectedDefinition?.ownerLabel ?? 'Owner'}: {selectedRecord.owner}</div>
-                              </div>
-                              <Button variant="secondary" onClick={() => { setSelectedRecord(null); setSendError(null) }}>Choose another</Button>
-                            </div>
-                            <p className="mt-2 text-label leading-relaxed text-ink-2">The message is built from the record as it is when you send: type, title, status, date, owner and key details.</p>
-                          </div>
-                        ) : (
-                          <>
-                            <div className="relative">
-                              <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-3" />
-                              <input value={recordQuery} onChange={(event) => setRecordQuery(event.target.value)} className="field pl-9" placeholder="Search by title, number or owner" aria-label="Search records to share" autoComplete="off" />
-                              {recordsQuery.isFetching && <Loader2 size={15} className="absolute right-3 top-1/2 -translate-y-1/2 animate-spin text-ink-3" />}
-                            </div>
-                            <div className="muted-scroll mt-2 max-h-[228px] space-y-1 overflow-y-auto pr-1">
-                              {recordsQuery.isLoading && Array.from({ length: 4 }).map((_, index) => <div key={index} className="rounded-lg border border-line-soft p-2.5"><Skeleton className="h-3 w-2/3" /><Skeleton className="mt-1.5 h-2.5 w-1/3" /></div>)}
-                              {recordsQuery.isError && <p className="rounded-lg bg-critical-soft px-3 py-2 text-ui text-ink">{(recordsQuery.error as Error).message}</p>}
-                              {!recordsQuery.isLoading && !recordsQuery.isError && shareRecords.length === 0 && (
-                                <p className="rounded-lg bg-surface-2 px-3 py-4 text-center text-ui leading-relaxed text-ink-2">
-                                  {projectId === 'all' ? 'Choose a project in the top bar to search its records.' : 'No records match this search.'}
-                                </p>
-                              )}
-                              {shareRecords.map((record) => {
-                                const Icon = recordIcon(record)
-                                const label = registerDefinition(record.type)?.label ?? record.module
-                                return (
-                                  <button
-                                    key={record.id}
-                                    type="button"
-                                    onClick={() => { setSelectedRecord(record); setSendError(null) }}
-                                    className="flex min-h-12 w-full items-center gap-2.5 rounded-lg border border-line-soft bg-surface px-2.5 py-2 text-left transition-colors hover:border-line-strong hover:bg-surface-2"
-                                  >
-                                    <span className="shrink-0 text-ink-3" title={label} aria-hidden="true"><Icon size={16} /></span>
-                                    <span className="min-w-0 flex-1">
-                                      <span className="block truncate text-ui font-bold text-ink">{record.name}</span>
-                                      <span className="mt-0.5 block truncate text-label text-ink-2">{label}, {formatDate(record.date)}, <span className="tabular">{record.code}</span></span>
-                                    </span>
-                                    <Badge tone={statusTone(record.status)}>{record.status}</Badge>
-                                  </button>
-                                )
-                              })}
-                            </div>
-                          </>
-                        )}
-                      </div>
-                      <label className="block">
-                        <span className="label">Message heading</span>
-                        <input value={intro} onChange={(event) => setIntro(event.target.value)} maxLength={80} className="field" placeholder={DEFAULT_INTRO} aria-label="Message heading" />
-                        <span className="mt-1.5 block text-label text-ink-2">Shown in bold at the top, for example “Observation alert” or “Permit expiring today”.</span>
-                      </label>
-                    </div>
-                  ) : (
-                    <label className="block">
-                      <span className="label flex items-center justify-between gap-2"><span>Message</span><span className="tabular font-medium text-ink-2">{message.length} / 4096</span></span>
-                      <textarea value={message} onChange={(event) => setMessage(event.target.value)} rows={5} maxLength={4096} className="field resize-y leading-relaxed" placeholder="Write your message" aria-label="WhatsApp message" />
-                      <span className="mt-1.5 block text-label leading-relaxed text-ink-2">Plain text only. The message is kept in the log below; it isn’t added to any register.</span>
+                  <div className="grid gap-4 @3xl:grid-cols-2 @3xl:gap-x-5">
+                    <label className="block min-w-0 @3xl:col-start-1 @3xl:row-start-1">
+                      <span className="label">WhatsApp number</span>
+                      <span className="relative block">
+                        <Phone size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-3" />
+                        <input value={to} onChange={(event) => setTo(event.target.value)} className="field pl-9" placeholder="+91 98765 43210" inputMode="tel" autoComplete="off" aria-label="WhatsApp number" />
+                      </span>
+                      <span className="mt-1.5 block text-label leading-snug text-ink-2">With the country code, such as +91.</span>
                     </label>
-                  )}
+
+                    {mode === 'record' ? (
+                      <>
+                        <div className="min-w-0 @3xl:col-start-2 @3xl:row-span-2 @3xl:row-start-1">
+                          <span className="label">Record to share</span>
+                          {selectedRecord ? (
+                            <div className="rounded-lg border border-action bg-info-soft p-3">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <Badge tone={statusTone(selectedRecord.status)}>{selectedRecord.status}</Badge>
+                                <span className="tabular text-label font-semibold text-ink-2">{selectedRecord.code}</span>
+                              </div>
+                              <div className="mt-1 text-ui font-semibold text-ink">{selectedRecord.name}</div>
+                              <div className="mt-0.5 text-label text-ink-2">{selectedDefinition?.label ?? selectedRecord.type}, {(selectedDefinition?.dateLabel ?? 'Due date').toLowerCase()} {formatDate(selectedRecord.date)}</div>
+                              <Button variant="secondary" size="sm" className="mt-2.5 h-10" onClick={() => { setSelectedRecord(null); setSendError(null) }}>Choose another</Button>
+                            </div>
+                          ) : (
+                            <>
+                              <div className="relative">
+                                <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-3" />
+                                <input value={recordQuery} onChange={(event) => setRecordQuery(event.target.value)} className="field pl-9" placeholder="Search by title, number or owner" aria-label="Search records to share" autoComplete="off" />
+                                {recordsQuery.isFetching && <Loader2 size={15} className="absolute right-3 top-1/2 -translate-y-1/2 animate-spin text-ink-3" />}
+                              </div>
+                              <div className="muted-scroll mt-2 max-h-[236px] overflow-y-auto rounded-lg border border-line">
+                                {recordsQuery.isLoading && (
+                                  <ul className="divide-y divide-line-soft">
+                                    {Array.from({ length: 4 }).map((_, index) => <li key={index} className="px-3 py-2.5"><Skeleton className="h-3 w-2/3" /><Skeleton className="mt-1.5 h-2.5 w-1/3" /></li>)}
+                                  </ul>
+                                )}
+                                {recordsQuery.isError && <p className="bg-critical-soft px-3 py-2 text-ui text-ink">{(recordsQuery.error as Error).message}</p>}
+                                {!recordsQuery.isLoading && !recordsQuery.isError && shareRecords.length === 0 && (
+                                  <p className="px-3 py-4 text-center text-ui leading-relaxed text-ink-2">
+                                    {projectId === 'all' ? 'Pick one project to search its records.' : 'No records match this search.'}
+                                  </p>
+                                )}
+                                {shareRecords.length > 0 && (
+                                  <ul className="divide-y divide-line-soft">
+                                    {shareRecords.map((record) => (
+                                      <li key={record.id}>
+                                        <button
+                                          type="button"
+                                          onClick={() => { setSelectedRecord(record); setSendError(null) }}
+                                          className="flex min-h-12 w-full items-center gap-2.5 px-3 py-2 text-left transition-colors hover:bg-surface-2 focus-visible:-outline-offset-2"
+                                        >
+                                          <span className="min-w-0 flex-1">
+                                            <span className="block truncate text-ui font-semibold text-ink">{record.name}</span>
+                                            <span className="mt-0.5 block truncate text-label text-ink-2">{registerDefinition(record.type)?.label ?? record.module}, {formatDate(record.date)}, <span className="tabular">{record.code}</span></span>
+                                          </span>
+                                          <Badge tone={statusTone(record.status)}>{record.status}</Badge>
+                                        </button>
+                                      </li>
+                                    ))}
+                                  </ul>
+                                )}
+                              </div>
+                            </>
+                          )}
+                        </div>
+                        <label className="block min-w-0 @3xl:col-start-1 @3xl:row-start-2">
+                          <span className="label">Message heading</span>
+                          <input value={intro} onChange={(event) => setIntro(event.target.value)} maxLength={80} className="field" placeholder={DEFAULT_INTRO} aria-label="Message heading" />
+                          <span className="mt-1.5 block text-label leading-snug text-ink-2">Shown in bold at the top of the message.</span>
+                        </label>
+                      </>
+                    ) : (
+                      <label className="block min-w-0 @3xl:col-start-2 @3xl:row-start-1">
+                        <span className="label flex items-center justify-between gap-2"><span>Message</span><span className="tabular font-medium text-ink-2">{message.length} / 4096</span></span>
+                        <textarea value={message} onChange={(event) => setMessage(event.target.value)} rows={5} maxLength={4096} className="field resize-y leading-relaxed" placeholder="Write your message" aria-label="WhatsApp message" />
+                      </label>
+                    )}
+                  </div>
 
                   {sendError && (
                     <InlineAlert tone="critical" title="Message not sent">
@@ -539,121 +708,82 @@ export function WhatsAppCentrePage() {
                   )}
 
                   {lastSent && (
-                    <div className="rounded-lg bg-success-soft p-3">
+                    <div className="rounded-lg bg-success-soft p-3" role="status">
                       <div className="flex flex-wrap items-center gap-2 text-ui font-semibold text-ink" title={lastSent.messageId ?? undefined}><SignMark tone="success" size={12} /> Sent to {phoneLabel(lastSent.to)}</div>
-                      <div className="mt-1 text-label text-ink-2">WhatsApp accepted it for delivery{lastSent.recordId ? ' with the record details' : ''}. This is what they will see:</div>
                       <pre className="muted-scroll mt-2 max-h-44 overflow-auto whitespace-pre-wrap break-words rounded-md border border-line bg-surface px-2.5 py-2 font-sans text-ui leading-relaxed text-ink-2">{lastSent.preview}</pre>
                     </div>
                   )}
 
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line-soft pt-3.5">
-                    <span className="text-label leading-relaxed text-ink-2">Every message is kept in the log below with its result.</span>
-                    <Button type="submit" variant="primary" loading={sending} icon={<Send size={15} />}>{sending ? 'Sending' : 'Send message'}</Button>
+                  <div className="flex justify-end">
+                    <Button type="submit" variant="primary" loading={sending} icon={<Send size={15} />} className="w-full @md:w-auto">{sending ? 'Sending' : 'Send message'}</Button>
                   </div>
                 </form>
-              )}
-            </section>
+              </Panel>
+            )}
 
-            {/* Incoming: how staff use it */}
-            <section className="surface overflow-hidden">
-              <div className="border-b border-line-soft px-4 py-3 sm:px-5">
-                <h2 className="font-display text-title font-semibold text-ink">How staff use it</h2>
-              </div>
-              <div className="space-y-4 p-4 sm:p-5">
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <div>
-                    <div className="text-meta font-semibold text-ink-3">Linked staff phones</div>
-                    <div className="tabular mt-1 font-display text-d3 font-bold leading-none text-ink">{linkedPhones}</div>
-                    <div className="mt-1 text-label leading-snug text-ink-2">
-                      Only these numbers get answers.
-                      {context?.canManageUsers ? <> <button type="button" onClick={() => navigate('users')} className="font-semibold text-action hover:underline">Add phones</button></> : null}
+            <Panel
+              title="Messages"
+              flush
+              className="@container self-start xl:order-1"
+              action={filterOptions.length > 0
+                ? <SegmentedControl value={activeFilter} onChange={(value) => { setLogFilter(value); setShown(PAGE_SIZE) }} options={filterOptions} className="max-w-full flex-wrap" />
+                : undefined}
+            >
+              {(showLogSearch || Boolean(status.pendingReplies)) && (
+                <div className="space-y-2.5 border-b border-line-soft px-4 py-3 sm:px-5">
+                  {showLogSearch && (
+                    <div className="relative">
+                      <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-3" />
+                      <input type="search" value={logSearch} onChange={(event) => { setLogSearch(event.target.value); setShown(PAGE_SIZE) }} placeholder="Number or words" aria-label="Search the messages" className="field h-10 min-h-0 py-0 pl-9 text-ui" />
                     </div>
-                  </div>
-                  <div>
-                    <div className="text-meta font-semibold text-ink-3">Free replies left</div>
-                    <div className="tabular mt-1 font-display text-d3 font-bold leading-none text-ink">{freeTier ? freeTier.remaining.toLocaleString('en-IN') : '—'}</div>
-                    {freeTier ? (
-                      <>
-                        <ProgressBar className="mt-2" value={freePercent} tone={nearLimit ? 'critical' : 'success'} label="Free replies used this month" />
-                        <div className="mt-1 text-label leading-snug text-ink-2">of {freeTier.limit.toLocaleString('en-IN')} this month{nearLimit ? ', nearly used up' : ''}</div>
-                      </>
-                    ) : (
-                      <div className="mt-1 text-label leading-snug text-ink-2">{healthQuery.isLoading ? 'Checking' : 'Not available'}</div>
-                    )}
-                  </div>
+                  )}
+                  {Boolean(status.pendingReplies) && (
+                    <p className="flex items-center gap-2 text-label text-ink-2" role="status">
+                      <Loader2 size={14} className="animate-spin text-ink-3" aria-hidden="true" />
+                      Replying to {status.pendingReplies} message{status.pendingReplies === 1 ? '' : 's'} now
+                    </p>
+                  )}
                 </div>
-                {freeTier && (
-                  <p className="text-label leading-relaxed text-ink-2">Meta gives 1,000 free replies a month. With no payment card on the WhatsApp account, replies pause after that until {formatDate(freeTier.resetsOn)}, so you are never charged. Messages staff send in are always free.</p>
-                )}
+              )}
 
-                <div>
-                  <h3 className="mb-2 text-ui font-semibold text-ink">{agentOn ? 'Staff can write normally, for example:' : 'Messages staff can send:'}</h3>
-                  <ul className="divide-y divide-line-soft border-y border-line-soft">
-                    {examples.map((item) => (
-                      <li key={item.title} className="py-3">
-                        <div className="text-ui font-semibold text-ink">{item.title}</div>
-                        <p className="mt-1 whitespace-pre-wrap break-words rounded-md bg-surface-2 px-2.5 py-1.5 text-ui leading-relaxed text-ink">“{item.example}”</p>
-                        <p className="mt-1.5 text-label leading-relaxed text-ink-2">{item.note}</p>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-
-                <InlineAlert tone="success" title="Safe by design">
-                  Unknown numbers get no data. Each person only sees records their role and project allow. {agentOn ? 'Biggie can read and prepare drafts, but nothing is saved or changed until the person replies YES.' : 'Records are only created when the person’s role allows it.'}
-                </InlineAlert>
-              </div>
-            </section>
+              {messages.length === 0 ? (
+                <EmptyState icon={<MessageCircle size={22} strokeWidth={1.7} />} title="No messages yet" description="Messages you send and messages staff send in show here." />
+              ) : filteredMessages.length === 0 ? (
+                <EmptyState title="No messages match" action={<Button size="sm" variant="secondary" onClick={clearLogFilters}>Show every message</Button>} className="py-7" />
+              ) : (
+                <>
+                  {dayGroups.map((group, index) => (
+                    <section key={group.day} aria-label={dayHeading(group.day)}>
+                      <h3 className={cn('border-b border-line-soft bg-surface-2 px-4 py-2 text-meta font-semibold text-ink-2 sm:px-5', index > 0 && 'border-t')}>{dayHeading(group.day)}</h3>
+                      <ol className="divide-y divide-line-soft">
+                        {group.items.map((item) => (
+                          <MessageRow
+                            key={item.waMessageId}
+                            message={item}
+                            actorLabel={actorName(item.actorId)}
+                            projectLabel={projects.length > 1 ? projectName(item.projectId) : null}
+                            onOpenRecord={openRecord}
+                          />
+                        ))}
+                      </ol>
+                    </section>
+                  ))}
+                  {shown < filteredMessages.length && (
+                    <div className="border-t border-line-soft px-4 py-3 sm:px-5">
+                      <Button size="sm" variant="secondary" className="h-10" onClick={() => setShown((current) => current + PAGE_SIZE)}>
+                        Show {Math.min(PAGE_SIZE, filteredMessages.length - shown)} more
+                      </Button>
+                    </div>
+                  )}
+                </>
+              )}
+            </Panel>
           </div>
 
-          {/* Message log */}
-          <section className="surface overflow-hidden">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line-soft px-4 py-3 sm:px-5">
-              <h2 className="font-display text-title font-semibold text-ink">WhatsApp messages</h2>
-              <div className="flex flex-wrap items-center gap-1.5">
-                <Badge tone="success">{counts.sent} sent</Badge>
-                <Badge tone={counts.failed ? 'critical' : 'neutral'}>{counts.failed} not sent</Badge>
-                <Badge tone="gold">{counts.inbound} received</Badge>
-              </div>
-            </div>
-            <div className="flex flex-wrap items-center gap-2 border-b border-line-soft px-4 py-3 sm:px-5">
-              <SegmentedControl
-                value={logFilter}
-                onChange={setLogFilter}
-                options={(['all', 'inbound', 'outbound', 'failed'] as const).map((filter) => ({ value: filter, label: filter === 'all' ? `All ${messages.length}` : filter === 'failed' ? `Not sent ${counts.failed}` : filter === 'inbound' ? `Received ${counts.inbound}` : `Sent by us ${counts.sent + counts.failed}` }))}
-                className="max-w-full flex-wrap"
-              />
-              {!context?.isAdmin && <span className="ml-auto text-label text-ink-2">Showing messages you sent or received</span>}
-            </div>
-
-            {messages.length === 0 ? (
-              <EmptyState
-                icon={<MessageCircle size={24} />}
-                title="No WhatsApp messages yet"
-                description={configured ? 'Send a message above, or message the WhatsApp number from a linked phone. Everything sent and received shows up here.' : 'Once WhatsApp is set up, messages you send and messages staff send in will show up here.'}
-              />
-            ) : filteredMessages.length === 0 ? (
-              <EmptyState icon={<MessageCircle size={20} />} title="No messages in this view" description="Try another filter to see the rest of the log." className="py-7" />
-            ) : (
-              <ul className="divide-y divide-line-soft">
-                {filteredMessages.map((item) => (
-                  <MessageRow
-                    key={item.waMessageId}
-                    message={item}
-                    actorLabel={actorName(item.actorId)}
-                    projectLabel={projects.length > 1 ? projectName(item.projectId) : null}
-                    onOpenRecord={openRecord}
-                  />
-                ))}
-              </ul>
-            )}
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line-soft px-4 py-2.5 text-label text-ink-3 sm:px-5">
-              <span>Updates every 30 seconds.</span>
-              <span>Showing {filteredMessages.length} of {messages.length} most recent</span>
-            </div>
+          <section className="@container surface divide-y divide-line-soft overflow-hidden" aria-label="Help and set-up">
+            <StaffGuide agentOn={agentOn} examples={examples} freeTier={freeTier} linkedPhones={linkedPhones} canManageUsers={canManageUsers} onOpenUsers={() => navigate('users')} />
+            <TechnicalDetails status={status} health={health} copied={copied} onCopy={copyText} />
           </section>
-
-          <TechnicalDetails status={status} health={health} copied={copied} onCopy={copyText} />
         </>
       )}
     </div>

@@ -38,7 +38,7 @@ function renderPortrait(image: CanvasImageSource, width: number, height: number,
   canvas.height = PHOTO_HEIGHT
   const context = canvas.getContext('2d')
   if (!context) throw new Error('This browser cannot prepare the photo.')
-  context.fillStyle = '#ffffff'
+  context.fillStyle = 'white'
   context.fillRect(0, 0, PHOTO_WIDTH, PHOTO_HEIGHT)
   context.imageSmoothingEnabled = true
   context.imageSmoothingQuality = 'high'
@@ -205,40 +205,36 @@ function PhotoCaptureBody({ personName, onConfirm, confirmLabel, onClose }: { pe
     <>
       <DialogHeader>
         <DialogTitle>{personName ? `Photo of ${personName}` : 'ID card photo'}</DialogTitle>
-        <DialogDescription id="photo-capture-help">
-          Face the camera, look straight ahead, no helmet or dark glasses, plain background. The photo is cropped to the ID card size.
-        </DialogDescription>
+        <DialogDescription id="photo-capture-help">Face forward, no helmet or dark glasses, plain background.</DialogDescription>
       </DialogHeader>
       <DialogBody className="space-y-4">
         {error && <InlineAlert tone="warning">{error}</InlineAlert>}
 
         {mode === 'choose' && (
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <button
               type="button"
               onClick={() => { void startCamera(facing) }}
               disabled={starting}
-              className="group flex min-h-[148px] flex-col items-center justify-center gap-2.5 rounded-xl border-2 border-dashed border-action bg-info-soft p-5 text-center transition-colors hover:bg-surface-3 focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-60"
+              className="flex min-h-28 flex-col items-center justify-center gap-2.5 rounded-2xl bg-tile-info p-5 text-center transition-[filter] hover:brightness-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:opacity-60 dark:hover:brightness-125"
             >
-              <Camera size={28} className="text-action" aria-hidden="true" />
-              <span className="text-lead font-bold text-ink">{starting ? 'Opening camera…' : 'Take photo'}</span>
-              <span className="text-label leading-snug text-ink-2">{canUseCamera ? 'Use this device’s camera' : 'Opens your phone’s camera'}</span>
+              <Camera size={26} className="text-action" aria-hidden="true" />
+              <span className="text-lead font-semibold text-ink">{starting ? 'Opening camera…' : 'Take photo'}</span>
             </button>
             <button
               type="button"
               onClick={() => fileRef.current?.click()}
-              className="group flex min-h-[148px] flex-col items-center justify-center gap-2.5 rounded-xl border-2 border-dashed border-line-strong bg-surface-2 p-5 text-center transition-colors hover:bg-surface-3 focus-visible:outline-2 focus-visible:outline-focus"
+              className="flex min-h-28 flex-col items-center justify-center gap-2.5 rounded-2xl bg-surface-2 p-5 text-center transition-colors hover:bg-surface-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
             >
-              <ImageUp size={28} className="text-ink-3" aria-hidden="true" />
-              <span className="text-lead font-bold text-ink">Upload photo</span>
-              <span className="text-label leading-snug text-ink-2">JPG, PNG or WebP from this device</span>
+              <ImageUp size={26} className="text-ink-3" aria-hidden="true" />
+              <span className="text-lead font-semibold text-ink">Upload photo</span>
             </button>
           </div>
         )}
 
         {mode === 'camera' && (
           <div className="mx-auto w-full max-w-[340px]">
-            <div className="relative aspect-[4/5] overflow-hidden rounded-xl border border-line bg-black">
+            <div className="relative aspect-[4/5] overflow-hidden rounded-2xl bg-rail">
               <video
                 ref={videoRef}
                 playsInline
@@ -259,7 +255,7 @@ function PhotoCaptureBody({ personName, onConfirm, confirmLabel, onClose }: { pe
                 type="button"
                 onClick={capture}
                 disabled={!stream}
-                className="grid size-16 place-items-center rounded-full border-4 border-action bg-white text-black focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:opacity-50"
+                className="grid size-16 place-items-center rounded-full bg-action text-on-action transition-colors hover:bg-action-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:opacity-50"
                 aria-label="Take the photo"
               >
                 <Camera size={24} />
@@ -299,8 +295,8 @@ function FaceGuide() {
           <ellipse cx="200" cy="215" rx="118" ry="152" fill="black" />
         </mask>
       </defs>
-      <rect width="400" height="500" fill="rgba(4,7,13,.42)" mask="url(#face-guide-mask)" />
-      <ellipse cx="200" cy="215" rx="118" ry="152" fill="none" stroke="rgba(255,255,255,.85)" strokeWidth="3" strokeDasharray="10 8" />
+      <rect width="400" height="500" fill="var(--rail)" fillOpacity="0.45" mask="url(#face-guide-mask)" />
+      <ellipse cx="200" cy="215" rx="118" ry="152" fill="none" stroke="var(--on-sign)" strokeOpacity="0.85" strokeWidth="3" strokeDasharray="10 8" />
     </svg>
   )
 }
@@ -398,7 +394,7 @@ function CropEditor({ source, crop, onChange }: { source: Source; crop: Crop; on
         onPointerUp={onPointerEnd}
         onPointerCancel={onPointerEnd}
         onKeyDown={onKeyDown}
-        className="relative aspect-[4/5] cursor-grab touch-none select-none overflow-hidden rounded-xl border border-line bg-black outline-none focus-visible:ring-2 focus-visible:ring-focus active:cursor-grabbing"
+        className="relative aspect-[4/5] cursor-grab touch-none select-none overflow-hidden rounded-2xl bg-rail outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-surface active:cursor-grabbing"
       >
         {scale > 0 && (
           <img
@@ -416,7 +412,7 @@ function CropEditor({ source, crop, onChange }: { source: Source; crop: Crop; on
         <FaceGuide />
       </div>
       <div className="mt-3 flex items-center gap-2.5">
-        <button type="button" onClick={() => zoomBy(1 / 1.15)} className="grid size-9 shrink-0 place-items-center rounded-lg text-ink-2 hover:bg-surface-3 hover:text-ink focus-visible:outline-2 focus-visible:outline-focus" aria-label="Zoom out"><ZoomOut size={17} /></button>
+        <button type="button" onClick={() => zoomBy(1 / 1.15)} className="grid size-11 shrink-0 place-items-center rounded-lg text-ink-2 hover:bg-surface-3 hover:text-ink focus-visible:outline-2 focus-visible:outline-focus sm:size-10" aria-label="Zoom out"><ZoomOut size={17} /></button>
         <input
           type="range"
           min={1}
@@ -427,9 +423,9 @@ function CropEditor({ source, crop, onChange }: { source: Source; crop: Crop; on
           aria-label="Zoom"
           className="h-2 min-w-0 flex-1 cursor-pointer accent-[var(--action)]"
         />
-        <button type="button" onClick={() => zoomBy(1.15)} className="grid size-9 shrink-0 place-items-center rounded-lg text-ink-2 hover:bg-surface-3 hover:text-ink focus-visible:outline-2 focus-visible:outline-focus" aria-label="Zoom in"><ZoomIn size={17} /></button>
+        <button type="button" onClick={() => zoomBy(1.15)} className="grid size-11 shrink-0 place-items-center rounded-lg text-ink-2 hover:bg-surface-3 hover:text-ink focus-visible:outline-2 focus-visible:outline-focus sm:size-10" aria-label="Zoom in"><ZoomIn size={17} /></button>
       </div>
-      <p className="mt-1.5 text-center text-label text-ink-3">Drag to move the photo. Pinch or use the slider to zoom.</p>
+      <p className="mt-1.5 text-center text-label text-ink-3">Drag to move. Pinch or slide to zoom.</p>
     </div>
   )
 }

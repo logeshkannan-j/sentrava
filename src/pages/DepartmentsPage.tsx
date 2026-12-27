@@ -1,213 +1,127 @@
 import { useQuery } from '@tanstack/react-query'
-import {
-  Activity, AlertTriangle, ArrowRight, ArrowUpRight, Building2, CalendarClock, Clock3, FolderKanban, Layers, RefreshCw, ShieldAlert,
-} from 'lucide-react'
-import { createElement, useMemo, useState } from 'react'
+import { AlarmClock, CalendarClock, ChevronRight, Hourglass, Layers, ListTodo } from 'lucide-react'
+import { useMemo, useState } from 'react'
 import { useApp } from '../lib/app-context'
-import { getDepartmentSummary, getWhatsAppHealth } from '../lib/api'
-import { navByKey, navKeyForRegisterType } from '../lib/navigation'
-import { registerCatalog } from '../lib/registers'
+import { getDepartmentSummary } from '../lib/api'
+import { canViewNavItem, navByKey, navKeyForRegisterType, titleLabel } from '../lib/navigation'
 import type { AuditEvent, DepartmentRegisterSummary, DepartmentScopeSummary } from '../lib/types'
-import { cn, formatRelative, humanizeAction, priorityTone, roleLabel, statusTone } from '../lib/utils'
-import { KpiCard } from '../components/ui/kpi-card'
-import { Badge, Button, PageHeader, SignMark } from '../components/ui/primitives'
+import { cn, formatRelative } from '../lib/utils'
+import { KpiStrip, type KpiItem } from '../components/ui/kpi'
+import { Badge, Button, PageHeader, Panel, RefreshButton } from '../components/ui/primitives'
 import { Tabs } from '../components/ui/tabs'
-import { EmptyState, ErrorState, KpiSkeleton, Skeleton } from '../components/ui/states'
+import { EmptyState, ErrorState, Skeleton } from '../components/ui/states'
+import { activityActor, activitySentence, isSiteActivity } from '../components/analytics/activity-format'
 
-/** Real documents keep their reference number in lists; other records lead with their name only. */
-const isDocumentType = (type?: string) => /permit|ncr|incident|gate_pass|^access$|^visitor$/.test(type ?? '')
-const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`
+/** Rows of recent activity shown here; the audit log has the rest. */
+const ACTIVITY_ROWS = 6
 
-/** Sign-ins, WhatsApp delivery and other system events belong in Audit Logs, not on a department dashboard. */
-function isSiteActivity(event: AuditEvent) {
-  if (event.source !== 'activity') return true
-  if (!event.actorRole || event.actorRole === 'system' || /webhook|system/i.test(event.actorId)) return false
-  if (/^(login|logout|sign_?in|sign_?out|session|password|token|whatsapp|email|user_|role_)/i.test(event.action)) return false
-  return true
+const plural = (count: number, word: string) => `${count.toLocaleString('en-IN')} ${word}${count === 1 ? '' : 's'}`
+/** A list row that is one button: the focus ring stays inside the panel's edge. */
+const rowButton = 'w-full text-left transition-colors hover:bg-surface-2 focus-visible:-outline-offset-2'
+/** The bars of one list share a scale. It starts at 10 so that one or two open records draw a short bar, not a full one. */
+const barScale = (counts: number[]) => Math.max(10, ...counts)
+
+interface OpenWork { open: number; overdue: number; dueSoon: number }
+
+/** A register under the name the side menu gives its page, so one thing has one name. */
+function registerName(register: DepartmentRegisterSummary, navKey: string | null): string {
+  return (navKey && navByKey[navKey]?.label) || titleLabel(register.label)
 }
 
-/** Past-tense wording for the common workflow steps; anything else falls back to the status change. */
-const ACTION_SENTENCES: Record<string, string> = {
-  submit_for_verification: 'sent {record} for verification', verify_worker: 'verified {record}', schedule_induction: 'scheduled the induction for {record}',
-  complete_induction: 'completed the induction for {record}', suspend_worker: 'suspended {record}', reinstate_worker: 'reinstated {record}',
-  submit_for_approval: 'sent {record} for approval', approve_permit: 'approved {record}', activate_permit: 'activated {record}', close_permit: 'closed {record}',
-  assign_corrective_action: 'assigned a corrective action on {record}', verify_corrective_action: 'verified the corrective action on {record}',
-  start_incident_review: 'started reviewing {record}', close_incident: 'closed {record}', complete_inspection: 'completed {record}',
-  submit_record: 'submitted {record}', start_review: 'started reviewing {record}', approve_record: 'approved {record}', close_record: 'closed {record}', complete_record: 'completed {record}',
-}
-
-function activitySentence(event: AuditEvent, actor: string) {
-  const record = event.recordName || 'a record'
-  const template = ACTION_SENTENCES[event.action]
-  if (template) return `${actor} ${template.replace('{record}', record)}.`
-  if (event.source !== 'activity' && event.fromStatus && event.toStatus) return `${actor} moved ${record} from ${event.fromStatus} to ${event.toStatus}.`
-  // Other activity: the server's own note, without file sizes or internal IDs.
-  const note = (event.reason || event.recordName || humanizeAction(event.action)).replace(/\s*\(\d+ bytes\)/g, '').replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '').trim()
-  const attached = note.match(/^Copy .+ attached to (.+?)\.?$/i)
-  if (attached) return `${actor} attached a copy to ${attached[1]}.`
-  const stored = note.match(/^(.+) stored in the (.+?)\.?$/i)
-  if (stored) return `${actor} stored ${stored[1]} in the ${stored[2]}.`
-  const lead = /^[A-Z]{2}/.test(note) ? note : `${note.charAt(0).toLowerCase()}${note.slice(1)}`
-  return `${actor}: ${lead}${/[.!?]$/.test(note) ? '' : '.'}`
-}
-
-/** "legal_document" → "Legal document"; module names that are already words pass through. */
-const moduleLabel = (module: string) => (/_/.test(module) ? `${module.charAt(0).toUpperCase()}${module.slice(1).replace(/_/g, ' ')}` : module)
-
-function ActivityList({ events, emptyLabel, currentActorId }: { events: AuditEvent[]; emptyLabel: string; currentActorId?: string }) {
-  const shown = events.filter(isSiteActivity)
-  if (!shown.length) {
-    return <EmptyState icon={<Activity size={20} />} title="No activity yet" description={emptyLabel} className="py-8" />
-  }
+/**
+ * Open work as one thin bar: overdue, due in 7 days and the rest. Its length is the open count against the largest
+ * in the list, so the rows can be compared at a glance.
+ */
+function OpenBar({ open, overdue, dueSoon, max }: OpenWork & { max: number }) {
+  const parts = [
+    { key: 'overdue', value: overdue, fill: 'bg-critical', label: 'overdue' },
+    { key: 'due', value: dueSoon, fill: 'bg-warning', label: 'due in 7 days' },
+    { key: 'other', value: Math.max(0, open - overdue - dueSoon), fill: 'bg-action', label: 'other open' },
+  ].filter((part) => part.value > 0)
   return (
-    <ul className="divide-y divide-line-soft">
-      {shown.map((event) => {
-        const you = Boolean(currentActorId) && event.actorId === currentActorId
-        const actor = you ? 'You' : roleLabel(event.actorRole)
-        return (
-          <li key={event.id} className="flex items-start gap-3 px-4 py-2.5 sm:px-5">
-            <span className="mt-0.5 shrink-0 text-ink-3">
-              {event.source === 'activity' ? <Activity size={16} /> : <ShieldAlert size={16} />}
-            </span>
-            <div className="min-w-0 flex-1">
-              <p className="break-words text-ui leading-snug text-ink">{activitySentence(event, actor)}</p>
-              <div className="mt-0.5 flex flex-wrap items-center gap-x-3 text-meta text-ink-3">
-                {isDocumentType(event.recordType) && event.recordCode && <><span className="tabular font-semibold">{event.recordCode}</span></>}
-                {event.module && <><span>{moduleLabel(event.module)}</span></>}
-                <span>{formatRelative(event.createdAt)}</span>
-              </div>
-            </div>
-          </li>
-        )
-      })}
+    <span className="flex h-2 gap-[2px]" style={{ width: `${Math.max(3, Math.min(100, (open / max) * 100))}%` }} role="img" aria-label={`${open} open: ${overdue} overdue, ${dueSoon} due in 7 days`}>
+      {parts.map((part) => (
+        <span key={part.key} title={`${part.value} ${part.label}`} className={cn('h-full min-w-1 basis-0 first:rounded-l-full last:rounded-r-full', part.fill)} style={{ flexGrow: part.value }} />
+      ))}
+    </span>
+  )
+}
+
+function OpenBarKey() {
+  return (
+    <ul className="flex flex-wrap items-center gap-x-4 gap-y-1 text-meta text-ink-2" aria-label="Key">
+      <li className="inline-flex items-center gap-1.5"><span className="size-2.5 rounded-full bg-critical" aria-hidden="true" />Overdue</li>
+      <li className="inline-flex items-center gap-1.5"><span className="size-2.5 rounded-full bg-warning" aria-hidden="true" />Due in 7 days</li>
+      <li className="inline-flex items-center gap-1.5"><span className="size-2.5 rounded-full bg-action" aria-hidden="true" />Other open</li>
     </ul>
   )
 }
 
-/** The register's own icon from the navigation, in place of its reference prefix. */
-function RegisterIcon({ type, size = 16 }: { type: string; size?: number }) {
-  const navKey = navKeyForRegisterType(type)
-  return createElement((navKey && navByKey[navKey]?.icon) || Layers, { size })
-}
-
-function RegisterCard({ register, onOpenRegister, onOpenRecord }: {
-  register: DepartmentRegisterSummary
-  onOpenRegister: (key: string) => void
-  onOpenRecord: (record: { id: string; type: string; module: string }) => void
-}) {
-  const navKey = navKeyForRegisterType(register.type)
-  const definition = registerCatalog[register.type]
+/** One department or one register: its name, and its open work only when there is some. */
+function WorkRow({ name, detail, work, max, onOpen }: { name: string; detail?: string; work: OpenWork; max: number; onOpen?: () => void }) {
+  const layout = 'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 px-4 py-3 sm:px-5 md:grid-cols-[minmax(0,15rem)_minmax(0,1fr)_auto] xl:grid-cols-[minmax(0,19rem)_minmax(0,1fr)_auto]'
+  const content = (
+    <>
+      <span className="flex min-h-6 min-w-0 items-baseline gap-2">
+        <span className="truncate text-ui font-semibold text-ink">{name}</span>
+        {detail && <span className="shrink-0 text-meta text-ink-3">{detail}</span>}
+      </span>
+      {onOpen && <ChevronRight size={18} className="col-start-2 row-start-1 text-ink-3 md:col-start-3" aria-hidden="true" />}
+      {work.open > 0 && (
+        <span className="col-span-2 block min-w-0 md:col-span-1 md:col-start-2 md:row-start-1">
+          <OpenBar {...work} max={max} />
+          <span className="mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 text-meta text-ink-2">
+            <span><span className="tabular font-semibold text-ink">{work.open.toLocaleString('en-IN')}</span> open</span>
+            {work.overdue > 0 && <span className="font-semibold text-critical"><span className="tabular">{work.overdue.toLocaleString('en-IN')}</span> overdue</span>}
+            {work.dueSoon > 0 && <span><span className="tabular font-semibold text-ink">{work.dueSoon.toLocaleString('en-IN')}</span> due in 7 days</span>}
+          </span>
+        </span>
+      )}
+    </>
+  )
   return (
-    <article className="surface flex flex-col overflow-hidden">
-      <div className="flex items-start gap-3 border-b border-line-soft px-4 py-3">
-        <span className="mt-0.5 shrink-0 text-ink-3" aria-hidden="true"><RegisterIcon type={register.type} /></span>
-        <div className="min-w-0 flex-1">
-          <h3 className="truncate font-display text-body font-semibold text-ink">{register.label}</h3>
-          <div className="mt-0.5 truncate text-meta text-ink-3">{register.module}</div>
-        </div>
-        <Badge tone={register.overdue > 0 ? 'critical' : 'neutral'}>{plural(register.total, 'record')}</Badge>
-      </div>
-
-      <div className="grid grid-cols-4 gap-px border-b border-line-soft bg-line-soft">
-        {[
-          { label: 'Open', value: register.open, tone: register.open > 0 ? 'text-ink' : 'text-ink-3' },
-          { label: 'Overdue', value: register.overdue, tone: register.overdue > 0 ? 'text-critical' : 'text-ink-3' },
-          { label: 'Due in 7 days', value: register.dueSoon, tone: register.dueSoon > 0 ? 'text-warning' : 'text-ink-3' },
-          { label: 'Total', value: register.total, tone: 'text-ink-2' },
-        ].map((metric) => (
-          <div key={metric.label} className="bg-surface px-2 py-2 text-center">
-            <div className={cn('tabular font-display text-sub font-bold leading-none', metric.tone)}>{metric.value}</div>
-            <div className="mt-1 text-meta font-semibold text-ink-3">{metric.label}</div>
-          </div>
-        ))}
-      </div>
-
-      <div className="flex-1 space-y-2.5 px-4 py-3">
-        {register.statuses.length > 0 && (
-          <div className="flex flex-wrap gap-1">
-            {register.statuses.slice(0, 4).map((entry) => (
-              <Badge key={entry.status} tone={statusTone(entry.status)}>{entry.status}, {entry.count}</Badge>
-            ))}
-            {register.statuses.length > 4 && <span className="text-meta font-semibold text-ink-3">+{register.statuses.length - 4} more</span>}
-          </div>
-        )}
-        {register.recent.length === 0 ? (
-          <p className="text-label leading-relaxed text-ink-3">No records yet for this project. {navKey ? 'Open the register to add the first one.' : ''}</p>
-        ) : (
-          <ul className="space-y-1">
-            {register.recent.slice(0, 3).map((record) => (
-              <li key={record.id}>
-                <button
-                  type="button"
-                  onClick={() => onOpenRecord({ id: record.id, type: register.type, module: register.module })}
-                  className="group flex w-full items-center gap-2 rounded-md border border-transparent px-1.5 py-1.5 text-left transition-colors hover:border-line hover:bg-surface-2"
-                >
-                  <span className="min-w-0 flex-1 truncate text-label font-semibold text-ink-2 group-hover:text-ink">{record.name}</span>
-                  {isDocumentType(register.type) && <span className="tabular hidden shrink-0 text-meta font-bold text-ink-3 sm:inline">{record.code}</span>}
-                  {record.priority && <Badge tone={priorityTone(record.priority)}>{record.priority}</Badge>}
-                  <Badge tone={statusTone(record.status)}>{record.status}</Badge>
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-
-      <div className="flex items-center justify-between gap-2 border-t border-line-soft bg-surface-2 px-4 py-2">
-        <span className="truncate text-meta text-ink-3">{definition?.dateLabel ?? register.dateLabel}</span>
-        {navKey ? (
-          <Button size="xs" variant="secondary" icon={<ArrowUpRight size={14} />} onClick={() => onOpenRegister(navKey)}>Open register</Button>
-        ) : (
-          <span className="text-meta font-semibold text-ink-3">Module workspace</span>
-        )}
-      </div>
-    </article>
+    <li>
+      {onOpen
+        ? <button type="button" onClick={onOpen} className={cn(rowButton, layout)}>{content}</button>
+        : <div className={layout}>{content}</div>}
+    </li>
   )
 }
 
-function DepartmentDetail({ scope, onOpenRegister, onOpenRecord, currentActorId }: {
-  scope: DepartmentScopeSummary
-  onOpenRegister: (key: string) => void
-  onOpenRecord: (record: { id: string; type: string; module: string }) => void
-  currentActorId?: string
+function RecentActivity({ events, currentActorId, onOpen, onOpenHistory, className }: {
+  events: AuditEvent[]; currentActorId?: string; onOpen: (record: { id: string; type?: string; module?: string }) => void; onOpenHistory?: () => void; className?: string
 }) {
-  const activity = scope.activity.filter(isSiteActivity)
+  const row = 'block px-4 py-2.5 sm:px-5'
   return (
-    <div className="space-y-4">
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-6">
-        <KpiCard label="Registers" value={scope.totals.registers} icon={<Layers size={16} />} tone="gold" hint={`${scope.label} department`} />
-        <KpiCard label="Total records" value={scope.totals.total} icon={<FolderKanban size={16} />} tone="info" hint="Across this department" />
-        <KpiCard label="Open items" value={scope.totals.open} icon={<Clock3 size={16} />} tone="neutral" hint="Not yet closed or completed" />
-        <KpiCard label="Overdue" value={scope.totals.overdue} icon={<AlertTriangle size={16} />} tone={scope.totals.overdue > 0 ? 'critical' : 'success'} hint={scope.totals.overdue > 0 ? 'Past their due date' : 'Nothing overdue'} />
-        <KpiCard label="Due within 7 days" value={scope.totals.dueSoon} icon={<CalendarClock size={16} />} tone={scope.totals.dueSoon > 0 ? 'warning' : 'neutral'} hint="Upcoming due dates" />
-        <KpiCard label="Pending action" value={scope.totals.pending} icon={<Activity size={16} />} tone={scope.totals.pending > 0 ? 'violet' : 'neutral'} hint="Drafts, submitted and pending" />
-      </div>
-
-      {scope.registers.length === 0 ? (
-        <div className="surface">
-          <EmptyState icon={<Layers size={20} />} title="No registers in this department" description="Your role does not have access to any registers in this department, or none are configured." />
-        </div>
-      ) : (
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-          {scope.registers.map((register) => (
-            <RegisterCard key={register.type} register={register} onOpenRegister={onOpenRegister} onOpenRecord={onOpenRecord} />
-          ))}
-        </div>
-      )}
-
-      <section className="surface overflow-hidden">
-        <div className="flex items-center justify-between gap-2 border-b border-line-soft px-4 py-3 sm:px-5">
-          <h3 className="font-display text-sub font-semibold text-ink">Recent activity in {scope.label}</h3>
-          <Badge tone="neutral">{plural(activity.length, 'update')}</Badge>
-        </div>
-        <ActivityList events={activity} currentActorId={currentActorId} emptyLabel={`Submissions, approvals and closures in ${scope.label} will appear here.`} />
-      </section>
-    </div>
+    <Panel
+      title="Recent activity"
+      flush
+      className={className}
+      action={onOpenHistory && events.length > ACTIVITY_ROWS ? <Button variant="ghost" size="xs" onClick={onOpenHistory}>Full history</Button> : undefined}
+    >
+      <ol className="divide-y divide-line-soft">
+        {events.slice(0, ACTIVITY_ROWS).map((event) => {
+          const text = (
+            <>
+              <span className="block break-words text-ui leading-snug text-ink">{activitySentence(event, activityActor(event, currentActorId))}</span>
+              <span className="mt-0.5 block text-meta text-ink-3">{formatRelative(event.createdAt)}</span>
+            </>
+          )
+          return (
+            <li key={event.id}>
+              {event.recordId
+                ? <button type="button" onClick={() => onOpen({ id: event.recordId as string, type: event.recordType, module: event.module })} className={cn(rowButton, row)}>{text}</button>
+                : <div className={row}>{text}</div>}
+            </li>
+          )
+        })}
+      </ol>
+    </Panel>
   )
 }
 
 export function DepartmentsPage() {
-  const { context, projectId, projects, navigate, openRecord } = useApp()
+  const { context, projectId, navigate, openRecord } = useApp()
   const [selected, setSelected] = useState('all')
 
   const summaryQuery = useQuery({
@@ -217,208 +131,181 @@ export function DepartmentsPage() {
   })
   const summary = summaryQuery.data
   const scopes = useMemo(() => summary?.departments ?? [], [summary])
-  const activeScope = selected !== 'all' ? scopes.find((scope) => scope.id === selected) : null
-  const activeProject = projects.find((project) => project.id === projectId)
-  const scopeLabel = projectId === 'all' ? 'All authorised projects' : activeProject?.name ?? projectId
+  // With one department there is nothing to compare, so it opens straight away.
+  const activeScope = selected !== 'all' ? scopes.find((scope) => scope.id === selected) ?? null : scopes.length === 1 ? scopes[0] : null
 
-  const attention = useMemo(() => {
-    return scopes
-      .flatMap((scope) => scope.registers.map((register) => ({ scope, register })))
-      .filter(({ register }) => register.overdue > 0 || register.dueSoon > 0)
-      .sort((a, b) => b.register.overdue - a.register.overdue || b.register.dueSoon - a.register.dueSoon)
-      .slice(0, 9)
-  }, [scopes])
+  // Each register belongs to one department, so the totals for all departments are the sums.
+  const totals = useMemo(() => activeScope?.totals ?? scopes.reduce(
+    (sum, scope) => ({
+      registers: sum.registers + scope.totals.registers, total: sum.total + scope.totals.total, open: sum.open + scope.totals.open,
+      overdue: sum.overdue + scope.totals.overdue, dueSoon: sum.dueSoon + scope.totals.dueSoon, pending: sum.pending + scope.totals.pending,
+    }),
+    { registers: 0, total: 0, open: 0, overdue: 0, dueSoon: 0, pending: 0 },
+  ), [activeScope, scopes])
 
-  const combinedActivity = useMemo(() => {
-    const seen = new Map<string, AuditEvent>()
-    for (const scope of scopes) for (const event of scope.activity) if (!seen.has(event.id)) seen.set(event.id, event)
-    return [...seen.values()].filter(isSiteActivity).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))).slice(0, 12)
-  }, [scopes])
+  const figures: KpiItem[] = [
+    { id: 'open', label: 'Open', value: totals.open, icon: ListTodo, tone: 'info' },
+    { id: 'overdue', label: 'Overdue', value: totals.overdue, icon: AlarmClock, tone: totals.overdue ? 'critical' : 'neutral' },
+    { id: 'due', label: 'Due in 7 days', value: totals.dueSoon, icon: CalendarClock, tone: totals.dueSoon ? 'warning' : 'neutral' },
+    { id: 'pending', label: 'Pending action', value: totals.pending, icon: Hourglass, tone: totals.pending ? 'violet' : 'neutral' },
+  ]
 
-  const whatsapp = summary?.whatsapp
-  // "Connected" only when Meta has accepted the access token, not merely when settings are filled in.
-  const whatsappHealthQuery = useQuery({
-    queryKey: ['whatsapp-health'],
-    queryFn: ({ signal }) => getWhatsAppHealth(signal),
-    enabled: Boolean(whatsapp?.configured),
-    staleTime: 60_000,
-    retry: false,
-  })
-  const whatsappState: { label: string; tone: 'success' | 'warning' | 'muted' } = !whatsapp
-    ? { label: 'Checking…', tone: 'muted' }
-    : !whatsapp.configured
-      ? { label: 'Not set up', tone: 'warning' }
-      : whatsappHealthQuery.data?.meta.state === 'ok'
-        ? { label: 'Connected', tone: 'success' }
-        : whatsappHealthQuery.isLoading
-          ? { label: 'Checking…', tone: 'muted' }
-          : { label: 'Not connected', tone: 'warning' }
-  const openRegister = (key: string) => navigate(key)
   const openDepartment = (id: string) => { setSelected(id); window.scrollTo({ top: 0, behavior: 'smooth' }) }
+  const openHistory = canViewNavItem(navByKey['audit-logs'], context) ? () => navigate('audit-logs') : undefined
+  const open = (record: { id: string; type?: string; module?: string }) => openRecord({ id: record.id, type: record.type, module: record.module })
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       <PageHeader
         title="Department dashboards"
-        description="How each department you can see is doing: open, overdue and upcoming items in every register, and the latest activity."
-        actions={
-          <Button variant="secondary" size="sm" icon={<RefreshCw size={13} className={summaryQuery.isFetching ? 'animate-spin' : ''} />} onClick={() => { void summaryQuery.refetch() }}>Refresh</Button>
-        }
+        actions={<RefreshButton onClick={() => { void summaryQuery.refetch() }} busy={summaryQuery.isFetching} />}
       />
-
-      {/* Actor & scope strip */}
-      <section className="surface p-4 sm:p-5">
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
-          <div className="flex min-w-0 items-center gap-3">
-            <Building2 size={22} className="shrink-0 text-ink-3" />
-            <div className="min-w-0">
-              <div className="truncate text-body font-bold text-ink">{summary?.actor.name ?? context?.name ?? context?.actorId}</div>
-              <div className="truncate text-label text-ink-2">
-                {summary?.actor.roleLabel ?? context?.roleLabel ?? roleLabel(context?.role ?? '')}, {summary?.actor.departmentLabel ?? context?.departmentLabel ?? 'All departments'}
-              </div>
-            </div>
-          </div>
-          <div className="hidden h-9 w-px bg-line sm:block" />
-          <div className="min-w-0">
-            <div className="text-meta font-semibold text-ink-3">Project</div>
-            <div className="mt-0.5 flex items-center gap-1.5 text-ui font-semibold text-ink"><FolderKanban size={14} className="text-ink-3" /><span className="truncate">{scopeLabel}</span></div>
-          </div>
-          <div className="hidden h-9 w-px bg-line sm:block" />
-          <div className="min-w-0">
-            <div className="text-meta font-semibold text-ink-3">Your departments</div>
-            <div className="mt-0.5 text-ui font-semibold text-ink">{scopes.length || '—'}</div>
-          </div>
-          <button
-            type="button"
-            onClick={() => navigate('whatsapp')}
-            className="ml-auto flex items-center gap-2 min-h-10 rounded-lg border border-line-strong bg-surface px-3 py-2 text-left transition-colors hover:bg-surface-3"
-          >
-            <SignMark tone={whatsappState.tone === 'muted' ? 'neutral' : whatsappState.tone} />
-            <span className="min-w-0">
-              <span className="block text-meta font-semibold text-ink-3">WhatsApp</span>
-              <span className="block text-label font-bold text-ink">
-                {whatsappState.label}
-              </span>
-            </span>
-            <ArrowRight size={13} className="text-ink-3" />
-          </button>
-        </div>
-      </section>
 
       {summaryQuery.isError && <ErrorState message={(summaryQuery.error as Error).message} onRetry={() => { void summaryQuery.refetch() }} />}
 
       {summaryQuery.isLoading && (
-        <div className="space-y-4">
-          <KpiSkeleton count={4} />
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-            {Array.from({ length: 6 }).map((_, index) => (
-              <div key={index} className="surface space-y-3 p-4"><Skeleton className="h-4 w-2/3" /><Skeleton className="h-2.5 w-1/3" /><div className="grid grid-cols-4 gap-2"><Skeleton className="h-9" /><Skeleton className="h-9" /><Skeleton className="h-9" /><Skeleton className="h-9" /></div><Skeleton className="h-2.5 w-full" /><Skeleton className="h-2.5 w-4/5" /></div>
-            ))}
-          </div>
+        <div className="surface divide-y divide-line-soft" aria-busy="true">
+          {[0, 1, 2, 3].map((index) => (
+            <div key={index} className="flex items-center gap-4 px-5 py-4"><Skeleton className="h-4 w-40" /><Skeleton className="h-2 flex-1" /></div>
+          ))}
         </div>
       )}
 
       {summary && scopes.length === 0 && (
-        <div className="surface">
-          <EmptyState
-            icon={<Layers size={22} />}
-            title="No department dashboards assigned"
-            description="Your role does not have a department register scope. Ask an organization administrator to assign a department role or project access."
-          />
-        </div>
+        <Panel><EmptyState icon={<Layers size={22} strokeWidth={1.7} />} title="No department dashboards" description="Ask an administrator to give your role a department." /></Panel>
       )}
 
       {summary && scopes.length > 0 && (
         <>
-          {/* Department tabs */}
-          <Tabs
-            value={selected}
-            onValueChange={setSelected}
-            tabs={[
-              ...(scopes.length > 1 ? [{ id: 'all', label: 'All my departments', icon: <Layers size={14} />, count: scopes.length }] : []),
-              ...scopes.map((scope) => ({ id: scope.id, label: scope.label, count: scope.totals.overdue > 0 ? scope.totals.overdue : undefined })),
-            ]}
-          />
-
-          {activeScope ? (
-            <DepartmentDetail scope={activeScope} onOpenRegister={openRegister} onOpenRecord={openRecord} currentActorId={context?.actorId} />
-          ) : (
-            <div className="space-y-5">
-              {/* Department summary cards */}
-              <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-                {scopes.map((scope) => (
-                  <button key={scope.id} type="button" onClick={() => openDepartment(scope.id)} className="surface group flex flex-col p-4 text-left transition-all hover:border-gold/40">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <h3 className="truncate font-display text-sub font-semibold text-ink">{scope.label}</h3>
-                        <p className="mt-1 line-clamp-2 text-label leading-relaxed text-ink-2">{scope.description}</p>
-                      </div>
-                      <span className="grid size-8 shrink-0 place-items-center rounded-lg border border-line bg-surface-2 text-ink-2 transition-colors group-hover:border-gold/40 group-hover:text-gold"><ArrowUpRight size={15} /></span>
-                    </div>
-                    <div className="mt-3 grid grid-cols-4 gap-1.5">
-                      {[
-                        { label: 'Registers', value: scope.totals.registers, tone: 'text-ink' },
-                        { label: 'Open', value: scope.totals.open, tone: 'text-ink' },
-                        { label: 'Overdue', value: scope.totals.overdue, tone: scope.totals.overdue > 0 ? 'text-critical' : 'text-ink-3' },
-                        { label: 'Pending', value: scope.totals.pending, tone: 'text-ink-2' },
-                      ].map((metric) => (
-                        <div key={metric.label} className="rounded-lg border border-line-soft bg-surface-2/50 px-1.5 py-1.5 text-center">
-                          <div className={cn('font-display text-sub font-semibold leading-none', metric.tone)}>{metric.value}</div>
-                          <div className="mt-1 text-micro font-semibold text-ink-3">{metric.label}</div>
-                        </div>
-                      ))}
-                    </div>
-                    <div className="mt-3 flex items-center justify-between border-t border-line-soft pt-2.5 text-meta text-ink-3">
-                      <span>{plural(scope.totals.total, 'record')} in total</span>
-                      <span className="font-bold text-gold opacity-0 transition-opacity group-hover:opacity-100">Open dashboard →</span>
-                    </div>
-                  </button>
-                ))}
-              </div>
-
-              <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
-                {/* Registers needing attention */}
-                <section className="surface overflow-hidden">
-                  <div className="flex items-center justify-between gap-2 border-b border-line-soft px-4 py-3 sm:px-5">
-                    <h3 className="font-display text-sub font-semibold text-ink">Needs attention: overdue or due within 7 days</h3>
-                    <Badge tone={attention.length ? 'warning' : 'success'}>{attention.length ? `${attention.length} register${attention.length === 1 ? '' : 's'}` : 'All clear'}</Badge>
-                  </div>
-                  {attention.length === 0 ? (
-                    <EmptyState icon={<CalendarClock size={20} />} title="Nothing overdue right now" description="No open records in your departments are past due or due within the next seven days." className="py-8" />
-                  ) : (
-                    <ul className="divide-y divide-line-soft">
-                      {attention.map(({ scope, register }) => {
-                        const navKey = navKeyForRegisterType(register.type)
-                        return (
-                          <li key={`${scope.id}:${register.type}`} className="flex flex-wrap items-center gap-2 px-4 py-2.5 sm:px-5">
-                            <span className="shrink-0 text-ink-3" aria-hidden="true"><RegisterIcon type={register.type} size={18} /></span>
-                            <div className="min-w-0 flex-1">
-                              <div className="truncate text-ui font-bold text-ink">{register.label}</div>
-                              <div className="text-meta text-ink-3">{scope.label}, {plural(register.total, 'record')}, {register.open} open</div>
-                            </div>
-                            {register.overdue > 0 && <Badge tone="critical">{register.overdue} overdue</Badge>}
-                            {register.dueSoon > 0 && <Badge tone="warning">{register.dueSoon} due soon</Badge>}
-                            {navKey && <Button size="xs" variant="secondary" onClick={() => openRegister(navKey)}>Open</Button>}
-                          </li>
-                        )
-                      })}
-                    </ul>
-                  )}
-                </section>
-
-                {/* Combined activity */}
-                <section className="surface overflow-hidden">
-                  <div className="flex items-center justify-between gap-2 border-b border-line-soft px-4 py-3 sm:px-5">
-                    <h3 className="font-display text-sub font-semibold text-ink">Recent activity in your departments</h3>
-                    <Badge tone="neutral">Live</Badge>
-                  </div>
-                  <ActivityList events={combinedActivity} currentActorId={context?.actorId} emptyLabel="Submissions, approvals and closures in your departments will appear here." />
-                </section>
-              </div>
-            </div>
+          {scopes.length > 1 && (
+            <Tabs
+              value={activeScope ? activeScope.id : 'all'}
+              onValueChange={setSelected}
+              tabs={[
+                { id: 'all', label: 'All' },
+                ...scopes.map((scope) => ({ id: scope.id, label: scope.label, count: scope.totals.open > 0 ? scope.totals.open : undefined })),
+              ]}
+            />
           )}
+
+          <KpiStrip items={figures} columns={4} hideWhenEmpty label={activeScope ? `Figures for ${activeScope.label}` : 'Figures for all departments'} />
+
+          {activeScope
+            ? <DepartmentDetail scope={activeScope} onOpenRegister={navigate} onOpenRecord={open} onOpenHistory={openHistory} currentActorId={context?.actorId} />
+            : <AllDepartments scopes={scopes} onOpenDepartment={openDepartment} onOpenRegister={navigate} onOpenRecord={open} onOpenHistory={openHistory} currentActorId={context?.actorId} />}
         </>
       )}
+    </div>
+  )
+}
+
+/** Every department in one list, then the registers that need attention and what happened lately. */
+function AllDepartments({ scopes, onOpenDepartment, onOpenRegister, onOpenRecord, onOpenHistory, currentActorId }: {
+  scopes: DepartmentScopeSummary[]
+  onOpenDepartment: (id: string) => void
+  onOpenRegister: (key: string) => void
+  onOpenRecord: (record: { id: string; type?: string; module?: string }) => void
+  onOpenHistory?: () => void
+  currentActorId?: string
+}) {
+  const attention = useMemo(() => scopes
+    .flatMap((scope) => scope.registers.map((register) => ({ scope, register })))
+    .filter(({ register }) => register.overdue > 0 || register.dueSoon > 0)
+    .sort((a, b) => b.register.overdue - a.register.overdue || b.register.dueSoon - a.register.dueSoon)
+    .slice(0, 9), [scopes])
+
+  const activity = useMemo(() => {
+    const seen = new Map<string, AuditEvent>()
+    for (const scope of scopes) for (const event of scope.activity) if (!seen.has(event.id)) seen.set(event.id, event)
+    return [...seen.values()].filter(isSiteActivity).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
+  }, [scopes])
+
+  const max = barScale(scopes.map((scope) => scope.totals.open))
+  const anyOpen = scopes.some((scope) => scope.totals.open > 0)
+
+  return (
+    <div className="space-y-5">
+      <Panel title="Departments" flush action={anyOpen ? <OpenBarKey /> : undefined}>
+        <ul className="divide-y divide-line-soft">
+          {scopes.map((scope) => (
+            <WorkRow key={scope.id} name={scope.label} detail={plural(scope.totals.registers, 'register')} work={scope.totals} max={max} onOpen={() => onOpenDepartment(scope.id)} />
+          ))}
+        </ul>
+      </Panel>
+
+      {(attention.length > 0 || activity.length > 0) && (
+        <div className={cn('grid grid-cols-1 items-start gap-5', attention.length > 0 && activity.length > 0 && 'xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]')}>
+          {attention.length > 0 && (
+            <Panel title="Needs attention" flush>
+              <ul className="divide-y divide-line-soft">
+                {attention.map(({ scope, register }) => {
+                  const navKey = navKeyForRegisterType(register.type)
+                  const layout = 'flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-3 sm:px-5'
+                  const content = (
+                    <>
+                      <span className="min-w-0 flex-1 basis-40">
+                        <span className="block truncate text-ui font-semibold text-ink">{registerName(register, navKey)}</span>
+                        <span className="block text-meta text-ink-3">{scope.label}</span>
+                      </span>
+                      <span className="flex shrink-0 flex-wrap items-center gap-1.5">
+                        {register.overdue > 0 && <Badge tone="critical">{register.overdue.toLocaleString('en-IN')} overdue</Badge>}
+                        {register.dueSoon > 0 && <Badge tone="warning">{register.dueSoon.toLocaleString('en-IN')} due in 7 days</Badge>}
+                      </span>
+                    </>
+                  )
+                  return (
+                    <li key={`${scope.id}:${register.type}`}>
+                      {navKey
+                        ? <button type="button" onClick={() => onOpenRegister(navKey)} className={cn(rowButton, layout)}>{content}</button>
+                        : <div className={layout}>{content}</div>}
+                    </li>
+                  )
+                })}
+              </ul>
+            </Panel>
+          )}
+          {activity.length > 0 && <RecentActivity events={activity} currentActorId={currentActorId} onOpen={onOpenRecord} onOpenHistory={onOpenHistory} />}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** One department: its registers with their open work, and what happened in it lately. */
+function DepartmentDetail({ scope, onOpenRegister, onOpenRecord, onOpenHistory, currentActorId }: {
+  scope: DepartmentScopeSummary
+  onOpenRegister: (key: string) => void
+  onOpenRecord: (record: { id: string; type?: string; module?: string }) => void
+  onOpenHistory?: () => void
+  currentActorId?: string
+}) {
+  const activity = scope.activity.filter(isSiteActivity)
+  const max = barScale(scope.registers.map((register) => register.open))
+  const anyOpen = scope.registers.some((register) => register.open > 0)
+  return (
+    <div className={cn('grid grid-cols-1 items-start gap-5', activity.length > 0 && 'xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]')}>
+      <Panel title="Registers" flush={scope.registers.length > 0} action={anyOpen ? <OpenBarKey /> : undefined} aria-label={`Registers in ${scope.label}`}>
+        {scope.registers.length === 0 ? (
+          <EmptyState icon={<Layers size={22} strokeWidth={1.7} />} title="No registers in this department" className="py-8" />
+        ) : (
+          <ul className="divide-y divide-line-soft">
+            {scope.registers.map((register) => {
+              const navKey = navKeyForRegisterType(register.type)
+              return (
+                <WorkRow
+                  key={register.type}
+                  name={registerName(register, navKey)}
+                  detail={register.total > 0 ? plural(register.total, 'record') : undefined}
+                  work={register}
+                  max={max}
+                  onOpen={navKey ? () => onOpenRegister(navKey) : undefined}
+                />
+              )
+            })}
+          </ul>
+        )}
+      </Panel>
+      {activity.length > 0 && <RecentActivity events={activity} currentActorId={currentActorId} onOpen={onOpenRecord} onOpenHistory={onOpenHistory} />}
     </div>
   )
 }

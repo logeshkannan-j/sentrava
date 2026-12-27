@@ -11,7 +11,7 @@ export const Checkbox = forwardRef<ElementRef<typeof CheckboxPrimitive.Root>, Co
     <CheckboxPrimitive.Root
       ref={ref}
       checked={checked}
-      className={cn('peer grid size-5 shrink-0 place-items-center rounded-sm border border-line-strong bg-input text-on-action transition-colors data-[state=checked]:border-action data-[state=checked]:bg-action data-[state=indeterminate]:border-action data-[state=indeterminate]:bg-action focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-not-allowed disabled:opacity-50', className)}
+      className={cn('peer grid size-5 shrink-0 place-items-center rounded-[5px] border border-line-strong bg-input text-on-action transition-colors data-[state=checked]:border-action data-[state=checked]:bg-action data-[state=indeterminate]:border-action data-[state=indeterminate]:bg-action focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-not-allowed disabled:opacity-50', className)}
       {...props}
     >
       <CheckboxPrimitive.Indicator>

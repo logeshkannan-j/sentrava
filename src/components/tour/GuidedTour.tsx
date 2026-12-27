@@ -13,7 +13,7 @@ import { Button, IconButton } from '../ui/primitives'
 /**
  * First-time guide: a short, skippable walk past the main buttons of the app.
  * Steps point at elements marked with data-tour="…"; a step whose button is not on screen
- * (for example the help button on a phone) falls back to the next selector or is left out.
+ * (for example the rail on a phone) falls back to the next selector or is left out.
  *
  * The app loads this file only when the guide is needed: on a first visit, or when someone chooses
  * "Show me around". Because the file may not be loaded yet at that moment, the app counts those requests
@@ -47,6 +47,12 @@ function quickCreateText(role: string) {
   }
 }
 
+/*
+ * The steps, in the order they are shown. Each points at something in the app frame; a step whose target is not
+ * on screen is left out, so wide screens and phones each get their own walk:
+ *   desktop: your site, the menu, search, new record, Biggie, alerts, your account;
+ *   phone:   your site, alerts, new record, menu.
+ */
 function buildSteps(context: ApiContext | undefined, projectCount: number): TourStep[] {
   const role = context?.role ?? ''
   return [
@@ -56,11 +62,17 @@ function buildSteps(context: ApiContext | undefined, projectCount: number): Tour
       title: 'Your site',
       body: () => projectCount > 1
         ? 'This shows the site you are working on. Tap it to switch to another project.'
-        : 'This is the site you are working on. Everything you see and add belongs to it.',
+        : 'This is the site you are working on. Everything you see and add belongs to it. Tap it to go back to the dashboard.',
+    },
+    {
+      id: 'workspaces',
+      targets: ['[data-tour="workspaces"]'],
+      title: 'Every page, in eight groups',
+      body: () => 'The menu groups the pages into areas such as Safety, People and Gate. Open one to see its pages. The black tag marks the page you are on.',
     },
     {
       id: 'search',
-      targets: ['[data-tour="sidebar-search"]', '[data-tour="search"]'],
+      targets: ['[data-tour="search"]'],
       title: 'Find anything',
       body: () => 'Search for a worker, permit or inspection by name or number, or jump to any page. You can also press Ctrl and K together.',
     },
@@ -71,40 +83,29 @@ function buildSteps(context: ApiContext | undefined, projectCount: number): Tour
       body: () => quickCreateText(role),
     },
     {
+      // Biggie's corner figure steps aside while anything covers the page (this guide too), so point at the menu's row.
+      id: 'biggie',
+      targets: ['[data-tour="biggie"]'],
+      title: 'Ask Biggie',
+      body: () => 'Biggie is your safety assistant. Ask in plain words, for example “Which permits expire today?”',
+    },
+    {
       id: 'notifications',
       targets: ['[data-tour="notifications"]'],
       title: 'Alerts and approvals',
       body: () => 'The bell shows what needs you: approvals, permits about to expire and safety alerts. A red number means new items.',
     },
     {
-      id: 'biggie',
-      targets: ['[data-biggie] button', '[data-tour="biggie"]'],
-      title: 'Ask Biggie',
-      body: () => 'Biggie is your safety assistant. Ask in plain words, for example “Which permits expire today?”',
-    },
-    {
-      id: 'display',
-      targets: ['[data-tour="display"]'],
-      title: 'Make it easier to read',
-      body: () => 'Choose a light or dark screen, and larger text if the letters are too small.',
-    },
-    {
       id: 'menu',
       targets: ['[data-tour="menu"]'],
       title: 'Every page',
-      body: () => 'Tap Menu to see every page. The buttons beside it open the pages used most.',
+      body: () => 'Tap Menu to see every page, grouped into areas such as Safety, People and Gate, with search, Biggie and your account. The buttons beside it open the pages used most.',
     },
     {
-      id: 'help',
-      targets: ['[data-tour="help"]'],
-      title: 'Help is always here',
-      body: () => 'Open help any time to see this guide again or to ask for support.',
-    },
-    {
-      id: 'more',
-      targets: ['[data-tour="more"]'],
-      title: 'Search, help and display',
-      body: () => 'The three dots hold search, help and this guide. You can also choose a dark screen or larger text there.',
+      id: 'account',
+      targets: ['[data-tour="account"]'],
+      title: 'Your account',
+      body: () => 'Your settings, a dark screen or larger text, help, Hide screen and signing out are here. You can open this guide again from here too.',
     },
   ]
 }
@@ -255,10 +256,20 @@ export function GuidedTour({ disabled = false, startSignal = 0 }: { disabled?: b
       return
     }
     let top: number
-    if (rect.bottom + SPOT_PAD + GAP + height <= vh - EDGE) top = rect.bottom + SPOT_PAD + GAP
-    else if (rect.top - SPOT_PAD - GAP - height >= EDGE) top = rect.top - SPOT_PAD - GAP - height
-    else top = Math.max(EDGE, vh - height - EDGE)
-    const left = Math.min(Math.max(EDGE, rect.left + rect.width / 2 - width / 2), Math.max(EDGE, vw - width - EDGE))
+    let left: number
+    // Past the side menu's width, so the card does not cover it.
+    const menuWidth = parseFloat(window.getComputedStyle(document.querySelector('.app-shell-root') ?? document.documentElement).getPropertyValue('--sidebar-w')) || 0
+    const beside = Math.max(rect.right + SPOT_PAD + GAP, rect.left < menuWidth ? menuWidth + GAP : 0)
+    if (rect.left < vw * 0.25 && rect.right < vw * 0.4 && beside + width <= vw - EDGE) {
+      // Something in the side menu: the card stands beside it, so the menu stays visible.
+      left = beside
+      top = Math.min(Math.max(EDGE, rect.top + Math.min(rect.height, 160) / 2 - height / 2), Math.max(EDGE, vh - height - EDGE))
+    } else {
+      if (rect.bottom + SPOT_PAD + GAP + height <= vh - EDGE) top = rect.bottom + SPOT_PAD + GAP
+      else if (rect.top - SPOT_PAD - GAP - height >= EDGE) top = rect.top - SPOT_PAD - GAP - height
+      else top = Math.max(EDGE, vh - height - EDGE)
+      left = Math.min(Math.max(EDGE, rect.left + rect.width / 2 - width / 2), Math.max(EDGE, vw - width - EDGE))
+    }
     setCardPos((current) => (current && Math.abs(current.left - left) < 0.5 && Math.abs(current.top - top) < 0.5 ? current : { left, top }))
   }, [visible, shownRect, index, steps.length, found])
 
@@ -343,7 +354,7 @@ export function GuidedTour({ disabled = false, startSignal = 0 }: { disabled?: b
               <IconButton label="Close the guide" onClick={finish} className="-mr-2 -mt-2"><X size={18} aria-hidden="true" /></IconButton>
             </div>
             <h2 id={titleId} className="mt-3 font-display text-h3 font-bold leading-tight">
-              {name ? `Welcome, ${name}` : 'Welcome to SENTRAVA'}
+              {name ? `Welcome, ${name}` : 'Welcome to SANTRA'}
             </h2>
             <div id={bodyId} className="mt-2 space-y-2 text-body leading-relaxed text-ink-2">
               {roleText && <p>{isSession ? 'You are signed in as' : 'You are working as'} <span className="font-semibold text-ink">{roleText}</span>.</p>}

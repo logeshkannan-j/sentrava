@@ -12,7 +12,7 @@ const tempDir = mkdtempSync(join(tmpdir(), 'sentrava-static-'))
 const dist = join(tempDir, 'dist')
 mkdirSync(join(dist, 'assets'), { recursive: true })
 mkdirSync(join(dist, 'downloads'), { recursive: true })
-const indexHtml = '<!doctype html><html><head><title>SENTRAVA</title></head><body><div id="root"></div></body></html>'
+const indexHtml = '<!doctype html><html><head><title>SANTRA</title></head><body><div id="root"></div></body></html>'
 const appJs = `export const rows = ${JSON.stringify(Array.from({ length: 200 }, (_, index) => ({ id: index, label: `Permit ${index}` })))}\n`
 const plainJs = `export const notes = ${JSON.stringify(Array.from({ length: 120 }, (_, index) => `Toolbox talk ${index}`))}\n`
 const pdfBytes = Buffer.from('%PDF-1.4 fake form for tests')

@@ -1,4 +1,4 @@
-# Free hosting for SENTRAVA on Render, as one Node.js web service (`npm start` serves the app and the API).
+# Free hosting for SANTRA on Render, as one Node.js web service (`npm start` serves the app and the API).
 # One-click deploy: https://render.com/deploy?repo=https://github.com/logeshkannan-j/sentrava
 #
 # The free plan sleeps after 15 minutes without visitors and takes about a minute to wake up.

@@ -38,7 +38,7 @@ function layout({ preheader, heading, paragraphs, code, codeLabel, steps = [], b
           ${paragraphHtml}${codeHtml}${stepsHtml}${buttonHtml}
           ${footnote ? `<p style="margin:18px 0 0;padding-top:14px;border-top:1px solid #e8e5f3;font-size:13px;line-height:1.5;color:#6b7590;">${footnote}</p>` : ''}
         </td></tr>
-        <tr><td style="padding:14px 6px 0;font-size:11px;line-height:1.5;color:#7d86a0;">Sent by SENTRAVA for your construction site. Please do not reply to this email.</td></tr>
+        <tr><td style="padding:14px 6px 0;font-size:11px;line-height:1.5;color:#7d86a0;">Sent by SANTRA for your construction site. Please do not reply to this email.</td></tr>
       </table>
     </td></tr>
   </table>
@@ -46,17 +46,17 @@ function layout({ preheader, heading, paragraphs, code, codeLabel, steps = [], b
 }
 
 function text(lines) {
-  return `${lines.filter((line) => line !== null && line !== undefined).join('\n')}\n\n— SENTRAVA · Construction Safety & EHS\n`
+  return `${lines.filter((line) => line !== null && line !== undefined).join('\n')}\n\n— SANTRA · Construction Safety & EHS\n`
 }
 
 export function resetCodeEmail({ name, code, minutes }) {
   return {
     kind: 'reset-code',
-    subject: 'Reset your SENTRAVA password',
+    subject: 'Reset your SANTRA password',
     text: text([
       `Hi ${firstName(name)},`,
       '',
-      'Use this code to reset your SENTRAVA password:',
+      'Use this code to reset your SANTRA password:',
       '',
       `    ${code}`,
       '',
@@ -66,7 +66,7 @@ export function resetCodeEmail({ name, code, minutes }) {
     html: layout({
       preheader: `Your reset code works for ${minutes} minutes.`,
       heading: 'Reset your password',
-      paragraphs: [`Hi ${escapeHtml(firstName(name))},`, 'Enter this code on the SENTRAVA sign-in page to choose a new password.'],
+      paragraphs: [`Hi ${escapeHtml(firstName(name))},`, 'Enter this code on the SANTRA sign-in page to choose a new password.'],
       code, codeLabel: 'Your reset code',
       footnote: `The code works once, for ${minutes} minutes. If you did not ask for this, you can ignore this email: your password stays the same.`,
     }),
@@ -76,11 +76,11 @@ export function resetCodeEmail({ name, code, minutes }) {
 export function activationCodeEmail({ name, code, minutes }) {
   return {
     kind: 'email-check',
-    subject: 'Confirm your email for SENTRAVA',
+    subject: 'Confirm your email for SANTRA',
     text: text([
       `Hi ${firstName(name)},`,
       '',
-      'Enter this code to confirm your email and finish setting up your SENTRAVA account:',
+      'Enter this code to confirm your email and finish setting up your SANTRA account:',
       '',
       `    ${code}`,
       '',
@@ -90,7 +90,7 @@ export function activationCodeEmail({ name, code, minutes }) {
     html: layout({
       preheader: `Your email code works for ${minutes} minutes.`,
       heading: 'Confirm your email',
-      paragraphs: [`Hi ${escapeHtml(firstName(name))},`, 'Enter this code to confirm your email and finish setting up your SENTRAVA account.'],
+      paragraphs: [`Hi ${escapeHtml(firstName(name))},`, 'Enter this code to confirm your email and finish setting up your SANTRA account.'],
       code, codeLabel: 'Your email code',
       footnote: `The code works once, for ${minutes} minutes. If you did not try to set up an account, you can ignore this email.`,
     }),
@@ -102,33 +102,33 @@ export function accessCodeEmail({ name, code, accessLabel, projectNames, expires
   const link = appUrl ? `${appUrl}/#activate=${encodeURIComponent(code)}` : ''
   return {
     kind: 'access-code',
-    subject: 'Your SENTRAVA access code',
+    subject: 'Your SANTRA access code',
     text: text([
       `Hi ${firstName(name)},`,
       '',
-      `${invitedBy || 'Your site administrator'} has given you access to SENTRAVA as ${accessLabel} for ${projects}.`,
+      `${invitedBy || 'Your site administrator'} has given you access to SANTRA as ${accessLabel} for ${projects}.`,
       '',
       'Your access code:',
       '',
       `    ${code}`,
       '',
       'How to start:',
-      `1. Open ${link || 'the SENTRAVA sign-in page'}`,
+      `1. Open ${link || 'the SANTRA sign-in page'}`,
       '2. Choose "First time here? Activate your account".',
       '3. Enter the access code and your email, then pick a username and password.',
       '',
       `The code works once and expires on ${expiresOn}.`,
     ]),
     html: layout({
-      preheader: `Your access code for SENTRAVA expires on ${expiresOn}.`,
-      heading: 'You are invited to SENTRAVA',
+      preheader: `Your access code for SANTRA expires on ${expiresOn}.`,
+      heading: 'You are invited to SANTRA',
       paragraphs: [
         `Hi ${escapeHtml(firstName(name))},`,
-        `${escapeHtml(invitedBy || 'Your site administrator')} has given you access to SENTRAVA as <strong>${escapeHtml(accessLabel)}</strong> for ${escapeHtml(projects)}.`,
+        `${escapeHtml(invitedBy || 'Your site administrator')} has given you access to SANTRA as <strong>${escapeHtml(accessLabel)}</strong> for ${escapeHtml(projects)}.`,
       ],
       code, codeLabel: 'Your access code',
       steps: [
-        `Open ${link ? `<a href="${escapeHtml(link)}" style="color:#2f659d;">the SENTRAVA sign-in page</a>` : 'the SENTRAVA sign-in page'}.`,
+        `Open ${link ? `<a href="${escapeHtml(link)}" style="color:#2f659d;">the SANTRA sign-in page</a>` : 'the SANTRA sign-in page'}.`,
         'Choose <strong>First time here? Activate your account</strong>.',
         'Enter the access code and your email, then pick a username and password.',
       ],
@@ -141,11 +141,11 @@ export function accessCodeEmail({ name, code, accessLabel, projectNames, expires
 export function passwordChangedEmail({ name, username }) {
   return {
     kind: 'password-changed',
-    subject: 'Your SENTRAVA password was changed',
+    subject: 'Your SANTRA password was changed',
     text: text([
       `Hi ${firstName(name)},`,
       '',
-      `The password for your SENTRAVA account (${username}) was just changed, and you were signed out on other devices.`,
+      `The password for your SANTRA account (${username}) was just changed, and you were signed out on other devices.`,
       'If this was you, there is nothing else to do.',
       'If it was not you, tell your site administrator straight away.',
     ]),
@@ -154,7 +154,7 @@ export function passwordChangedEmail({ name, username }) {
       heading: 'Your password was changed',
       paragraphs: [
         `Hi ${escapeHtml(firstName(name))},`,
-        `The password for your SENTRAVA account (<strong>${escapeHtml(username)}</strong>) was just changed, and you were signed out on other devices.`,
+        `The password for your SANTRA account (<strong>${escapeHtml(username)}</strong>) was just changed, and you were signed out on other devices.`,
         'If this was you, there is nothing else to do.',
       ],
       footnote: 'If it was not you, tell your site administrator straight away.',

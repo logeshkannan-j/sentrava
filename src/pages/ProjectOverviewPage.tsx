@@ -1,29 +1,43 @@
 import { useQuery } from '@tanstack/react-query'
 import {
-  AlertTriangle, ArrowUpFromLine, CheckCircle2, ClipboardCheck, DoorOpen, Eye, Flame, Layers, LifeBuoy, MapPin, RefreshCw, ShieldCheck, Siren, Users, Wrench,
+  AlertTriangle, ArrowUpFromLine, ClipboardCheck, DoorOpen, Eye, Flame, HardHat, LifeBuoy, MapPin, ShieldCheck, Siren, Wrench, X,
 } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useApp } from '../lib/app-context'
 import { getOverview } from '../lib/api'
-import type { SiteMarker, SiteZone } from '../lib/types'
-import { cn, formatRelative, priorityTone, statusTone } from '../lib/utils'
-import { Badge, Button, PageHeader } from '../components/ui/primitives'
-import { StatPill } from '../components/ui/tabs'
-import { ErrorState, Skeleton } from '../components/ui/states'
+import type { OverviewData, ProjectSummary, SiteMarker, SiteZone } from '../lib/types'
+import { cn, priorityTone, statusTone } from '../lib/utils'
+import { Badge, Button, IconButton, PageHeader, Panel, RefreshButton } from '../components/ui/primitives'
+import { KpiStrip, type KpiItem } from '../components/ui/kpi'
+import { EmptyState, ErrorState, Skeleton } from '../components/ui/states'
 
-type LayerKey = 'zones' | 'permits' | 'observations' | 'incidents' | 'emergency' | 'fire' | 'other'
+type LayerKey = 'zones' | 'gates' | 'permits' | 'observations' | 'incidents' | 'emergency' | 'fire' | 'other'
 
-const LAYER_DEFS: Array<{ id: LayerKey; label: string; color: string; icon: typeof Layers }> = [
-  { id: 'zones', label: 'Zones', color: 'var(--chart-slate)', icon: Layers },
-  { id: 'permits', label: 'Permits', color: 'var(--chart-gold)', icon: ShieldCheck },
-  { id: 'observations', label: 'Observations', color: 'var(--chart-blue)', icon: Eye },
-  { id: 'incidents', label: 'Incidents', color: 'var(--chart-red)', icon: AlertTriangle },
-  { id: 'emergency', label: 'Assembly & exits', color: 'var(--chart-green)', icon: LifeBuoy },
-  { id: 'fire', label: 'Fire equipment', color: 'var(--chart-orange)', icon: Flame },
-  { id: 'other', label: 'Other records', color: 'var(--chart-violet)', icon: ClipboardCheck },
+/*
+ * The map's layers. One colour for each, used for its pins and for its key, so the row of layer buttons above the
+ * map is also the map's legend. Zones are areas in their own colours, so their key is an outline.
+ */
+const LAYERS: Array<{ id: LayerKey; label: string; color: string }> = [
+  { id: 'zones', label: 'Zones', color: 'var(--text-3)' },
+  { id: 'gates', label: 'Gates', color: 'var(--text)' },
+  { id: 'permits', label: 'Permits', color: 'var(--chart-1)' },
+  { id: 'observations', label: 'Observations', color: 'var(--chart-7)' },
+  { id: 'incidents', label: 'Incidents', color: 'var(--chart-8)' },
+  { id: 'emergency', label: 'Emergency points', color: 'var(--chart-6)' },
+  { id: 'fire', label: 'Fire equipment', color: 'var(--chart-2)' },
+  { id: 'other', label: 'Other records', color: 'var(--chart-slate)' },
 ]
+const layerColor = Object.fromEntries(LAYERS.map((layer) => [layer.id, layer.color])) as Record<LayerKey, string>
 
-const DEFAULT_LAYERS: Record<LayerKey, boolean> = { zones: true, permits: true, observations: true, incidents: true, emergency: true, fire: true, other: true }
+const ALL_LAYERS: Record<LayerKey, boolean> = { zones: true, gates: true, permits: true, observations: true, incidents: true, emergency: true, fire: true, other: true }
+const BASE_ONLY: Record<LayerKey, boolean> = { zones: true, gates: true, permits: false, observations: false, incidents: false, emergency: false, fire: false, other: false }
+
+/** Where the command centre leaves the zone to open first. */
+const ZONE_KEY = 'sentrava.overview.zone'
+
+function startZone(): string {
+  try { return sessionStorage.getItem(ZONE_KEY) ?? '' } catch { return '' }
+}
 
 function markerLayer(type: string): LayerKey {
   if (type === 'permit') return 'permits'
@@ -32,26 +46,12 @@ function markerLayer(type: string): LayerKey {
   return 'other'
 }
 
-function markerColor(type: string): string {
-  switch (type) {
-    case 'permit': return 'var(--chart-gold)'
-    case 'observation': return 'var(--chart-blue)'
-    case 'incident': return 'var(--chart-red)'
-    case 'equipment': return 'var(--chart-green)'
-    case 'inspection': return 'var(--chart-violet)'
-    case 'lifting': return 'var(--chart-orange)'
-    case 'emergency': return 'var(--chart-green)'
-    default: return 'var(--chart-slate)'
-  }
-}
-
 function MarkerIcon({ type, size = 13 }: { type: string; size?: number }) {
   switch (type) {
     case 'permit': return <ShieldCheck size={size} />
     case 'observation': return <Eye size={size} />
     case 'incident': return <AlertTriangle size={size} />
     case 'equipment': return <Wrench size={size} />
-    case 'inspection': return <ClipboardCheck size={size} />
     case 'lifting': return <ArrowUpFromLine size={size} />
     case 'emergency': return <Siren size={size} />
     default: return <ClipboardCheck size={size} />
@@ -59,22 +59,38 @@ function MarkerIcon({ type, size = 13 }: { type: string; size?: number }) {
 }
 
 interface SelectedPoint {
-  kind: 'gate' | 'emergency' | 'fire' | 'marker'
   id: string
   label: string
   sublabel: string
-  status?: string
-  type?: string
-  recordId?: string
-  module?: string
+  /** A record pin: the record it opens. */
+  record?: { id: string; type: string; module: string }
+  gate?: boolean
+  /** A zone: its details panel is beside the map on a wide screen, so the card shows only below that. */
+  zone?: boolean
+}
+
+const plural = (count: number, word: string) => `${count.toLocaleString('en-IN')} ${word}${count === 1 ? '' : 's'}`
+/** A pin on the map. The unseen edge around it makes it easier to press with a finger. */
+const pin = "absolute grid size-7 -translate-x-1/2 -translate-y-1/2 place-items-center border-2 border-surface text-surface before:absolute before:-inset-1.5 before:content-['']"
+
+/** What is open in a zone, in words. */
+function zoneOpenItems(zone: SiteZone): string {
+  return [
+    zone.permits > 0 && plural(zone.permits, 'open permit'),
+    zone.observations > 0 && plural(zone.observations, 'open observation'),
+    zone.workforce > 0 && `about ${plural(zone.workforce, 'worker')} inside`,
+  ].filter(Boolean).join(', ')
 }
 
 export function ProjectOverviewPage() {
   const { projectId, projects, openRecord, navigate, context } = useApp()
   const canUseGate = Boolean(context?.canUseGate)
-  const [layers, setLayers] = useState<Record<LayerKey, boolean>>(DEFAULT_LAYERS)
-  const [selectedZoneId, setSelectedZoneId] = useState<string>('zone-a')
+  const [layers, setLayers] = useState<Record<LayerKey, boolean>>(ALL_LAYERS)
+  const [selectedZoneId, setSelectedZoneId] = useState<string>(startZone)
   const [selectedPoint, setSelectedPoint] = useState<SelectedPoint | null>(null)
+
+  // The zone asked for by the command centre is used once.
+  useEffect(() => { try { sessionStorage.removeItem(ZONE_KEY) } catch { /* storage is off */ } }, [])
 
   const overviewQuery = useQuery({ queryKey: ['overview', projectId], queryFn: ({ signal }) => getOverview(signal) })
   const data = overviewQuery.data
@@ -85,391 +101,352 @@ export function ProjectOverviewPage() {
     return data.zones.find((zone) => zone.id === selectedZoneId) ?? data.zones[0] ?? null
   }, [data, selectedZoneId])
 
-  const visibleMarkers = useMemo<SiteMarker[]>(() => {
-    if (!data) return []
-    return data.markers.filter((marker) => layers[markerLayer(marker.type)])
-  }, [data, layers])
-
   const zoneMarkers = useMemo<SiteMarker[]>(() => {
     if (!data || !selectedZone) return []
     return data.markers.filter((marker) => marker.zoneId === selectedZone.id)
   }, [data, selectedZone])
 
-  const toggleLayer = (key: LayerKey) => setLayers((current) => ({ ...current, [key]: !current[key] }))
-  const allOn = LAYER_DEFS.every((layer) => layers[layer.id])
+  const header = (note?: string) => (
+    <PageHeader
+      title="Project overview"
+      note={note}
+      actions={<RefreshButton onClick={() => { void overviewQuery.refetch() }} busy={overviewQuery.isFetching} />}
+    />
+  )
 
   if (overviewQuery.isLoading && !data) {
     return (
-      <div className="space-y-5">
-        <PageHeader title="Project overview" description="Site map, zones, permits, incidents and emergency points." />
-        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 xl:grid-cols-6">{[...Array(6)].map((_, index) => <Skeleton key={index} className="h-16 rounded-lg" />)}</div>
-        <div className="grid gap-4 xl:grid-cols-12"><div className="surface p-4 xl:col-span-8"><Skeleton className="h-10 w-full rounded-lg" /><Skeleton className="mt-3 aspect-[16/10] w-full rounded-xl" /></div><div className="surface p-4 xl:col-span-4"><Skeleton className="h-5 w-40" /><div className="mt-4 grid grid-cols-2 gap-2">{[...Array(4)].map((_, index) => <Skeleton key={index} className="h-16 rounded-lg" />)}</div></div></div>
+      <div className="space-y-6">
+        {header()}
+        <div className="grid gap-5 xl:grid-cols-12" aria-busy="true">
+          <div className="surface space-y-3 p-5 xl:col-span-8"><Skeleton className="h-5 w-32" /><Skeleton className="h-56 w-full rounded-xl" /></div>
+          <div className="surface space-y-3 self-start p-5 xl:col-span-4"><Skeleton className="h-5 w-40" />{[0, 1, 2].map((index) => <Skeleton key={index} className="h-8" />)}</div>
+        </div>
       </div>
     )
   }
   if (overviewQuery.isError || !data) {
     return (
-      <div className="space-y-5">
-        <PageHeader title="Project overview" description="Site map, zones, permits, incidents and emergency points." />
-        <ErrorState message={(overviewQuery.error as Error)?.message ?? 'Site map data could not be loaded.'} onRetry={() => { void overviewQuery.refetch() }} />
+      <div className="space-y-6">
+        {header()}
+        <ErrorState message={(overviewQuery.error as Error)?.message ?? 'The site map could not be loaded.'} onRetry={() => { void overviewQuery.refetch() }} />
       </div>
     )
   }
 
-  const projectName = data.project?.name ?? activeProject?.name ?? 'Project site'
+  const project = data.project ?? activeProject ?? null
+  const projectName = project?.name ?? 'This project'
+  const hasLayout = data.zones.length > 0
   const counts = data.counts
 
+  const hasItems: Record<LayerKey, boolean> = {
+    zones: hasLayout,
+    gates: data.gates.length > 0,
+    permits: data.markers.some((marker) => markerLayer(marker.type) === 'permits'),
+    observations: data.markers.some((marker) => markerLayer(marker.type) === 'observations'),
+    incidents: data.markers.some((marker) => markerLayer(marker.type) === 'incidents'),
+    emergency: data.emergencyPoints.length > 0,
+    fire: data.fireEquipment.length > 0,
+    other: data.markers.some((marker) => markerLayer(marker.type) === 'other'),
+  }
+  const shownLayers = LAYERS.filter((layer) => hasItems[layer.id])
+  const toggleLayer = (key: LayerKey) => setLayers((current) => ({ ...current, [key]: !current[key] }))
+  // A figure can put one kind of pin on its own on the map; pressing it again shows every layer.
+  const focusedOn = (key: LayerKey) => layers[key] && LAYERS.every((layer) => layer.id === key || BASE_ONLY[layer.id] || !layers[layer.id])
+  const focusLayer = (key: LayerKey) => setLayers(focusedOn(key) ? ALL_LAYERS : { ...BASE_ONLY, [key]: true })
+  const onMap = (key: LayerKey, label: string, count: number) => (hasLayout && hasItems[key]
+    ? { onClick: () => focusLayer(key), active: focusedOn(key), actionLabel: `${label}: ${count}. ${focusedOn(key) ? 'Only these are on the map. Press to show every layer' : 'Press to show only these on the map'}` }
+    : {})
+  /** Says so when some of a figure's records have no pin (their location names no zone). */
+  const pinNote = (type: string, count: number) => {
+    const pins = data.markers.filter((marker) => marker.type === type).length
+    return hasLayout && count > 0 && pins < count ? `${pins.toLocaleString('en-IN')} of ${count.toLocaleString('en-IN')} on the map` : undefined
+  }
+
+  const figures: KpiItem[] = [
+    { id: 'permits', label: 'Open permits', value: counts.permits, icon: ShieldCheck, tone: 'violet', hint: pinNote('permit', counts.permits), ...onMap('permits', 'Open permits', counts.permits) },
+    { id: 'observations', label: 'Open observations', value: counts.observations, icon: Eye, tone: 'info', hint: pinNote('observation', counts.observations), ...onMap('observations', 'Open observations', counts.observations) },
+    { id: 'incidents', label: 'Open incidents', value: counts.incidents, icon: AlertTriangle, tone: 'critical', hint: pinNote('incident', counts.incidents), ...onMap('incidents', 'Open incidents', counts.incidents) },
+    { id: 'workforce', label: 'Workers inside', value: counts.workforce, icon: HardHat, tone: 'info', hint: counts.visitors > 0 ? `and ${plural(counts.visitors, 'visitor')}` : undefined },
+  ]
+
+  const selectZone = (zone: SiteZone) => {
+    setSelectedZoneId(zone.id)
+    const open = [zone.incidents > 0 && plural(zone.incidents, 'open incident'), zoneOpenItems(zone)].filter(Boolean).join(', ')
+    setSelectedPoint({ id: zone.id, label: zone.name, sublabel: open || 'Nothing open', zone: true })
+  }
+
   return (
-    <div className="space-y-5">
-      <PageHeader
-        title="Project overview and site map"
-        description={`Site layout for ${projectName}: zones, gates, permits, observations, incidents, assembly points and fire equipment.`}
-        actions={
-          <>
-            <Button variant="secondary" size="sm" icon={<RefreshCw size={13} className={overviewQuery.isFetching ? 'animate-spin' : undefined} />} onClick={() => { void overviewQuery.refetch() }} disabled={overviewQuery.isFetching}>Refresh</Button>
-            {canUseGate && <Button variant="secondary" size="sm" icon={<DoorOpen size={13} />} onClick={() => navigate('gate-dashboard')}>Gate control room</Button>}
-          </>
-        }
-      />
+    <div className="space-y-6">
+      {header(projectId === 'all' ? `Showing ${projectName}. Pick another project to see its site.` : undefined)}
 
-      {projectId === 'all' && (
-        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-line bg-info-soft px-3.5 py-2.5 text-label text-ink-2">
-          <Layers size={14} className="shrink-0 text-info" />
-          <span>You are viewing all projects. The map shows <span className="font-bold text-ink">{projectName}</span>. Pick another project in the top bar to see its site.</span>
-        </div>
-      )}
+      <KpiStrip items={figures} columns={4} hideWhenEmpty label="Site figures" />
 
-      {/* Counts strip */}
-      <section className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 xl:grid-cols-6" aria-label="Site overview counts">
-        <StatPill label="Permits in play" value={counts.permits} tone="gold" />
-        <StatPill label="Open observations" value={counts.observations} tone="info" />
-        <StatPill label="Open incidents" value={counts.incidents} tone={counts.incidents > 0 ? 'critical' : 'success'} />
-        <StatPill label="Equipment register" value={counts.equipment} tone="neutral" />
-        <StatPill label="Workforce inside" value={counts.workforce} tone="success" />
-        <StatPill label="Visitors inside" value={counts.visitors} tone="neutral" />
-      </section>
-
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
-        {/* Map card */}
-        <section className="surface min-w-0 overflow-hidden xl:col-span-8">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line-soft px-4 py-3.5">
-            <div className="flex items-center gap-2.5">
-              <MapPin size={18} className="text-ink-3" />
-              <div>
-                <h2 className="font-display text-sub font-semibold text-ink">Interactive site map</h2>
-                <p className="text-meta text-ink-2">{(data.project?.location ?? activeProject?.location) || 'Site boundary'}, updated {formatRelative(data.generatedAt)}</p>
-              </div>
-            </div>
-            <Button variant="ghost" size="xs" onClick={() => setLayers(allOn ? { zones: true, permits: false, observations: false, incidents: false, emergency: false, fire: false, other: false } : DEFAULT_LAYERS)}>{allOn ? 'Focus on zones' : 'Show all layers'}</Button>
-          </div>
-
-          {/* Layer toggles */}
-          <div className="flex flex-wrap gap-1.5 border-b border-line-soft bg-surface-2 px-4 py-2.5" role="group" aria-label="Map layers">
-            {LAYER_DEFS.map((layer) => {
-              const Icon = layer.icon
-              const active = layers[layer.id]
-              return (
-                <button
-                  key={layer.id}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => toggleLayer(layer.id)}
-                  className={cn(
-                    'inline-flex min-h-10 items-center gap-1.5 rounded-lg border px-3 text-label font-semibold',
-                    active ? 'border-line-strong bg-surface text-ink' : 'border-dashed border-line bg-transparent text-ink-3 hover:text-ink',
-                  )}
-                >
-                  <span className={cn('size-2 rounded-full', !active && 'opacity-40')} style={{ background: layer.color }} aria-hidden="true" />
-                  <Icon size={12} className={active ? 'text-ink-2' : 'text-ink-3'} />
-                  {layer.label}
-                </button>
-              )
-            })}
-          </div>
-
-          {/* Map canvas */}
-          <div className="p-3 sm:p-4">
-            <div
-              className="dot-grid relative aspect-[16/10] min-h-[380px] w-full overflow-hidden rounded-xl border border-line bg-surface-2"
-            >
-              {/* No site layout yet (a workspace project starts without one): say so instead of an empty canvas. */}
-              {!data.zones.length && (
-                <div className="absolute inset-0 z-10 grid place-items-center p-6">
-                  <div className="max-w-sm rounded-xl border border-line bg-surface px-5 py-4 text-center">
-                    <MapPin size={22} className="mx-auto text-ink-3" />
-                    <div className="mt-2.5 text-body font-semibold text-ink">No site layout for {projectName} yet</div>
-                    <p className="mt-1 text-label leading-relaxed text-ink-2">Zones, gates, assembly points and fire equipment appear here once the site layout is added. Live permits, observations and incidents are listed in their registers.</p>
-                  </div>
-                </div>
-              )}
-              {/* Zones geometry */}
-              <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="absolute inset-0 h-full w-full" aria-hidden="true">
-                {layers.zones && data.zones.map((zone) => {
-                  const selected = selectedZone?.id === zone.id
-                  return (
-                    <rect
-                      key={zone.id}
-                      x={zone.x}
-                      y={zone.y}
-                      width={zone.w}
-                      height={zone.h}
-                      rx={1.4}
-                      fill={zone.color}
-                      fillOpacity={selected ? 0.17 : 0.06}
-                      stroke={zone.color}
-                      strokeOpacity={selected ? 0.95 : 0.4}
-                      strokeWidth={selected ? 1.6 : 0.9}
-                      strokeDasharray={zone.type === 'excavation' ? '2 1.4' : undefined}
-                      vectorEffect="non-scaling-stroke"
-                      className="cursor-pointer transition-[fill-opacity,stroke-opacity] duration-200"
-                      onClick={() => { setSelectedZoneId(zone.id); setSelectedPoint(null) }}
-                    />
-                  )
-                })}
-                {!layers.zones && (
-                  <line x1="2" y1="2" x2="98" y2="2" stroke="var(--border)" strokeWidth="1" strokeDasharray="2 2" vectorEffect="non-scaling-stroke" />
-                )}
-              </svg>
-
-              {/* Zone selectable labels */}
-              {layers.zones && data.zones.map((zone) => {
-                const selected = selectedZone?.id === zone.id
+      <div className="grid grid-cols-1 gap-5 xl:grid-cols-12 xl:items-start">
+        {hasLayout ? (
+          <Panel title="Site map" className="xl:col-span-8" bodyClassName="space-y-3">
+            {/* The layers that have something on the map: press one to hide or show it. The dots are the map's key. */}
+            <div className="-mx-4 flex gap-1.5 overflow-x-auto px-4 pb-1 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:p-0" role="group" aria-label="Map layers">
+              {shownLayers.map((layer) => {
+                const active = layers[layer.id]
                 return (
                   <button
-                    key={zone.id}
+                    key={layer.id}
                     type="button"
-                    onClick={() => { setSelectedZoneId(zone.id); setSelectedPoint(null) }}
-                    title={zone.name}
-                    aria-pressed={selected}
+                    aria-pressed={active}
+                    onClick={() => toggleLayer(layer.id)}
                     className={cn(
-                      'absolute z-10 inline-flex max-w-[46%] items-center gap-1.5 rounded-md border px-1.5 py-1 text-left',
-                      selected ? 'border-action bg-surface text-ink' : 'border-line bg-surface text-ink-2 hover:text-ink',
+                      'inline-flex min-h-10 shrink-0 items-center gap-2 rounded-lg border px-3 text-label font-semibold transition-colors',
+                      active ? 'border-line-control bg-surface text-ink hover:bg-surface-2' : 'border-line-soft text-ink-3 hover:text-ink',
                     )}
-                    style={{ left: `calc(${zone.x}% + 6px)`, top: `calc(${zone.y}% + 6px)` }}
                   >
-                    <span className="size-2 shrink-0 rounded-sm" style={{ background: zone.color }} aria-hidden="true" />
-                    <span className="truncate text-meta font-semibold">{zone.name}</span>
+                    <span
+                      className={cn('size-2.5 shrink-0', layer.id === 'zones' ? 'rounded-[3px] border-2' : 'rounded-full', !active && 'opacity-35')}
+                      style={layer.id === 'zones' ? { borderColor: layer.color } : { background: layer.color }}
+                      aria-hidden="true"
+                    />
+                    {layer.label}
                   </button>
                 )
               })}
-
-              {/* Gates */}
-              {data.gates.map((gate) => (
-                <button
-                  key={gate.id}
-                  type="button"
-                  onClick={() => setSelectedPoint({ kind: 'gate', id: gate.id, label: gate.name, sublabel: `${gate.type}, ${gate.status}`, status: gate.status, type: 'Gate' })}
-                  title={`${gate.name}, ${gate.type}, ${gate.status}`}
-                  aria-label={`${gate.name}, ${gate.type}, ${gate.status}`}
-                  className="absolute z-20 grid size-7 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-md border-2 border-surface bg-action text-on-action"
-                  style={{ left: `${gate.x}%`, top: `${gate.y}%` }}
-                >
-                  <DoorOpen size={13} strokeWidth={2.4} />
-                </button>
-              ))}
-
-              {/* Emergency points */}
-              {layers.emergency && data.emergencyPoints.map((point) => (
-                <button
-                  key={point.id}
-                  type="button"
-                  onClick={() => setSelectedPoint({ kind: 'emergency', id: point.id, label: point.name, sublabel: point.type === 'assembly' ? 'Emergency assembly point' : 'Emergency egress route', type: point.type === 'assembly' ? 'Assembly point' : 'Emergency exit' })}
-                  title={point.name}
-                  aria-label={point.name}
-                  className="absolute z-20 grid size-7 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border-2 border-surface bg-success text-on-success"
-                  style={{ left: `${point.x}%`, top: `${point.y}%` }}
-                >
-                  {point.type === 'assembly' ? <LifeBuoy size={13} strokeWidth={2.4} /> : <Siren size={13} strokeWidth={2.4} />}
-                </button>
-              ))}
-
-              {/* Fire equipment */}
-              {layers.fire && data.fireEquipment.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setSelectedPoint({ kind: 'fire', id: item.id, label: item.name, sublabel: 'Fire fighting equipment & point', type: 'Fire equipment' })}
-                  title={item.name}
-                  aria-label={item.name}
-                  className="absolute z-20 grid size-6 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-md border-2 border-surface bg-warning text-surface"
-                  style={{ left: `${item.x}%`, top: `${item.y}%` }}
-                >
-                  <Flame size={12} strokeWidth={2.4} />
-                </button>
-              ))}
-
-              {/* Record markers */}
-              {visibleMarkers.map((marker) => (
-                <button
-                  key={marker.id}
-                  type="button"
-                  onClick={() => {
-                    setSelectedZoneId(marker.zoneId)
-                    setSelectedPoint({ kind: 'marker', id: marker.id, label: marker.name, sublabel: `${marker.code}, ${marker.status}, ${marker.location || 'Site'}`, status: marker.status, type: marker.type, recordId: marker.id, module: marker.module })
-                  }}
-                  title={`${marker.code}, ${marker.name}, ${marker.status}`}
-                  aria-label={`${marker.code} ${marker.name}, ${marker.status}`}
-                  className="absolute z-30 grid size-[26px] -translate-x-1/2 -translate-y-1/2 place-items-center rounded-md border-2 border-surface text-surface hover:z-40"
-                  style={{ left: `${marker.x}%`, top: `${marker.y}%`, background: markerColor(marker.type) }}
-                >
-                  <MarkerIcon type={marker.type} size={13} />
-                </button>
-              ))}
-
-              {/* Selected point floating card */}
-              {selectedPoint && (
-                <div className="absolute inset-x-3 bottom-3 z-40 flex flex-wrap items-center gap-2.5 rounded-xl border border-line bg-surface px-3.5 py-3 shadow-pop animate-scale-in sm:inset-x-auto sm:left-3 sm:max-w-sm">
-                  <span className="grid size-9 shrink-0 place-items-center text-ink-2">
-                    {selectedPoint.kind === 'gate' ? <DoorOpen size={16} /> : selectedPoint.kind === 'emergency' ? <LifeBuoy size={16} /> : selectedPoint.kind === 'fire' ? <Flame size={16} /> : <MarkerIcon type={selectedPoint.type ?? ''} size={16} />}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-ui font-bold text-ink">{selectedPoint.label}</div>
-                    <div className="mt-0.5 truncate text-meta text-ink-2">{selectedPoint.sublabel}</div>
-                  </div>
-                  {selectedPoint.kind === 'marker' && selectedPoint.recordId && (
-                    <Button size="xs" variant="secondary" onClick={() => openRecord({ id: selectedPoint.recordId as string, type: selectedPoint.type, module: selectedPoint.module })}>Open record</Button>
-                  )}
-                  {selectedPoint.kind === 'gate' && canUseGate && (
-                    <Button size="xs" variant="secondary" onClick={() => navigate('gate-dashboard')}>Gate room</Button>
-                  )}
-                  <Button size="xs" variant="ghost" onClick={() => setSelectedPoint(null)}>Close</Button>
-                </div>
-              )}
             </div>
 
-            {/* Legend */}
-            <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 px-1 text-meta text-ink-3">
-              {LAYER_DEFS.filter((layer) => layer.id !== 'other').map((layer) => (
-                <span key={layer.id} className="inline-flex items-center gap-1.5"><span className="size-2.5 rounded-full" style={{ background: layer.color }} aria-hidden="true" />{layer.label}</span>
-              ))}
-              <span className="inline-flex items-center gap-1.5"><span className="size-2.5 rounded-full" style={{ background: 'var(--chart-green)' }} aria-hidden="true" />Equipment</span>
-              <span className="ml-auto hidden sm:inline">{visibleMarkers.length} pin{visibleMarkers.length === 1 ? '' : 's'} shown</span>
-              <span className="inline-flex items-center gap-1.5 font-semibold "><span className="text-ink">N</span>Site boundary, not to scale</span>
-            </div>
-          </div>
-        </section>
+            <SiteMap
+              data={data}
+              layers={layers}
+              selectedZoneId={selectedZone?.id ?? null}
+              selectedPoint={selectedPoint}
+              onSelectZone={selectZone}
+              onSelectPoint={(point, zoneId) => { if (zoneId) setSelectedZoneId(zoneId); setSelectedPoint(point) }}
+              onOpenRecord={openRecord}
+              onOpenGate={canUseGate ? () => navigate('gate-dashboard') : undefined}
+            />
+          </Panel>
+        ) : (
+          <Panel className="xl:col-span-8">
+            <EmptyState
+              icon={<MapPin size={22} strokeWidth={1.7} />}
+              title="No site map yet"
+              description="Zones, gates and emergency points show here once this project’s site layout is set up."
+            />
+          </Panel>
+        )}
 
-        {/* Inspector */}
-        <aside className="min-w-0 space-y-4 xl:col-span-4">
-          <section className="surface overflow-hidden">
-            <div className="border-b border-line-soft px-4 py-3.5">
-              <div className="text-meta font-semibold text-ink-3">Zone details</div>
-              {selectedZone ? (
-                <>
-                  <h2 className="mt-1 font-display text-title font-semibold leading-snug text-ink">{selectedZone.name}</h2>
-                  <p className="mt-1 text-label leading-relaxed text-ink-2">{selectedZone.description}</p>
-                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                    <Badge tone="neutral">{selectedZone.type}</Badge>
-                  </div>
-                </>
-              ) : <p className="mt-1 text-ui text-ink-2">{data.zones.length ? 'Select a zone on the map.' : 'No zones mapped yet.'}</p>}
-            </div>
-            {selectedZone && (
-              <>
-                <div className="grid grid-cols-2 gap-2 p-3.5">
-                  {[
-                    { label: 'Permits in play', value: selectedZone.permits, icon: ShieldCheck, tone: 'text-action' },
-                    { label: 'Open observations', value: selectedZone.observations, icon: Eye, tone: 'text-action' },
-                    { label: 'Open incidents', value: selectedZone.incidents, icon: AlertTriangle, tone: selectedZone.incidents > 0 ? 'text-critical' : 'text-success' },
-                    { label: 'Workforce inside (est.)', value: selectedZone.workforce, icon: Users, tone: 'text-success' },
-                  ].map((item) => {
-                    const Icon = item.icon
-                    return (
-                      <div key={item.label} className="rounded-lg border border-line-soft bg-surface-2 px-3 py-2.5">
-                        <div className="flex items-center justify-between gap-1"><span className="text-meta font-semibold text-ink-2">{item.label}</span><Icon size={14} className={item.tone} /></div>
-                        <div className="mt-1 tabular font-display text-h3 font-bold leading-none text-ink">{item.value}</div>
-                      </div>
-                    )
-                  })}
-                </div>
-                <div className="border-t border-line-soft px-4 py-2.5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-meta font-semibold text-ink-2">Records in this zone</span>
-                    <span className="font-mono text-meta font-bold text-ink-3">{zoneMarkers.length}</span>
-                  </div>
-                </div>
-                {zoneMarkers.length === 0 ? (
-                  <div className="px-4 py-6 text-center text-label leading-relaxed text-ink-2">No open permits, observations, incidents or other active markers are placed in this zone.</div>
-                ) : (
-                  <ul className="max-h-[290px] divide-y divide-line-soft overflow-y-auto muted-scroll">
-                    {zoneMarkers.map((marker) => (
-                      <li key={marker.id}>
-                        <button
-                          type="button"
-                          onClick={() => openRecord({ id: marker.id, type: marker.type, module: marker.module })}
-                          className="flex w-full items-start gap-2.5 px-4 py-2.5 text-left transition-colors hover:bg-surface-2"
-                        >
-                          <span className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-md text-surface" style={{ background: markerColor(marker.type) }}><MarkerIcon type={marker.type} size={13} /></span>
-                          <span className="min-w-0 flex-1">
-                            <span className="block truncate text-ui font-bold text-ink">{marker.name}</span>
-                            <span className="mt-0.5 block truncate font-mono text-meta font-semibold text-action">{marker.code}</span>
-                            <span className="mt-0.5 block truncate text-meta text-ink-3">{marker.location || 'Site'}, {marker.module}</span>
-                          </span>
-                          <span className="flex shrink-0 flex-col items-end gap-1">
-                            <Badge tone={statusTone(marker.status)} dot>{marker.status}</Badge>
-                            <Badge tone={priorityTone(marker.priority)}>{marker.priority ?? '—'}</Badge>
-                          </span>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </>
-            )}
-          </section>
+        <div className="min-w-0 space-y-5 xl:col-span-4">
+          {selectedZone && <ZoneDetails zone={selectedZone} markers={zoneMarkers} onOpenRecord={openRecord} />}
+          <ProjectFacts name={projectName} project={project} />
+        </div>
+      </div>
 
-          {/* Emergency infrastructure */}
-          <section className="surface p-4">
-            <h2 className="mb-3 font-display text-sub font-semibold text-ink">Emergency points</h2>
-            {data.emergencyPoints.length === 0 && data.fireEquipment.length === 0 ? (
-              <p className="text-label leading-relaxed text-ink-2">Assembly points, emergency exits and fire equipment show here once the site layout is added.</p>
-            ) : (
-            <>
-            <ul className="space-y-2">
-              {data.emergencyPoints.map((point) => (
-                <li key={point.id} className="flex items-center gap-2.5 rounded-lg border border-line-soft bg-surface-2 px-3 py-2">
-                  <span className="grid size-7 shrink-0 place-items-center text-success">{point.type === 'assembly' ? <LifeBuoy size={16} /> : <Siren size={16} />}</span>
-                  <span className="min-w-0 flex-1 truncate text-label font-semibold text-ink-2">{point.name}</span>
-                  <span className="text-meta font-semibold text-ink-3">{point.type === 'assembly' ? 'Assembly' : 'Exit'}</span>
-                </li>
-              ))}
-            </ul>
-            <div className="mt-3 border-t border-line-soft pt-3">
-              <div className="mb-2 flex items-center justify-between">
-                <span className="text-meta font-semibold text-ink-2">Fire equipment</span>
-                <span className="font-mono text-meta font-bold text-ink-3">{data.fireEquipment.length} point{data.fireEquipment.length === 1 ? '' : 's'}</span>
-              </div>
-              <ul className="grid gap-1.5 sm:grid-cols-2 xl:grid-cols-1">
-                {data.fireEquipment.map((item) => (
-                  <li key={item.id} className="flex items-center gap-2 rounded-lg border border-line-soft bg-surface-2 px-2.5 py-1.5 text-label font-semibold text-ink-2">
-                    <Flame size={12} className="shrink-0 text-warning" /><span className="truncate">{item.name}</span>
+      {(data.emergencyPoints.length > 0 || data.fireEquipment.length > 0) && (
+        <div className="grid gap-5 md:grid-cols-2">
+          {data.emergencyPoints.length > 0 && (
+            <Panel title="Emergency points">
+              <ul className="divide-y divide-line-soft">
+                {data.emergencyPoints.map((point) => (
+                  <li key={point.id} className="flex min-h-10 items-center justify-between gap-3 py-1.5">
+                    <span className="min-w-0 text-label font-semibold text-ink">{point.name}</span>
+                    <span className="shrink-0 text-meta text-ink-3">{point.type === 'assembly' ? 'Assembly point' : 'Emergency exit'}</span>
                   </li>
                 ))}
               </ul>
-            </div>
-            </>
-            )}
-          </section>
-
-          {/* Site facts */}
-          <section className="surface p-4">
-            <h2 className="mb-3 font-display text-sub font-semibold text-ink">Project facts</h2>
-            <dl className="space-y-2.5 text-label">
-              <div className="flex items-start justify-between gap-3"><dt className="text-ink-3">Project</dt><dd className="text-right font-semibold text-ink">{projectName}</dd></div>
-              <div className="flex items-start justify-between gap-3"><dt className="text-ink-3">Client</dt><dd className="text-right font-semibold text-ink-2">{data.project?.client ?? activeProject?.client ?? '—'}</dd></div>
-              <div className="flex items-start justify-between gap-3"><dt className="text-ink-3">Location</dt><dd className="text-right font-semibold text-ink-2">{data.project?.location ?? activeProject?.location ?? '—'}</dd></div>
-              <div className="flex items-start justify-between gap-3"><dt className="text-ink-3">Manager</dt><dd className="text-right font-semibold text-ink-2">{data.project?.manager ?? activeProject?.manager ?? '—'}</dd></div>
-              <div className="flex items-start justify-between gap-3"><dt className="text-ink-3">Zones mapped</dt><dd className="text-right font-semibold text-ink-2">{data.zones.length}</dd></div>
-            </dl>
-            {data.zones.length > 0 && (
-              <div className="mt-3 flex items-start gap-2 rounded-lg border border-line-soft bg-surface-2 px-3 py-2.5 text-meta leading-relaxed text-ink-3">
-                <CheckCircle2 size={12} className="mt-0.5 shrink-0 text-success" />
-                Workers per zone is an estimate based on who is inside the gate. Map pins sit in the zone named in each record’s location.
-              </div>
-            )}
-          </section>
-        </aside>
-      </div>
+            </Panel>
+          )}
+          {data.fireEquipment.length > 0 && (
+            <Panel title="Fire equipment">
+              <ul className="divide-y divide-line-soft">
+                {data.fireEquipment.map((item) => (
+                  <li key={item.id} className="flex min-h-10 items-center py-1.5 text-label font-semibold text-ink">{item.name}</li>
+                ))}
+              </ul>
+            </Panel>
+          )}
+        </div>
+      )}
     </div>
+  )
+}
+
+/** The site plan: zones as areas, and a pin for each gate, emergency point, fire point and open record. */
+function SiteMap({ data, layers, selectedZoneId, selectedPoint, onSelectZone, onSelectPoint, onOpenRecord, onOpenGate }: {
+  data: OverviewData
+  layers: Record<LayerKey, boolean>
+  selectedZoneId: string | null
+  selectedPoint: SelectedPoint | null
+  onSelectZone: (zone: SiteZone) => void
+  onSelectPoint: (point: SelectedPoint | null, zoneId?: string) => void
+  onOpenRecord: (record: { id: string; type?: string; module?: string }) => void
+  onOpenGate?: () => void
+}) {
+  const markers = data.markers.filter((marker) => layers[markerLayer(marker.type)])
+  return (
+    <div className="relative aspect-[16/10] min-h-[380px] w-full overflow-hidden rounded-xl bg-surface-2">
+      {layers.zones && data.zones.map((zone) => {
+        const selected = selectedZoneId === zone.id
+        return (
+          <button
+            key={zone.id}
+            type="button"
+            onClick={() => onSelectZone(zone)}
+            title={zone.name}
+            aria-label={zone.name}
+            aria-pressed={selected}
+            className={cn('group @container absolute z-10 flex items-start justify-start rounded-lg border p-1.5 text-left focus-visible:-outline-offset-2', zone.type === 'excavation' && 'border-dashed')}
+            style={{
+              left: `${zone.x}%`, top: `${zone.y}%`, width: `${zone.w}%`, height: `${zone.h}%`,
+              borderColor: `color-mix(in srgb, ${zone.color} ${selected ? 100 : 45}%, transparent)`,
+              background: `color-mix(in srgb, ${zone.color} ${selected ? 20 : 8}%, transparent)`,
+              boxShadow: selected ? `inset 0 0 0 1px ${zone.color}` : undefined,
+            }}
+          >
+            {/* The name stays inside its zone, and is left out of a zone too narrow to hold it. */}
+            <span className={cn(
+              'hidden max-w-full rounded-md px-1.5 py-1 align-top text-meta font-semibold leading-tight line-clamp-3 @[4.5rem]:inline-block',
+              selected ? 'bg-ink text-surface' : 'bg-surface text-ink-2 group-hover:text-ink',
+            )}>{zone.name}</span>
+          </button>
+        )
+      })}
+
+      {layers.gates && data.gates.map((gate) => (
+        <button
+          key={gate.id}
+          type="button"
+          onClick={() => onSelectPoint({ id: gate.id, label: gate.name, sublabel: `${gate.type}, ${gate.status.toLowerCase()}`, gate: true })}
+          title={`${gate.name}, ${gate.type}, ${gate.status}`}
+          aria-label={`${gate.name}, ${gate.type}, ${gate.status}`}
+          className={cn(pin, 'z-20 rounded-md')}
+          style={{ left: `${gate.x}%`, top: `${gate.y}%`, background: layerColor.gates }}
+        >
+          <DoorOpen size={14} strokeWidth={2.3} />
+        </button>
+      ))}
+
+      {layers.emergency && data.emergencyPoints.map((point) => {
+        const kind = point.type === 'assembly' ? 'Assembly point' : 'Emergency exit'
+        return (
+          <button
+            key={point.id}
+            type="button"
+            onClick={() => onSelectPoint({ id: point.id, label: point.name, sublabel: kind })}
+            title={`${point.name}, ${kind.toLowerCase()}`}
+            aria-label={`${point.name}, ${kind.toLowerCase()}`}
+            className={cn(pin, 'z-20 rounded-full')}
+            style={{ left: `${point.x}%`, top: `${point.y}%`, background: layerColor.emergency }}
+          >
+            {point.type === 'assembly' ? <LifeBuoy size={14} strokeWidth={2.3} /> : <Siren size={14} strokeWidth={2.3} />}
+          </button>
+        )
+      })}
+
+      {layers.fire && data.fireEquipment.map((item) => (
+        <button
+          key={item.id}
+          type="button"
+          onClick={() => onSelectPoint({ id: item.id, label: item.name, sublabel: 'Fire equipment' })}
+          title={`${item.name}, fire equipment`}
+          aria-label={`${item.name}, fire equipment`}
+          className={cn(pin, 'z-20 rounded-md')}
+          style={{ left: `${item.x}%`, top: `${item.y}%`, background: layerColor.fire }}
+        >
+          <Flame size={14} strokeWidth={2.3} />
+        </button>
+      ))}
+
+      {markers.map((marker) => (
+        <button
+          key={marker.id}
+          type="button"
+          onClick={() => onSelectPoint({
+            id: marker.id, label: marker.name, sublabel: [marker.code, marker.status, marker.location].filter(Boolean).join(', '),
+            record: { id: marker.id, type: marker.type, module: marker.module },
+          }, marker.zoneId)}
+          title={`${marker.code}, ${marker.name}, ${marker.status}`}
+          aria-label={`${marker.code} ${marker.name}, ${marker.status}`}
+          className={cn(pin, 'z-30 rounded-md hover:z-40')}
+          style={{ left: `${marker.x}%`, top: `${marker.y}%`, background: layerColor[markerLayer(marker.type)] }}
+        >
+          <MarkerIcon type={marker.type} size={14} />
+        </button>
+      ))}
+
+      {selectedPoint && (
+        <div className={cn('absolute inset-x-3 bottom-3 z-40 flex animate-scale-in flex-wrap items-center gap-2.5 rounded-xl border border-line bg-surface py-2 pl-3.5 pr-2 shadow-pop sm:inset-x-auto sm:left-3 sm:max-w-sm', selectedPoint.zone && 'xl:hidden')}>
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-ui font-semibold text-ink">{selectedPoint.label}</div>
+            <div className="truncate text-meta text-ink-2">{selectedPoint.sublabel}</div>
+          </div>
+          {selectedPoint.record && <Button size="sm" onClick={() => onOpenRecord(selectedPoint.record as { id: string; type: string; module: string })}>Open record</Button>}
+          {selectedPoint.gate && onOpenGate && <Button size="sm" onClick={onOpenGate}>Gate dashboard</Button>}
+          <IconButton label="Close" onClick={() => onSelectPoint(null)}><X size={16} /></IconButton>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** The zone picked on the map: what is open in it, and its records. */
+function ZoneDetails({ zone, markers, onOpenRecord }: { zone: SiteZone; markers: SiteMarker[]; onOpenRecord: (record: { id: string; type?: string; module?: string }) => void }) {
+  const open = zoneOpenItems(zone)
+  const nothing = !open && zone.incidents === 0 && markers.length === 0
+  return (
+    <Panel title={zone.name} flush aria-label="Zone details">
+      <div className="space-y-1.5 px-4 py-3 text-label leading-relaxed text-ink-2 sm:px-5">
+        {zone.description && <p>{zone.description}</p>}
+        {(zone.incidents > 0 || open) && (
+          <p className="text-ink">
+            {zone.incidents > 0 && <span className="font-semibold text-critical">{plural(zone.incidents, 'open incident')}</span>}
+            {zone.incidents > 0 && open ? ', ' : ''}
+            {open}
+          </p>
+        )}
+        {nothing && <p>Nothing is open in this zone.</p>}
+      </div>
+      {markers.length > 0 && (
+        <ul className="muted-scroll max-h-[22rem] divide-y divide-line-soft overflow-y-auto border-t border-line-soft">
+          {markers.map((marker) => (
+            <li key={marker.id}>
+              <button
+                type="button"
+                onClick={() => onOpenRecord({ id: marker.id, type: marker.type, module: marker.module })}
+                className="flex w-full items-start gap-2.5 px-4 py-2.5 text-left transition-colors hover:bg-surface-2 focus-visible:-outline-offset-2 sm:px-5"
+              >
+                {/* The same mark as the record's pin on the map. */}
+                <span className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-md text-surface" style={{ background: layerColor[markerLayer(marker.type)] }} aria-hidden="true"><MarkerIcon type={marker.type} size={13} /></span>
+                <span className="min-w-0 flex-1">
+                  <span className="line-clamp-2 text-ui font-semibold leading-snug text-ink">{marker.name}</span>
+                  <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <span className="text-meta text-ink-3">{marker.code}</span>
+                    <Badge tone={statusTone(marker.status)}>{marker.status}</Badge>
+                    {/^(critical|high)$/i.test(marker.priority ?? '') && <Badge tone={priorityTone(marker.priority)}>{marker.priority}</Badge>}
+                  </span>
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Panel>
+  )
+}
+
+function ProjectFacts({ name, project }: { name: string; project: ProjectSummary | null }) {
+  const facts = [
+    { label: 'Client', value: project?.client },
+    { label: 'Location', value: project?.location },
+    { label: 'Project manager', value: project?.manager },
+  ].filter((fact): fact is { label: string; value: string } => Boolean(fact.value))
+  if (!facts.length) return null
+  return (
+    <Panel title={name} aria-label="Project facts">
+      <dl className="divide-y divide-line-soft text-label">
+        {facts.map((fact) => (
+          <div key={fact.label} className="flex min-h-10 items-center justify-between gap-4 py-1.5">
+            <dt className="shrink-0 text-ink-3">{fact.label}</dt>
+            <dd className="min-w-0 text-right font-semibold text-ink">{fact.value}</dd>
+          </div>
+        ))}
+      </dl>
+    </Panel>
   )
 }

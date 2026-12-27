@@ -1,4 +1,4 @@
-import { Check, CircleAlert, Lock, Plus, Sparkles, Trash2, Wind } from 'lucide-react'
+import { Check, Plus, Trash2 } from 'lucide-react'
 import { useId, useMemo, useState, type ReactNode } from 'react'
 import { lockedMessage, type PermitDraft } from '../../lib/permit-draft'
 import { formatSiteTime, gasLimitText, gasReadingResult, isoToSiteInput, newId, sectionHeadings, siteInputToIso, browserTimeZone } from '../../lib/permit-format'
@@ -7,22 +7,17 @@ import type {
 } from '../../lib/permit-types'
 import { cn } from '../../lib/utils'
 import { Checkbox, Switch } from '../ui/controls'
-import { Badge, Button, IconButton, ProgressBar } from '../ui/primitives'
+import { Badge, Button, IconButton, Panel } from '../ui/primitives'
 import { InlineAlert } from '../ui/states'
 import { SegmentedControl } from '../ui/tabs'
 
-function Section({ title, description, children, locked, icon }: { title: string; description?: string; children: ReactNode; locked?: boolean; icon?: ReactNode }) {
+/** One part of the permit form. `note` is for a fact the fields do not show, such as the safe limits of a gas test. */
+function Section({ title, note, children }: { title: string; note?: string; children: ReactNode }) {
   return (
-    <section className="surface p-4 sm:p-5">
-      <div className="mb-3.5 flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0">
-          <h3 className="flex items-center gap-2 font-display text-lead font-semibold text-ink">{icon}{title}</h3>
-          {description ? <p className="mt-0.5 max-w-[70ch] text-ui leading-relaxed text-ink-2">{description}</p> : null}
-        </div>
-        {locked ? <Badge tone="neutral" icon={<Lock size={13} />}>Locked</Badge> : null}
-      </div>
+    <Panel title={title}>
+      {note ? <p className="mb-3 max-w-[80ch] text-label leading-snug text-ink-2">{note}</p> : null}
       {children}
-    </section>
+    </Panel>
   )
 }
 
@@ -58,8 +53,8 @@ function SelectField({ label, value, onChange, options, disabled, required, plac
   )
 }
 
-function ToggleChips({ label, options, selected, onChange, disabled, suggested = [] }: {
-  label: string; options: string[]; selected: string[]; onChange: (next: string[]) => void; disabled?: boolean; suggested?: string[]
+function ToggleChips({ label, options, selected, onChange, disabled }: {
+  label: string; options: string[]; selected: string[]; onChange: (next: string[]) => void; disabled?: boolean
 }) {
   const chosen = new Set(selected)
   const all = [...options, ...selected.filter((item) => !options.includes(item))]
@@ -83,7 +78,6 @@ function ToggleChips({ label, options, selected, onChange, disabled, suggested =
               {on ? <Check size={11} strokeWidth={3} /> : null}
             </span>
             {option}
-            {!on && suggested.includes(option) ? <span className="text-meta font-semibold text-ink-3">Usual</span> : null}
           </button>
         )
       })}
@@ -124,19 +118,19 @@ export function PermitDetailsForm({ permit, draft, onChange, scope }: {
 
   return (
     <div className="space-y-4">
-      {scope === 'none' && <InlineAlert tone="info" title="You can read this permit but not change it">{lockedMessage(permit)}</InlineAlert>}
-      {scope === 'checklist' && <InlineAlert tone="info" title="Safety check">The work details are locked by the receiver’s signature. You can correct hazards, PPE, isolation and gas tests, and complete the checklist.</InlineAlert>}
-      {gasOnly && <InlineAlert tone="info" title="Gas re-test">This permit is signed. You can add new gas test readings while work goes on. Earlier readings stay as signed.</InlineAlert>}
+      {scope === 'none' && <InlineAlert tone="info">{lockedMessage(permit)}</InlineAlert>}
+      {scope === 'checklist' && <InlineAlert tone="info">The work details are locked by the receiver’s signature. You can still correct hazards, PPE, isolation and gas tests.</InlineAlert>}
+      {gasOnly && <InlineAlert tone="info">This permit is signed. You can still add gas test readings.</InlineAlert>}
 
-      <Section title="Work details" description="What work, where, and when. The permit is valid only for this place and time." locked={!full}>
+      <Section title="Work details">
         <div className="grid gap-3.5 sm:grid-cols-2">
           <SelectField label="Permit type" value={record.permitType} onChange={(value) => value && setRecord({ permitType: value })} options={catalog.types.map((entry) => ({ value: entry.type, label: entry.title }))} disabled={!full} required />
           <SelectField label="Risk level" value={record.risk} onChange={(value) => setRecord({ risk: value })} options={catalog.riskLevels.map((risk) => ({ value: risk, label: risk }))} disabled={!full} />
           {typeChanged && full && (
-            <div className="sm:col-span-2"><InlineAlert tone="info" title={`Changing to ${catalog.types.find((entry) => entry.type === record.permitType)?.title ?? record.permitType}`}>When you save, the checklist and the extra questions change to this permit type. Answers for the same items are kept.</InlineAlert></div>
+            <div className="sm:col-span-2"><InlineAlert tone="info">When you save, the checklist and the extra questions change to this permit type. Answers to the same items are kept.</InlineAlert></div>
           )}
-          <div className="sm:col-span-2"><TextField label="Title of the work" value={record.name} onChange={(value) => setRecord({ name: value })} disabled={!full} required maxLength={160} placeholder="e.g. Welding of MS railing at Block B terrace" /></div>
-          <TextField label="Exact location" value={record.location} onChange={(value) => setRecord({ location: value })} disabled={!full} required maxLength={160} placeholder="e.g. Block B, 14th floor, east staircase" />
+          <div className="sm:col-span-2"><TextField label="Title of the work" value={record.name} onChange={(value) => setRecord({ name: value })} disabled={!full} required maxLength={160} /></div>
+          <TextField label="Exact location" value={record.location} onChange={(value) => setRecord({ location: value })} disabled={!full} required maxLength={160} />
           <TextField label="Permit receiver" value={record.owner} onChange={(value) => setRecord({ owner: value })} disabled={!full} required maxLength={120} placeholder="Person in charge of the work party" />
           <div className="sm:col-span-2"><TextField label="Description of work" value={record.description} onChange={(value) => setRecord({ description: value })} disabled={!full} required multiline maxLength={2000} placeholder="Step by step: what will be done and how." /></div>
           <div>
@@ -154,14 +148,14 @@ export function PermitDetailsForm({ permit, draft, onChange, scope }: {
                   : `Valid for ${Math.round(duration * 10) / 10} hours.`}
             {zoneDiffers ? ` Times are site time (${timeZone}).` : ''}
           </p>
-          <TextField label="Contractor / work party" value={record.workParty} onChange={(value) => setRecord({ workParty: value })} disabled={!full} maxLength={120} placeholder="e.g. ABC Fabricators, team of 4" />
+          <TextField label="Contractor / work party" value={record.workParty} onChange={(value) => setRecord({ workParty: value })} disabled={!full} maxLength={120} />
           <TextField label="Emergency contact" value={data.emergencyContact} onChange={(value) => setData({ emergencyContact: value })} disabled={!full} maxLength={160} placeholder="Name and phone number" />
-          <div className="sm:col-span-2"><TextField label="Tools and equipment" value={data.equipment} onChange={(value) => setData({ equipment: value })} disabled={!full} multiline maxLength={1000} placeholder="e.g. Welding set, fire blanket, 6 kg DCP extinguisher" /></div>
+          <div className="sm:col-span-2"><TextField label="Tools and equipment" value={data.equipment} onChange={(value) => setData({ equipment: value })} disabled={!full} multiline maxLength={1000} /></div>
         </div>
       </Section>
 
       {type.fields.length > 0 && (
-        <Section title={`${type.title}: extra details`} description={typeChanged ? 'Save first to see the questions for the new permit type.' : 'Questions from the company form for this permit type.'} locked={!full}>
+        <Section title={`${type.title} details`}>
           <div className="grid gap-3.5 sm:grid-cols-2">
             {type.fields.map((field) => {
               const value = data.typeFields[field.key]
@@ -186,9 +180,9 @@ export function PermitDetailsForm({ permit, draft, onChange, scope }: {
         </Section>
       )}
 
-      <Section title="Workers" description="Everyone who will work under this permit." locked={!full}>
+      <Section title="Workers">
         <div className="space-y-2">
-          {data.workers.length === 0 && <p className="text-ui text-ink-3">No workers added. Add them here, or name the contractor above.</p>}
+          {data.workers.length === 0 && !full && <p className="text-ui text-ink-2">No workers listed.</p>}
           {data.workers.map((worker, index) => (
             <div key={index} className="grid grid-cols-[minmax(0,1fr)_minmax(0,0.7fr)_auto] items-end gap-2">
               <div>
@@ -208,45 +202,46 @@ export function PermitDetailsForm({ permit, draft, onChange, scope }: {
         </div>
       </Section>
 
-      <Section title="Hazards and precautions" description="Tick every hazard at the work spot, then write how each one is controlled." locked={!safety}>
+      <Section title="Hazards and precautions">
         <div className="space-y-3">
-          <ToggleChips label="Hazards" options={catalog.hazards} selected={data.hazards} onChange={(hazards) => setData({ hazards })} disabled={!safety} suggested={type.suggestedHazards} />
+          <ToggleChips label="Hazards" options={catalog.hazards} selected={data.hazards} onChange={(hazards) => setData({ hazards })} disabled={!safety} />
           {safety && missingSuggestedHazards.length > 0 && (
-            <Button variant="ghost" icon={<Sparkles size={14} />} onClick={() => setData({ hazards: [...data.hazards, ...missingSuggestedHazards] })}>Tick the usual hazards for {type.title.toLowerCase()}</Button>
+            <Button variant="secondary" size="sm" onClick={() => setData({ hazards: [...data.hazards, ...missingSuggestedHazards] })}>Tick the usual ones</Button>
           )}
           <div className="grid gap-3.5 sm:grid-cols-2">
-            <TextField label="Other hazards" value={data.hazardsOther} onChange={(value) => setData({ hazardsOther: value })} disabled={!safety} placeholder="Anything not in the list" />
-            <div className="sm:col-span-2"><TextField label="Precautions to be taken" value={data.precautions} onChange={(value) => setData({ precautions: value })} disabled={!safety} multiline maxLength={2000} placeholder="e.g. Barricade 5 m around the spot, remove combustibles, fire watcher with extinguisher." /></div>
+            <TextField label="Other hazards" value={data.hazardsOther} onChange={(value) => setData({ hazardsOther: value })} disabled={!safety} />
+            <div className="sm:col-span-2"><TextField label="Precautions to be taken" value={data.precautions} onChange={(value) => setData({ precautions: value })} disabled={!safety} multiline maxLength={2000} /></div>
           </div>
         </div>
       </Section>
 
-      <Section title="Personal protective equipment (PPE)" description="Tick the PPE every worker must wear." locked={!safety}>
+      <Section title="Personal protective equipment (PPE)">
         <div className="space-y-3">
-          <ToggleChips label="PPE" options={catalog.ppe} selected={data.ppe} onChange={(ppe) => setData({ ppe })} disabled={!safety} suggested={type.suggestedPpe} />
+          <ToggleChips label="PPE" options={catalog.ppe} selected={data.ppe} onChange={(ppe) => setData({ ppe })} disabled={!safety} />
           {safety && missingSuggestedPpe.length > 0 && (
-            <Button variant="ghost" icon={<Sparkles size={14} />} onClick={() => setData({ ppe: [...data.ppe, ...missingSuggestedPpe] })}>Tick the usual PPE for {type.title.toLowerCase()}</Button>
+            <Button variant="secondary" size="sm" onClick={() => setData({ ppe: [...data.ppe, ...missingSuggestedPpe] })}>Tick the usual ones</Button>
           )}
-          <TextField label="Other PPE" value={data.ppeOther} onChange={(value) => setData({ ppeOther: value })} disabled={!safety} placeholder="Anything not in the list" />
+          <TextField label="Other PPE" value={data.ppeOther} onChange={(value) => setData({ ppeOther: value })} disabled={!safety} />
         </div>
       </Section>
 
-      <Section title="Isolation and lock-out / tag-out" description="Power, pipelines or machines that must be switched off and locked before work." locked={!safety}>
+      <Section title="Isolation and lock-out / tag-out">
         <div className="space-y-3">
           <label className="flex items-center gap-2.5 text-ui font-semibold text-ink">
             <Switch checked={data.isolationRequired} onCheckedChange={(checked) => setData({ isolationRequired: checked, isolations: checked && !data.isolations.length ? [{ id: newId(), point: '', kind: catalog.isolationKinds[0], lockNo: '', tagNo: '', isolatedBy: '', verified: false }] : data.isolations })} disabled={!safety} aria-label="Isolation needed" />
             Isolation needed {type.isolation ? <Badge tone="warning">Usual for this permit</Badge> : null}
           </label>
           {data.isolationRequired && (
-            <div className="space-y-2.5">
+            <div className="space-y-3">
+              <div className="divide-y divide-line-soft border-y border-line-soft">
               {data.isolations.map((point, index) => (
-                <div key={point.id} className="rounded-xl border border-line bg-surface-2/40 p-3">
-                  <div className="mb-2 flex items-center justify-between gap-2">
-                    <span className="text-label font-semibold text-ink-3">Point {index + 1}</span>
+                <div key={point.id} className="py-3">
+                  <div className="mb-1.5 flex min-h-10 items-center justify-between gap-2">
+                    <span className="text-label font-semibold text-ink-2">Point {index + 1}</span>
                     {safety && <IconButton label={`Remove isolation point ${index + 1}`} onClick={() => setData({ isolations: data.isolations.filter((entry) => entry.id !== point.id) })}><Trash2 size={14} /></IconButton>}
                   </div>
                   <div className="grid gap-2.5 sm:grid-cols-3">
-                    <div className="sm:col-span-2"><TextField label="Isolation point" value={point.point} onChange={(value) => updateIsolation(point.id, { point: value })} disabled={!safety} maxLength={160} placeholder="e.g. DB-3 incomer, 2nd floor" /></div>
+                    <div className="sm:col-span-2"><TextField label="Isolation point" value={point.point} onChange={(value) => updateIsolation(point.id, { point: value })} disabled={!safety} maxLength={160} /></div>
                     <SelectField label="Type" value={point.kind} onChange={(value) => updateIsolation(point.id, { kind: value || catalog.isolationKinds[0] })} options={catalog.isolationKinds.map((kind) => ({ value: kind, label: kind }))} disabled={!safety} />
                     <TextField label="Lock no." value={point.lockNo} onChange={(value) => updateIsolation(point.id, { lockNo: value })} disabled={!safety} maxLength={40} />
                     <TextField label="Tag no." value={point.tagNo} onChange={(value) => updateIsolation(point.id, { tagNo: value })} disabled={!safety} maxLength={40} />
@@ -258,6 +253,7 @@ export function PermitDetailsForm({ permit, draft, onChange, scope }: {
                   </label>
                 </div>
               ))}
+              </div>
               {safety && <Button variant="secondary" icon={<Plus size={14} />} disabled={data.isolations.length >= 20} onClick={() => setData({ isolations: [...data.isolations, { id: newId(), point: '', kind: catalog.isolationKinds[0], lockNo: '', tagNo: '', isolatedBy: '', verified: false }] })}>Add isolation point</Button>}
             </div>
           )}
@@ -265,22 +261,19 @@ export function PermitDetailsForm({ permit, draft, onChange, scope }: {
       </Section>
 
       {type.gasTest && (
-        <Section
-          title="Gas test readings"
-          icon={<Wind size={16} className="text-ink-3" aria-hidden="true" />}
-          description={`Safe limits: ${gasKeys.map((key) => `${catalog.gasLimits[key].label} ${gasLimitText(catalog.gasLimits[key], key)}`).join(', ')}. The last reading must be safe before approval.`}
-          locked={!safety && !gasOnly}
-        >
-          <div className="space-y-2.5">
-            {data.gasTests.length === 0 && <p className="text-ui text-ink-3">No gas test yet.</p>}
+        <Section title="Gas test readings" note={`Safe limits: ${gasKeys.map((key) => `${catalog.gasLimits[key].label} ${gasLimitText(catalog.gasLimits[key], key)}`).join(', ')}.`}>
+          <div className="space-y-3">
+            {data.gasTests.length === 0 && !(safety || gasOnly) && <p className="text-ui text-ink-2">No gas test recorded.</p>}
+            {data.gasTests.length > 0 && (
+            <div className="divide-y divide-line-soft border-y border-line-soft">
             {data.gasTests.map((reading, index) => {
               const editable = safety || (gasOnly && !savedGasIds.has(reading.id))
               const result = gasReadingResult(reading, record.permitType, catalog.gasLimits)
               const touched = gasKeys.some((key) => reading[key] !== null)
               return (
-                <div key={reading.id} className="rounded-xl border border-line bg-surface-2/40 p-3">
-                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-label font-semibold text-ink-3">Reading {index + 1}{!editable ? `, ${formatSiteTime(reading.at, timeZone)}` : ''}</span>
+                <div key={reading.id} className="py-3">
+                  <div className="mb-1.5 flex min-h-10 flex-wrap items-center justify-between gap-2">
+                    <span className="text-label font-semibold text-ink-2">Reading {index + 1}{!editable ? `, ${formatSiteTime(reading.at, timeZone)}` : ''}</span>
                     <span className="flex items-center gap-2">
                       {touched && <Badge tone={result.pass ? 'success' : 'critical'} dot>{result.pass ? 'Safe' : result.issues[0]}</Badge>}
                       {editable && <IconButton label={`Remove gas reading ${index + 1}`} onClick={() => setData({ gasTests: data.gasTests.filter((entry) => entry.id !== reading.id) })}><Trash2 size={14} /></IconButton>}
@@ -294,16 +287,18 @@ export function PermitDetailsForm({ permit, draft, onChange, scope }: {
                     </div>
                     {gasKeys.map((key) => (
                       <div key={key}>
-                        <label className="label" htmlFor={`gas-${key}-${reading.id}`}>{catalog.gasLimits[key].label.replace(/ \(.+\)/, '')} <span className="font-normal normal-case text-ink-3">{catalog.gasLimits[key].unit}</span></label>
+                        <label className="label" htmlFor={`gas-${key}-${reading.id}`}>{catalog.gasLimits[key].label.replace(/ \(.+\)/, '')} <span className="font-normal text-ink-3">{catalog.gasLimits[key].unit}</span></label>
                         <input id={`gas-${key}-${reading.id}`} type="number" inputMode="decimal" step="0.1" min="0" className="field" value={reading[key] ?? ''} disabled={!editable}
                           onChange={(event) => updateGas(reading.id, { [key]: event.target.value === '' ? null : Number(event.target.value) })} />
                       </div>
                     ))}
-                    <div className="col-span-2 sm:col-span-6"><TextField label="Tested by" value={reading.testedBy} onChange={(value) => updateGas(reading.id, { testedBy: value })} disabled={!editable} maxLength={80} placeholder="Name of the gas tester" /></div>
+                    <div className="col-span-2 sm:col-span-6"><TextField label="Tested by" value={reading.testedBy} onChange={(value) => updateGas(reading.id, { testedBy: value })} disabled={!editable} maxLength={80} /></div>
                   </div>
                 </div>
               )
             })}
+            </div>
+            )}
             {(safety || gasOnly) && (
               <Button variant="secondary" icon={<Plus size={14} />} disabled={data.gasTests.length >= 40}
                 onClick={() => setData({ gasTests: [...data.gasTests, { id: newId(), at: new Date().toISOString(), o2: null, lel: null, h2s: null, co: null, testedBy: '' }] })}>
@@ -314,8 +309,8 @@ export function PermitDetailsForm({ permit, draft, onChange, scope }: {
         </Section>
       )}
 
-      <Section title="Safety officer’s remarks" description="Any extra condition for this work, written by the safety officer." locked={!safety}>
-        <TextField label="Remarks" value={data.safetyRemarks} onChange={(value) => setData({ safetyRemarks: value })} disabled={!safety} multiline maxLength={1000} placeholder="e.g. Stop work if wind speed goes above 30 km/h." />
+      <Section title="Safety officer’s remarks">
+        <TextField label="Any extra condition for this work" value={data.safetyRemarks} onChange={(value) => setData({ safetyRemarks: value })} disabled={!safety} multiline maxLength={1000} />
       </Section>
     </div>
   )
@@ -334,111 +329,106 @@ export function PermitChecklistEditor({ permit, draft, onChange, editable }: {
   editable: boolean
 }) {
   const [filter, setFilter] = useState<'all' | 'open'>('all')
+  /** Items whose remark box was opened by hand. A "No" answer, or a remark already written, opens it anyway. */
+  const [remarkOpen, setRemarkOpen] = useState<Record<string, boolean>>({})
   const items = draft.checklist
   const typeChanged = draft.record.permitType !== permit.document.permitType
+  const locked = !editable || typeChanged
+  const needsWork = (item: PermitChecklistItem) => !item.answer || (item.answer === 'no' && !item.remark.trim()) || (item.mandatory && item.answer !== 'yes')
   const counts = useMemo(() => {
     const mandatory = items.filter((item) => item.mandatory)
     return {
       answered: items.filter((item) => item.answer).length,
-      yes: items.filter((item) => item.answer === 'yes').length,
       no: items.filter((item) => item.answer === 'no').length,
-      na: items.filter((item) => item.answer === 'na').length,
       mandatory: mandatory.length,
       mandatoryYes: mandatory.filter((item) => item.answer === 'yes').length,
       needRemark: items.filter((item) => item.answer === 'no' && !item.remark.trim()).length,
+      open: items.filter((item) => !item.answer || (item.answer === 'no' && !item.remark.trim()) || (item.mandatory && item.answer !== 'yes')).length,
     }
   }, [items])
-  const needsWork = (item: PermitChecklistItem) => !item.answer || (item.answer === 'no' && !item.remark.trim()) || (item.mandatory && item.answer !== 'yes')
   const shown = filter === 'open' ? items.filter(needsWork) : items
   const update = (id: string, patch: Partial<PermitChecklistItem>) => onChange({ ...draft, checklist: items.map((item) => (item.id === id ? { ...item, ...patch } : item)) })
-  const source = permit.document.checklistSource
   const headings = sectionHeadings(shown)
 
   return (
     <div className="space-y-4">
-      {!editable && <InlineAlert tone="info" title="The checklist is locked">{lockedMessage(permit)}</InlineAlert>}
-      {typeChanged && <InlineAlert tone="warning" title="Save first">You changed the permit type. Save, and the checklist for the new type will appear here.</InlineAlert>}
+      {!editable && <InlineAlert tone="info">{lockedMessage(permit)}</InlineAlert>}
+      {typeChanged && <InlineAlert tone="warning">You changed the permit type. Save, and the checklist for the new type appears here.</InlineAlert>}
 
-      <section className="surface p-4 sm:p-5" aria-label="Checklist progress">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h3 className="font-display text-sub font-semibold text-ink">Compliance checklist</h3>
-            <p className="mt-0.5 text-ui text-ink-3">
-              {source.kind === 'company' ? `Company checklist${source.sourceName ? ` from ${source.sourceName}` : ''}` : `Built-in checklist${permit.type.sourceForm ? ` from form ${permit.type.sourceForm}` : ''}`}.
-              {' '}Items marked <span className="font-semibold text-ink">Must</span> need “Yes” before approval. Write a remark for every “No”.
-            </p>
+      <section className="surface overflow-hidden" aria-label="Checklist">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line-soft px-4 py-3 sm:px-5">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+            <span className="tabular mr-1 text-ui font-semibold text-ink">{counts.answered} of {items.length} answered</span>
+            {counts.mandatory > 0 && <Badge tone={counts.mandatoryYes === counts.mandatory ? 'success' : 'warning'}>{counts.mandatoryYes} of {counts.mandatory} Must items Yes</Badge>}
+            {counts.needRemark > 0 && <Badge tone="critical">{counts.needRemark} “No” without a remark</Badge>}
           </div>
-          <SegmentedControl value={filter} onChange={setFilter} options={[{ value: 'all', label: `All ${items.length}` }, { value: 'open', label: `Needs attention ${items.filter(needsWork).length}` }]} />
+          {(counts.open > 0 || filter === 'open') && (
+            <SegmentedControl value={filter} onChange={setFilter} options={[{ value: 'all', label: 'All' }, { value: 'open', label: `To finish ${counts.open}` }]} />
+          )}
         </div>
-        <div className="mt-3.5 grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
-          <ProgressBar value={items.length ? (counts.answered / items.length) * 100 : 0} tone={counts.answered === items.length ? 'success' : 'gold'} label={`${counts.answered} of ${items.length} answered`} />
-          <div className="flex flex-wrap gap-1.5 text-label">
-            <Badge tone="neutral">{counts.answered}/{items.length} answered</Badge>
-            <Badge tone={counts.mandatoryYes === counts.mandatory ? 'success' : 'warning'}>Must items Yes {counts.mandatoryYes}/{counts.mandatory}</Badge>
-            {counts.no > 0 && <Badge tone="critical">{counts.no} No</Badge>}
-            {counts.needRemark > 0 && <Badge tone="critical" icon={<CircleAlert size={13} />}>{counts.needRemark} need a remark</Badge>}
-          </div>
-        </div>
+
+        {shown.length === 0 ? (
+          <p className="px-4 py-8 text-center text-ui text-ink-2 sm:px-5">Every item is answered and every Must item is “Yes”.</p>
+        ) : (
+          <ol className="divide-y divide-line-soft" aria-label="Checklist items">
+            {shown.map((item, position) => {
+              const number = items.indexOf(item) + 1
+              const header = headings[position]
+              const remarkNeeded = item.answer === 'no' && !item.remark.trim()
+              const showRemark = item.answer === 'no' || Boolean(item.remark) || Boolean(remarkOpen[item.id])
+              return (
+                <li key={item.id}>
+                  {header ? <div className="bg-surface-2 px-4 py-2 text-meta font-semibold text-ink-2 sm:px-5">{header}</div> : null}
+                  <fieldset className={cn('grid gap-2.5 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start sm:px-5', item.answer === 'no' && 'bg-critical-soft')} disabled={locked}>
+                    <legend className="sr-only">Item {number}: {item.text}{item.mandatory ? ' (must be Yes)' : ''}</legend>
+                    <div className="flex min-w-0 gap-2.5" aria-hidden="true">
+                      <span className="tabular mt-0.5 w-6 shrink-0 text-right text-label text-ink-3">{number}</span>
+                      <p className="min-w-0 text-ui leading-relaxed text-ink">
+                        {item.text}
+                        {item.mandatory ? <Badge tone="critical" className="ml-1.5 align-middle">Must</Badge> : null}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5 pl-8 sm:pl-0">
+                      {ANSWERS.map((answer) => {
+                        const checked = item.answer === answer.value
+                        const blocked = answer.value === 'na' && item.mandatory
+                        return (
+                          <label
+                            key={answer.value}
+                            title={blocked ? 'Must items cannot be N/A' : undefined}
+                            className={cn(
+                              'relative inline-flex h-10 min-w-[56px] cursor-pointer select-none items-center justify-center rounded-lg border px-3 text-ui font-semibold transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-focus has-[:focus-visible]:ring-offset-1',
+                              checked ? answer.on : 'border-line-control bg-surface text-ink-2 hover:bg-surface-2',
+                              (blocked || locked) && 'cursor-not-allowed opacity-45 hover:bg-surface',
+                            )}
+                          >
+                            <input type="radio" className="sr-only" name={`answer-${item.id}`} value={answer.value} checked={checked} disabled={blocked} onChange={() => update(item.id, { answer: answer.value })} aria-label={`${answer.label} for item ${number}`} />
+                            {answer.label}
+                          </label>
+                        )
+                      })}
+                      {!showRemark && !locked && (
+                        <Button variant="ghost" size="md" className="px-2.5" onClick={() => setRemarkOpen((current) => ({ ...current, [item.id]: true }))} aria-label={`Add a remark to item ${number}`}>Remark</Button>
+                      )}
+                    </div>
+                    {showRemark && (
+                      <div className="pl-8 sm:col-span-2">
+                        <label className="sr-only" htmlFor={`remark-${item.id}`}>Remark for item {number}</label>
+                        <input
+                          id={`remark-${item.id}`} className={cn('field h-10 min-h-0 py-0 text-ui', remarkNeeded && 'border-critical')} value={item.remark} maxLength={300}
+                          placeholder={item.answer === 'no' ? 'What is wrong, and what will be done?' : 'Remark'}
+                          aria-invalid={remarkNeeded || undefined}
+                          onChange={(event) => update(item.id, { remark: event.target.value })}
+                        />
+                      </div>
+                    )}
+                  </fieldset>
+                </li>
+              )
+            })}
+          </ol>
+        )}
       </section>
-
-      {shown.length === 0 ? (
-        <div className="surface p-6 text-center text-body text-ink-2">
-          <Check className="mx-auto mb-2 text-success" size={22} aria-hidden="true" />
-          Every item is answered and every Must item is “Yes”.
-        </div>
-      ) : (
-        <ol className="surface divide-y divide-line-soft overflow-hidden" aria-label="Checklist items">
-          {shown.map((item, position) => {
-            const number = items.indexOf(item) + 1
-            const header = headings[position]
-            const remarkNeeded = item.answer === 'no' && !item.remark.trim()
-            return (
-              <li key={item.id}>
-                {header ? <div className="bg-surface-2 px-4 py-2 text-meta font-semibold text-ink-2 sm:px-5">{header}</div> : null}
-                <fieldset className={cn('grid gap-2.5 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start sm:px-5', item.answer === 'no' && 'bg-critical-soft')} disabled={!editable || typeChanged}>
-                  <legend className="sr-only">Item {number}: {item.text}{item.mandatory ? ' (must be Yes)' : ''}</legend>
-                  <div className="flex min-w-0 gap-2.5" aria-hidden="true">
-                    <span className="mt-0.5 w-6 shrink-0 text-right font-mono text-label text-ink-3">{number}</span>
-                    <p className="min-w-0 text-body leading-relaxed text-ink">
-                      {item.text}
-                      {item.mandatory ? <Badge tone="critical" className="ml-1.5 align-middle">Must</Badge> : null}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-1.5 pl-8 sm:pl-0">
-                    {ANSWERS.map((answer) => {
-                      const checked = item.answer === answer.value
-                      const blocked = answer.value === 'na' && item.mandatory
-                      return (
-                        <label
-                          key={answer.value}
-                          title={blocked ? 'Must items cannot be N/A' : undefined}
-                          className={cn(
-                            'relative inline-flex h-10 min-w-[56px] cursor-pointer select-none items-center justify-center rounded-lg border px-3 text-ui font-semibold transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-focus has-[:focus-visible]:ring-offset-1',
-                            checked ? answer.on : 'border-line-strong bg-surface text-ink-2 hover:bg-surface-3',
-                            (blocked || !editable || typeChanged) && 'cursor-not-allowed opacity-45 hover:bg-surface',
-                          )}
-                        >
-                          <input type="radio" className="sr-only" name={`answer-${item.id}`} value={answer.value} checked={checked} disabled={blocked} onChange={() => update(item.id, { answer: answer.value })} aria-label={`${answer.label} for item ${number}`} />
-                          {answer.label}
-                        </label>
-                      )
-                    })}
-                  </div>
-                  <div className="pl-8 sm:col-span-2">
-                    <label className="sr-only" htmlFor={`remark-${item.id}`}>Remark for item {number}</label>
-                    <input
-                      id={`remark-${item.id}`} className={cn('field h-10 text-ui', remarkNeeded && 'border-critical')} value={item.remark} maxLength={300}
-                      placeholder={item.answer === 'no' ? 'Remark needed: what is wrong and what will be done?' : 'Remark (optional)'}
-                      aria-invalid={remarkNeeded || undefined}
-                      onChange={(event) => update(item.id, { remark: event.target.value })}
-                    />
-                  </div>
-                </fieldset>
-              </li>
-            )
-          })}
-        </ol>
-      )}
     </div>
   )
 }

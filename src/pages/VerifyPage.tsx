@@ -1,16 +1,17 @@
-// Public ID card check: what anyone sees after scanning a SENTRAVA ID card with a phone camera. No sign-in.
-// It has one job: say at a glance whether the card is good. The verdict comes first, with its sign shape.
-import { Loader2, Moon, RefreshCw, Sun } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+// Public ID card check: what anyone sees after scanning a SANTRA ID card with a phone camera. No sign-in.
+// It answers one question at once: may this person be on site? The verdict comes first, as a safety sign.
+import { Check, Clock, Loader2, WifiOff, X, type LucideIcon } from 'lucide-react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { BrandLockup } from '../components/brand/Logo'
-import { Button, SignMark } from '../components/ui/primitives'
-import { DetailGrid } from '../components/ui/tabs'
+import { SafetySign } from '../components/ui/kpi'
+import { Button } from '../components/ui/primitives'
 import { parseScannedCardCode, publicPhotoUrl, readCardFragment, verifyCard, type VerifyResponse, type VerifyStatus } from '../lib/id-cards'
 import { cn, initials } from '../lib/utils'
 
 type Theme = 'light' | 'dark'
 const THEME_KEY = 'sentrava.theme'
 
+/** The colours the person already chose in the app, or the phone's own setting. */
 function initialTheme(): Theme {
   try {
     const stored = window.localStorage.getItem(THEME_KEY)
@@ -43,47 +44,69 @@ function checkedTime(value: string, timeZone: string): string {
 }
 
 /*
- * The verdict, the way a safety sign gives it: a green square for a good card, a red octagon for a card that is
- * not valid (blocked, suspended, replaced, unknown), an amber triangle for a card that is expired or not active
- * yet, and a grey ring when the check itself could not be done. One plain sentence says what to do.
+ * The verdict, the way a safety sign gives it. The question has two answers, so there are two signs: a green
+ * square with a tick when the person may be on site, and a red octagon with a cross for every "no" (not cleared
+ * yet, expired, stopped, not found). A grey ring means the check itself could not be done. The title names the
+ * answer; the one line under it says what to do.
  */
-type VerdictTone = 'success' | 'warning' | 'critical' | 'neutral'
+type VerdictTone = 'success' | 'critical' | 'neutral'
+type StatusKey = VerifyStatus | 'error'
 
-const STATUS_VIEW: Record<VerifyStatus | 'error', { tone: VerdictTone; title: string; body: (result?: VerifyResponse) => string }> = {
-  valid: { tone: 'success', title: 'Valid ID card', body: () => 'This worker is cleared to work on this site.' },
-  expired: { tone: 'warning', title: 'Card expired', body: (result) => `This card expired${result?.card?.validUntil ? ` on ${longDate(result.card.validUntil)}` : ''}, so the worker needs a new one from the safety office.` },
-  pending: { tone: 'warning', title: 'Not cleared yet', body: () => 'This worker has not finished the site checks and induction, so do not allow entry yet.' },
-  blocked: { tone: 'critical', title: 'Not valid', body: () => 'The site safety team has blocked this card, so do not allow entry.' },
-  suspended: { tone: 'critical', title: 'Not valid', body: () => 'This worker is suspended, so do not allow entry.' },
-  replaced: { tone: 'critical', title: 'Not valid', body: (result) => `A newer card replaced this one${result?.endedOn ? ` on ${longDate(result.endedOn)}` : ''}, so ask for the new card.` },
-  not_found: { tone: 'critical', title: 'Not valid', body: () => 'This card is not in the site records, so do not allow entry.' },
-  rate_limited: { tone: 'neutral', title: 'Too many checks', body: () => 'This phone has checked a lot of cards, so wait a minute and scan again.' },
-  error: { tone: 'neutral', title: 'Not checked', body: () => 'The site records could not be reached, so check the internet connection and try again.' },
+const STATUS_VIEW: Record<StatusKey, { tone: VerdictTone; icon: LucideIcon; title: string; body: (result?: VerifyResponse) => string }> = {
+  valid: {
+    tone: 'success', icon: Check, title: 'Cleared',
+    body: (result) => (result?.card?.hasPhoto === false
+      ? 'This person may work on this site. There is no photo on record, so compare the face with the printed card.'
+      : 'This person may work on this site. Check that the face matches the photo.'),
+  },
+  pending: { tone: 'critical', icon: X, title: 'Not cleared', body: () => 'The site checks and induction are not finished. Do not allow entry.' },
+  expired: {
+    tone: 'critical', icon: X, title: 'Card expired',
+    body: (result) => `This card expired${result?.card?.validUntil ? ` on ${longDate(result.card.validUntil)}` : ''}. Do not allow entry.`,
+  },
+  blocked: { tone: 'critical', icon: X, title: 'Card stopped', body: () => 'The site safety team stopped this card. Do not allow entry.' },
+  suspended: { tone: 'critical', icon: X, title: 'Card stopped', body: () => 'This person is suspended. Do not allow entry.' },
+  replaced: {
+    tone: 'critical', icon: X, title: 'Card stopped',
+    body: (result) => `A newer card replaced this one${result?.endedOn ? ` on ${longDate(result.endedOn)}` : ''}. Ask for the new card.`,
+  },
+  not_found: { tone: 'critical', icon: X, title: 'Card not found', body: () => 'This card is not in the site records. Do not allow entry.' },
+  rate_limited: { tone: 'neutral', icon: Clock, title: 'Too many checks', body: () => 'Wait a minute, then check again.' },
+  error: { tone: 'neutral', icon: WifiOff, title: 'Could not check', body: () => 'The site records did not answer. Check the internet connection, then check again.' },
 }
 
-const VERDICT_BAND: Record<VerdictTone, string> = {
-  success: 'bg-success-soft',
-  warning: 'bg-warning-soft',
-  critical: 'bg-critical-soft',
-  neutral: 'bg-surface-2',
+const VERDICT_TILE: Record<VerdictTone, string> = {
+  success: 'bg-tile-success',
+  critical: 'bg-tile-critical',
+  neutral: 'bg-tile-neutral',
 }
 
-/** The worker's photo as a squared ID photo. With no photo it shows initials, never a made-up face. */
+/** The person's photo as a squared ID photo. With no photo it shows initials, never a made-up face. */
 function CardPhoto({ name, url }: { name: string; url: string }) {
   const [failedUrl, setFailedUrl] = useState('')
-  const frame = 'aspect-4/5 w-26 shrink-0 rounded-lg border border-line sm:w-30'
+  const frame = 'aspect-4/5 w-24 shrink-0 rounded-xl border border-line-strong'
   if (url && url !== failedUrl) {
     return <img src={url} alt={`Photo of ${name}`} className={cn(frame, 'object-cover')} draggable={false} onError={() => setFailedUrl(url)} />
   }
   return (
-    <div className={cn(frame, 'grid place-items-center bg-surface-3')} role="img" aria-label={`No photo of ${name}`}>
-      <span className="font-display text-h2 font-bold text-ink-2">{initials(name)}</span>
+    <div className={cn(frame, 'grid place-items-center bg-surface-2')} role="img" aria-label={`No photo of ${name}`}>
+      <span className="text-h2 font-bold text-ink-3">{initials(name)}</span>
+    </div>
+  )
+}
+
+/** One detail: its name on the left, what the site records say on the right. */
+function Detail({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="grid grid-cols-[7.25rem_minmax(0,1fr)] gap-x-3 border-t border-line-soft py-2.5">
+      <dt className="text-label text-ink-3">{label}</dt>
+      <dd className="min-w-0 text-ui font-semibold leading-snug text-ink wrap-anywhere">{children}</dd>
     </div>
   )
 }
 
 export function VerifyPage({ onReady }: { onReady?: () => void }) {
-  const [theme, setTheme] = useState<Theme>(initialTheme)
+  const [theme] = useState<Theme>(initialTheme)
   const code = useMemo(() => codeFromLocation(window.location), [])
   const fragment = useMemo(() => readCardFragment(window.location.hash.replace(/^#\/?verify\/[^&]*&?/i, '')), [])
   const [result, setResult] = useState<VerifyResponse | null>(null)
@@ -94,13 +117,13 @@ export function VerifyPage({ onReady }: { onReady?: () => void }) {
     const root = document.documentElement
     root.dataset.theme = theme
     root.style.colorScheme = theme
-    // The phone's browser bar takes the colour of the page (the concrete token), whichever theme is on.
+    // The phone's browser bar takes the colour of the page, whichever theme is on.
     const canvas = getComputedStyle(root).getPropertyValue('--canvas').trim()
     if (canvas) document.querySelector('meta[name="theme-color"]')?.setAttribute('content', canvas)
   }, [theme])
 
   useEffect(() => {
-    document.title = 'SENTRAVA ID card check'
+    document.title = 'SANTRA ID card check'
     let robots = document.querySelector<HTMLMetaElement>('meta[name="robots"]')
     if (!robots) {
       robots = document.createElement('meta')
@@ -108,138 +131,99 @@ export function VerifyPage({ onReady }: { onReady?: () => void }) {
       document.head.appendChild(robots)
     }
     robots.content = 'noindex, nofollow, noarchive'
-    document.querySelector('meta[name="description"]')?.setAttribute('content', 'SENTRAVA ID card check')
+    document.querySelector('meta[name="description"]')?.setAttribute('content', 'SANTRA ID card check')
     onReady?.()
   }, [onReady])
 
-  const check = useCallback(async (signal?: AbortSignal) => {
-    setLoading(true)
-    setFailed(false)
-    try {
-      const next = await verifyCard(code || 'none', signal)
-      setResult(next)
-    } catch (error) {
-      if ((error as Error)?.name === 'AbortError') return
-      setFailed(true)
-    } finally {
-      if (!signal?.aborted) setLoading(false)
-    }
-  }, [code])
-
+  // Ask the site records. "Check again" asks once more by raising the attempt number.
+  const [attempt, setAttempt] = useState(0)
   useEffect(() => {
     const controller = new AbortController()
-    void check(controller.signal)
+    verifyCard(code || 'none', controller.signal)
+      .then((next) => { setResult(next); setFailed(false) })
+      .catch((error: unknown) => { if ((error as Error)?.name !== 'AbortError') setFailed(true) })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false) })
     return () => controller.abort()
-  }, [check])
+  }, [code, attempt])
 
-  const toggleTheme = () => {
-    const next = theme === 'dark' ? 'light' : 'dark'
-    setTheme(next)
-    try { window.localStorage.setItem(THEME_KEY, next) } catch { /* storage blocked */ }
+  const check = () => {
+    setLoading(true)
+    setAttempt((current) => current + 1)
   }
 
-  const statusKey: VerifyStatus | 'error' = failed ? 'error' : result?.status ?? 'not_found'
+  const statusKey: StatusKey = failed ? 'error' : result?.status ?? 'not_found'
   const view = STATUS_VIEW[statusKey]
   const card = result?.card
-  const showFragment = !card && Boolean(fragment.name || fragment.cardNumber) && (statusKey === 'not_found' || statusKey === 'error' || statusKey === 'replaced')
   const firstCheck = loading && !result && !failed
+  const retryFirst = view.tone === 'neutral'
+  const showPrinted = !card && Boolean(fragment.name || fragment.cardNumber) && (statusKey === 'not_found' || statusKey === 'error' || statusKey === 'replaced')
   const printed = ([
-    ['Name', fragment.name], ['Contractor', fragment.company], ['Trade', fragment.trade], ['Site', fragment.project],
+    ['Name', fragment.name], ['Company', fragment.company], ['Trade', fragment.trade], ['Site', fragment.project],
     ['Card number', fragment.cardNumber], ['Valid until', fragment.validUntil ? longDate(fragment.validUntil) : undefined],
   ] as const).filter(([, value]) => value).map(([label, value]) => ({ label, value }))
+  const site = card ? [card.project, card.site?.split(',')[0]?.trim()].filter(Boolean).join(', ') : ''
+  const checkedAt = result?.checkedAt ? checkedTime(result.checkedAt, result.timezone) : ''
 
   return (
     <div className="min-h-dvh bg-canvas text-ink">
-      <div className="mx-auto flex min-h-dvh w-full max-w-[520px] flex-col px-4 pb-6 pt-[max(1rem,env(safe-area-inset-top))] sm:px-6">
-        <header className="pb-4">
-          <BrandLockup size={28} animated={false} />
-        </header>
-
-        <main className="flex-1" aria-busy={loading}>
-          <div className="surface overflow-hidden">
-            {firstCheck ? (
-              <section className="flex items-center gap-4 bg-surface-2 p-5" role="status">
-                <Loader2 size={40} className="shrink-0 animate-spin text-ink-3" aria-hidden="true" />
-                <div className="min-w-0">
-                  <h1 className="font-display text-h2 font-bold leading-[1.05] text-ink">Checking the card…</h1>
-                  <p className="mt-1.5 text-lead leading-snug text-ink-2">Looking it up in the site records.</p>
-                </div>
-              </section>
-            ) : (
-              <section className={cn('flex items-start gap-4 p-5', VERDICT_BAND[view.tone])} role="status" aria-live="polite">
-                <SignMark tone={view.tone} size={52} className="mt-0.5" />
-                <div className="min-w-0">
-                  <h1 className="font-display text-h1 font-bold leading-[1.05] text-ink">{view.title}</h1>
-                  <p className="mt-1.5 text-lead leading-snug text-ink">{view.body(result ?? undefined)}</p>
-                </div>
-              </section>
+      <main className="mx-auto w-full max-w-[440px] px-4 pb-8 pt-[max(1rem,env(safe-area-inset-top))] sm:pt-10" aria-label="ID card check" aria-busy={loading}>
+        {firstCheck ? (
+          <section className="rounded-3xl bg-tile-neutral p-5 sm:p-6" role="status">
+            <Loader2 size={56} strokeWidth={1.8} className="animate-spin text-ink-3" aria-hidden="true" />
+            <h1 className="mt-4 font-display text-h1 font-bold leading-[1.05] text-ink">Checking the card…</h1>
+          </section>
+        ) : (
+          <section className={cn('rounded-3xl p-5 sm:p-6', VERDICT_TILE[view.tone])} role="status" aria-live="polite">
+            <SafetySign tone={view.tone} icon={view.icon} size={72} />
+            <h1 className="mt-4 font-display text-d2 font-bold leading-none text-ink">{view.title}</h1>
+            <p className="mt-2.5 text-lead leading-snug text-ink">{view.body(result ?? undefined)}</p>
+            {retryFirst && (
+              <Button variant="primary" size="lg" className="mt-4 h-12 w-full" onClick={check} loading={loading}>Check again</Button>
             )}
+          </section>
+        )}
 
-            {card && (
-              <section className="border-t border-line p-5" aria-label="Worker on this card">
-                <div className="flex gap-4">
-                  <CardPhoto name={card.name} url={card.photoUrl ? publicPhotoUrl(card.photoUrl) : ''} />
-                  <div className="min-w-0 flex-1 self-center">
-                    <h2 className="font-display text-h3 font-bold leading-[1.1] text-ink wrap-anywhere sm:text-h2">{card.name}</h2>
-                    {card.trade && <p className="mt-1 text-lead leading-snug text-ink-2 wrap-anywhere">{card.trade}</p>}
-                    {!card.hasPhoto && <p className="mt-2 text-label leading-snug text-ink-3">No photo on file. Check the face against the printed card.</p>}
-                  </div>
-                </div>
-                <div className="mt-5 grid gap-y-4 border-t border-line-soft pt-5">
-                  <DetailGrid
-                    items={[
-                      { label: 'Contractor', value: card.company || 'Not recorded' },
-                      { label: 'Site', value: [card.project, card.site].filter(Boolean).join(', ') || 'Not recorded' },
-                    ]}
-                  />
-                  <DetailGrid
-                    className="grid-cols-2"
-                    items={[
-                      {
-                        label: 'Valid until',
-                        value: card.validUntil
-                          ? <span className="inline-flex items-center gap-1.5">{statusKey === 'expired' && <SignMark tone="warning" size={12} />}{longDate(card.validUntil)}</span>
-                          : 'Until the worker leaves the project',
-                      },
-                      { label: 'Card number', value: <span className="font-mono">{card.cardNumber}{card.issueNo > 1 ? ` (card ${card.issueNo})` : ''}</span> },
-                      { label: 'Induction', value: card.inductionDate ? `Completed ${longDate(card.inductionDate)}` : 'Not recorded' },
-                      { label: 'Fitness for work', value: card.fitness ? `${card.fitness.label}${card.fitness.date ? `, ${longDate(card.fitness.date)}` : ''}` : 'Not recorded' },
-                    ]}
-                  />
-                </div>
-              </section>
-            )}
+        {card && (
+          <>
+            <section className="mt-5 flex items-center gap-4 px-1" aria-label="Person on this card">
+              <CardPhoto name={card.name} url={card.photoUrl ? publicPhotoUrl(card.photoUrl) : ''} />
+              <div className="min-w-0">
+                <h2 className="text-h3 font-bold leading-tight text-ink wrap-anywhere">{card.name}</h2>
+                {card.trade && <p className="mt-1 text-lead leading-snug text-ink-2 wrap-anywhere">{card.trade}</p>}
+                {card.company && <p className="text-ui leading-snug text-ink-2 wrap-anywhere">{card.company}</p>}
+              </div>
+            </section>
+            <dl className="mt-5 border-b border-line-soft px-1">
+              {site && <Detail label="Site">{site}</Detail>}
+              <Detail label="Valid until">{card.validUntil ? longDate(card.validUntil) : 'No end date'}</Detail>
+              <Detail label="Card number"><span className="font-mono">{card.cardNumber}</span>{card.issueNo > 1 ? <span className="font-medium text-ink-2"> (card {card.issueNo})</span> : null}</Detail>
+              {card.inductionDate && <Detail label="Induction">{longDate(card.inductionDate)}</Detail>}
+              {card.fitness && <Detail label="Fitness for work">{card.fitness.label}{card.fitness.date ? `, ${longDate(card.fitness.date)}` : ''}</Detail>}
+            </dl>
+          </>
+        )}
 
-            {showFragment && (
-              <section className="border-t border-line p-5" aria-label="Details printed on the card">
-                <h2 className="flex items-start gap-2 font-display text-sub font-semibold leading-tight text-ink">
-                  <SignMark tone="warning" size={14} className="mt-1" />
-                  Printed on the card, not checked
-                </h2>
-                <p className="mt-1.5 text-ui leading-snug text-ink-2">These details come from the QR code. They only tell you what the card says, not what the site records say.</p>
-                <DetailGrid className="mt-4 grid-cols-2" items={printed} />
-              </section>
-            )}
+        {showPrinted && (
+          <section className="mt-6 px-1" aria-label="Details printed on the card">
+            <h2 className="pb-2 text-label font-semibold text-ink-2">Printed on this card (not checked)</h2>
+            <dl className="border-b border-line-soft">
+              {printed.map((item) => <Detail key={item.label} label={item.label}>{item.value}</Detail>)}
+            </dl>
+          </section>
+        )}
+
+        {(result || failed) && !retryFirst && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-1">
+            <p className="text-label text-ink-3">{checkedAt && <>Checked <time dateTime={result?.checkedAt}>{checkedAt}</time></>}</p>
+            <Button variant="ghost" size="md" className="-mr-2 h-11" onClick={check} loading={loading}>Check again</Button>
           </div>
+        )}
 
-          {(result || failed) && (
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-              <p className="text-ui text-ink-2">
-                {result?.checkedAt && <>{failed ? 'Last checked' : 'Checked'} <time dateTime={result.checkedAt} className="font-semibold text-ink">{checkedTime(result.checkedAt, result.timezone)}</time></>}
-              </p>
-              <Button onClick={() => { void check() }} loading={loading} icon={<RefreshCw size={16} aria-hidden="true" />}>Check again</Button>
-            </div>
-          )}
-        </main>
-
-        <footer className="mt-8 border-t border-line pt-4 text-label leading-relaxed text-ink-3">
-          <p>{result?.orgName ? `SENTRAVA checks ID cards against the site records of ${result.orgName}.` : 'SENTRAVA checks ID cards against the site records.'}</p>
-          <p className="mt-1">Only the details needed to check a card are shown. Phone numbers, ID numbers and addresses are never shown here.</p>
-          <Button variant="ghost" className="-ml-2 mt-2 px-2" onClick={toggleTheme} icon={theme === 'dark' ? <Sun size={16} aria-hidden="true" /> : <Moon size={16} aria-hidden="true" />}>
-            {theme === 'dark' ? 'Use light colours' : 'Use dark colours'}
-          </Button>
+        <footer className="mt-8 flex flex-wrap items-center gap-x-3 gap-y-1 px-1">
+          <BrandLockup size={22} animated={false} />
+          {result?.orgName && <span className="text-meta text-ink-3">Site records of {result.orgName}</span>}
         </footer>
-      </div>
+      </main>
     </div>
   )
 }

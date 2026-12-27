@@ -1,10 +1,10 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import {
-  Building2, Download, Eye, FileSpreadsheet, ListChecks, RotateCcw, Trash2, Upload,
-} from 'lucide-react'
+import { Download, RotateCcw, Trash2, Upload } from 'lucide-react'
 import { useId, useMemo, useRef, useState, type DragEvent } from 'react'
-import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog'
+import { ChartLegend, chartMuted, chartSeries } from '../components/ui/chart-kit'
 import { Checkbox } from '../components/ui/controls'
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog'
+import { DropdownMenuItem, MoreMenu } from '../components/ui/menu'
 import { Badge, Button, IconButton, PageHeader } from '../components/ui/primitives'
 import { EmptyState, ErrorState, InlineAlert, Skeleton } from '../components/ui/states'
 import { useToast } from '../components/ui/toast'
@@ -12,14 +12,16 @@ import { getPermitChecklists, resetPermitChecklist, savePermitChecklist } from '
 import { MAX_UPLOAD_ITEMS, previewMerge, readChecklistFile, sampleChecklistCsv, sampleChecklistRows, type ImportedChecklist } from '../lib/permit-checklist-import'
 import { sectionHeadings } from '../lib/permit-format'
 import type { ChecklistItemInput, PermitChecklistTemplate } from '../lib/permit-types'
-import { cn, downloadFile, formatDateTime } from '../lib/utils'
+import { cn, downloadFile, formatDate } from '../lib/utils'
 import { buildXlsx, downloadBlob } from '../lib/xlsx-writer'
 
+const fileBase = (template?: PermitChecklistTemplate) => `${(template?.type ?? 'permit').toLowerCase().replace(/[^a-z0-9]+/g, '-')}-checklist-sample`
+const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`
+
+/** The Excel file to fill in. With a permit type it already holds that type's current items. */
 function downloadSample(template?: PermitChecklistTemplate) {
-  const type = template?.title ?? 'Work permit'
-  const rows = sampleChecklistRows(type, template?.items ?? [])
-  const base = `${(template?.type ?? 'permit').toLowerCase().replace(/[^a-z0-9]+/g, '-')}-checklist-sample`
-  downloadBlob(`${base}.xlsx`, buildXlsx(rows, { sheetName: 'Checklist', widths: [26, 80, 16] }))
+  const rows = sampleChecklistRows(template?.title ?? 'Work permit', template?.items ?? [])
+  downloadBlob(`${fileBase(template)}.xlsx`, buildXlsx(rows, { sheetName: 'Checklist', widths: [26, 80, 16] }))
 }
 
 function ItemsDialog({ template, onClose }: { template: PermitChecklistTemplate; onClose: () => void }) {
@@ -29,7 +31,11 @@ function ItemsDialog({ template, onClose }: { template: PermitChecklistTemplate;
       <DialogContent variant="xl">
         <DialogHeader>
           <DialogTitle>{template.title} checklist</DialogTitle>
-          <DialogDescription>{template.items.length} items, {template.mandatoryCount} must be “Yes” before approval. New permits of this type use this list.</DialogDescription>
+          <DialogDescription>
+            {template.mandatoryCount > 0
+              ? `${plural(template.items.length, 'item')}. The ${template.mandatoryCount} marked Must have to be “Yes” before approval.`
+              : `${plural(template.items.length, 'item')}.`}
+          </DialogDescription>
         </DialogHeader>
         <DialogBody className="p-0 sm:p-0">
           <ol className="divide-y divide-line-soft">
@@ -39,7 +45,7 @@ function ItemsDialog({ template, onClose }: { template: PermitChecklistTemplate;
                 <li key={`${item.text}-${index}`}>
                   {header && <div className="bg-surface-2 px-5 py-2 text-meta font-semibold text-ink-2 sm:px-6">{header}</div>}
                   <div className="flex gap-3 px-5 py-2.5 sm:px-6">
-                    <span className="w-6 shrink-0 text-right font-mono text-label text-ink-3">{index + 1}</span>
+                    <span className="tabular w-6 shrink-0 text-right text-label text-ink-3">{index + 1}</span>
                     <span className="min-w-0 flex-1 text-ui leading-relaxed text-ink">{item.text}</span>
                     {item.mandatory && <Badge tone="critical" className="h-fit shrink-0">Must</Badge>}
                   </div>
@@ -50,7 +56,6 @@ function ItemsDialog({ template, onClose }: { template: PermitChecklistTemplate;
         </DialogBody>
         <DialogFooter>
           <Button variant="secondary" icon={<Download size={14} />} onClick={() => downloadSample(template)}>Download as Excel</Button>
-          <Button variant="primary" onClick={onClose}>Close</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -69,6 +74,7 @@ function UploadDialog({ template, onClose, onSaved }: { template: PermitChecklis
   const [error, setError] = useState<{ message: string; details: string[] } | null>(null)
   const [dragging, setDragging] = useState(false)
   const merge = useMemo(() => previewMerge(template.items, items), [template.items, items])
+  const mustCount = items.filter((item) => item.mandatory).length
 
   const read = async (file: File | undefined) => {
     if (!file) return
@@ -102,7 +108,7 @@ function UploadDialog({ template, onClose, onSaved }: { template: PermitChecklis
     try {
       const result = await savePermitChecklist(template.type, { mode, items, sourceName: fileName })
       const message = mode === 'merge'
-        ? `${result.added} new item${result.added === 1 ? '' : 's'} added, ${result.skipped} already in the list. ${result.total} items in total.`
+        ? `${plural(result.added, 'new item')} added, ${result.skipped} already in the list. ${result.total} items in total.`
         : `The checklist now has ${result.total} items from ${fileName}.`
       onSaved(result.template, message)
     } catch (caught) {
@@ -114,55 +120,58 @@ function UploadDialog({ template, onClose, onSaved }: { template: PermitChecklis
     }
   }
 
+  const modes = [
+    { value: 'merge', title: 'Add to the current list', text: `${merge.added} new, ${merge.skipped} already in the list. ${merge.total} items in total.` },
+    { value: 'replace', title: 'Replace the current list', text: `Only these ${plural(items.length, 'item')} are used. The ${template.items.length} current items are removed.` },
+  ] as const
+
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !saving) onClose() }}>
       <DialogContent variant="xl">
         <DialogHeader>
-          <DialogTitle>Upload a company checklist</DialogTitle>
+          <DialogTitle>Upload Excel for {template.title}</DialogTitle>
           <DialogDescription>One requirement per row. Columns: Item, Section (optional) and Mandatory (Y/N). Excel (.xlsx) or CSV.</DialogDescription>
         </DialogHeader>
         <DialogBody className="space-y-4">
-          <label
-            htmlFor={inputId}
-            onDragOver={(event) => { event.preventDefault(); setDragging(true) }}
-            onDragLeave={() => setDragging(false)}
-            onDrop={onDrop}
-            className={cn(
-              'flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed px-4 py-7 text-center transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-focus',
-              dragging ? 'border-action bg-info-soft' : 'border-line-strong bg-surface-2 hover:bg-surface-3',
-            )}
-          >
-            <FileSpreadsheet size={28} className="text-success" aria-hidden="true" />
-            <span className="text-body font-semibold text-ink">{fileName ? `Chosen: ${fileName}` : 'Choose an Excel or CSV file'}</span>
-            <span className="text-label text-ink-3">Or drop it here. Up to {MAX_UPLOAD_ITEMS} items, 5 MB.</span>
-            <input ref={inputRef} id={inputId} type="file" accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="sr-only" onChange={(event) => void read(event.target.files?.[0])} />
-          </label>
-          <div className="flex flex-wrap items-center gap-2 text-ui text-ink-3">
-            Not sure about the layout?
-            <Button variant="ghost" icon={<Download size={13} />} onClick={() => downloadSample(template)}>Download the sample Excel file</Button>
-            <Button variant="ghost" icon={<Download size={13} />} onClick={() => downloadFile(`${template.type.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-checklist-sample.csv`, sampleChecklistCsv(template.title, template.items), 'text/csv;charset=utf-8')}>or as CSV</Button>
+          <div>
+            <label
+              htmlFor={inputId}
+              onDragOver={(event) => { event.preventDefault(); setDragging(true) }}
+              onDragLeave={() => setDragging(false)}
+              onDrop={onDrop}
+              className={cn(
+                'flex cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed px-4 py-6 text-center transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-focus',
+                dragging ? 'border-action bg-info-soft' : 'border-line-strong bg-surface-2 hover:bg-surface-3',
+              )}
+            >
+              <span className="max-w-full truncate text-body font-semibold text-ink">{fileName || 'Choose an Excel or CSV file'}</span>
+              <span className="text-label text-ink-2">{fileName ? 'Choose or drop another file.' : `Or drop it here. Up to ${MAX_UPLOAD_ITEMS} items, 5 MB.`}</span>
+              <input ref={inputRef} id={inputId} type="file" accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="sr-only" onChange={(event) => void read(event.target.files?.[0])} />
+            </label>
+            <div className="mt-1 flex flex-wrap items-center gap-x-1 text-label text-ink-2">
+              The current list:
+              <Button variant="ghost" icon={<Download size={14} />} onClick={() => downloadSample(template)}>Download as Excel</Button>
+              <Button variant="ghost" onClick={() => downloadFile(`${fileBase(template)}.csv`, sampleChecklistCsv(template.title, template.items), 'text/csv;charset=utf-8')}>Download as CSV</Button>
+            </div>
           </div>
 
           {reading && <div className="space-y-2" aria-busy="true" aria-label="Reading the file"><Skeleton className="h-8" /><Skeleton className="h-40" /></div>}
           {error && (
-            <InlineAlert tone="critical" title={error.message}>
-              {error.details.length ? <ul className="list-disc space-y-0.5 pl-4">{error.details.map((item) => <li key={item}>{item}</li>)}</ul> : 'Nothing was saved.'}
+            <InlineAlert tone="critical">
+              {error.message}
+              {error.details.length > 0 && <ul className="mt-1 list-disc space-y-0.5 pl-4">{error.details.map((item) => <li key={item}>{item}</li>)}</ul>}
             </InlineAlert>
           )}
 
           {parsed && items.length > 0 && (
             <>
-              <div className="flex flex-wrap items-center gap-2">
-                <Badge tone="success">{items.length} items found</Badge>
-                <Badge tone="neutral">{items.filter((item) => item.mandatory).length} mandatory</Badge>
-                {parsed.duplicates > 0 && <Badge tone="warning">{parsed.duplicates} repeated rows joined</Badge>}
-                {parsed.emptyRows > 0 && <Badge tone="neutral">{parsed.emptyRows} empty rows skipped</Badge>}
-                <span className="text-label text-ink-3">
-                  Read from columns: item “{parsed.columns.item}”{parsed.columns.section ? `, section “${parsed.columns.section}”` : ''}{parsed.columns.mandatory ? `, mandatory “${parsed.columns.mandatory}”` : ''}
-                </span>
-              </div>
+              <p className="text-ui text-ink-2">
+                <span className="font-semibold text-ink">{plural(items.length, 'item')} found</span>, {mustCount} must be “Yes”.
+                {parsed.duplicates > 0 ? ` ${plural(parsed.duplicates, 'repeated row')} joined.` : ''}
+                {parsed.emptyRows > 0 ? ` ${plural(parsed.emptyRows, 'empty row')} skipped.` : ''}
+              </p>
               {parsed.issues.length > 0 && (
-                <InlineAlert tone="warning" title="Please check">
+                <InlineAlert tone="warning" title="Check these">
                   <ul className="list-disc space-y-0.5 pl-4">{parsed.issues.map((item) => <li key={item}>{item}</li>)}</ul>
                 </InlineAlert>
               )}
@@ -170,14 +179,14 @@ function UploadDialog({ template, onClose, onSaved }: { template: PermitChecklis
               <div className="max-h-[340px] overflow-auto rounded-lg border border-line">
                 <table className="w-full text-left text-ui">
                   <caption className="sr-only">Items found in the file. Untick Must or remove rows before saving.</caption>
-                  <thead className="sticky top-0 z-10 bg-surface-2 text-meta font-semibold text-ink-3">
+                  <thead className="sticky top-0 z-10 bg-surface-2 text-meta font-semibold text-ink-2">
                     <tr><th className="w-10 px-3 py-2">No.</th><th className="px-3 py-2">Section</th><th className="px-3 py-2">Requirement</th><th className="w-16 px-3 py-2 text-center">Must</th><th className="w-12 px-2 py-2"><span className="sr-only">Remove</span></th></tr>
                   </thead>
                   <tbody className="divide-y divide-line-soft">
                     {items.map((item, index) => (
                       <tr key={`${item.text}-${index}`} className="align-top">
-                        <td className="px-3 py-2 font-mono text-label text-ink-3">{index + 1}</td>
-                        <td className="px-3 py-2 text-ink-2">{item.section || '—'}</td>
+                        <td className="tabular px-3 py-2 text-label text-ink-3">{index + 1}</td>
+                        <td className="px-3 py-2 text-ink-2">{item.section}</td>
                         <td className="px-3 py-2 text-ink">{item.text}</td>
                         <td className="px-3 py-2 text-center">
                           <Checkbox checked={item.mandatory} aria-label={`Item ${index + 1} must be Yes`} onCheckedChange={(checked) => setItems(items.map((entry, position) => (position === index ? { ...entry, mandatory: checked === true } : entry)))} />
@@ -189,34 +198,54 @@ function UploadDialog({ template, onClose, onSaved }: { template: PermitChecklis
                 </table>
               </div>
 
-              <fieldset className="grid gap-2.5 sm:grid-cols-2">
-                <legend className="label mb-2">How should it be saved?</legend>
-                {([
-                  { value: 'merge', title: 'Add to the current checklist', text: `${merge.added} new item${merge.added === 1 ? '' : 's'} will be added. ${merge.skipped} already in the list will be skipped. ${merge.total} items in total.` },
-                  { value: 'replace', title: 'Replace the current checklist', text: `Only the ${items.length} items from this file will be used. The ${template.items.length} current items are removed.` },
-                ] as const).map((option) => (
-                  <label key={option.value} className={cn('flex cursor-pointer gap-3 rounded-lg border p-3 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-focus', mode === option.value ? 'border-action bg-info-soft' : 'border-line-strong hover:bg-surface-2')}>
-                    <input type="radio" name="checklist-mode" value={option.value} checked={mode === option.value} onChange={() => setMode(option.value)} className="mt-1 size-4 accent-[var(--action)]" />
-                    <span>
-                      <span className="block text-ui font-bold text-ink">{option.title}</span>
-                      <span className="mt-0.5 block text-label leading-relaxed text-ink-2">{option.text}</span>
+              <fieldset>
+                <legend className="label">How to save</legend>
+                {modes.map((option) => (
+                  <label key={option.value} className="flex min-h-10 cursor-pointer items-start gap-3 py-1.5">
+                    <input type="radio" name={`${inputId}-mode`} value={option.value} checked={mode === option.value} onChange={() => setMode(option.value)} className="mt-1 size-4 shrink-0 accent-action" />
+                    <span className="min-w-0">
+                      <span className="block text-ui font-semibold text-ink">{option.title}</span>
+                      <span className="block text-label leading-snug text-ink-2">{option.text}</span>
                     </span>
                   </label>
                 ))}
               </fieldset>
-              {mode === 'replace' && <InlineAlert tone="warning" title="The built-in items will not be used">Make sure your file covers every legal and company requirement for {template.title.toLowerCase()}.</InlineAlert>}
+              {mode === 'replace' && <InlineAlert tone="warning">The built-in items will not be used. Make sure your file covers every legal and company requirement.</InlineAlert>}
             </>
           )}
         </DialogBody>
         <DialogFooter>
           <Button variant="ghost" onClick={onClose} disabled={saving}>Cancel</Button>
-          <Button variant="primary" icon={<Upload size={14} />} loading={saving} disabled={!items.length || reading || (mode === 'merge' && merge.added === 0)} onClick={() => void save()}>
-            {mode === 'merge' ? (merge.added ? `Add ${merge.added} item${merge.added === 1 ? '' : 's'}` : 'Nothing new to add') : `Replace with ${items.length} items`}
+          <Button variant="primary" loading={saving} disabled={!items.length || reading || (mode === 'merge' && merge.added === 0)} onClick={() => void save()}>
+            {mode === 'replace' ? 'Replace the list' : merge.added || !items.length ? `Add ${plural(merge.added, 'item')}` : 'Nothing to add'}
           </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
   )
+}
+
+/** One permit type's checklist as a bar on a shared scale: items that must be "Yes", then the other checks. */
+function ChecklistBar({ template, max }: { template: PermitChecklistTemplate; max: number }) {
+  const total = template.items.length
+  const must = template.mandatoryCount
+  const other = Math.max(0, total - must)
+  return (
+    <div className="flex h-2.5 w-full items-stretch" aria-hidden="true">
+      <div className="flex h-full overflow-hidden rounded-xs" style={{ width: `${Math.max(2, (total / max) * 100)}%` }}>
+        {must > 0 && <span className="h-full" style={{ width: `${(must / Math.max(1, total)) * 100}%`, background: chartSeries[0] }} />}
+        {other > 0 && <span className="h-full border-l-2 border-surface" style={{ width: `${(other / Math.max(1, total)) * 100}%`, background: chartMuted }} />}
+      </div>
+    </div>
+  )
+}
+
+/** Where the list comes from: the company form it follows, or the file it was uploaded from. */
+function sourceLine(template: PermitChecklistTemplate): string {
+  const form = template.sourceForm ? `Form ${template.sourceForm}` : 'Standard checklist'
+  if (!template.company) return form
+  const from = template.company.sourceName || 'an uploaded file'
+  return template.company.mode === 'merge' ? `${form}, with items from ${from}` : `Items from ${from}`
 }
 
 export function PermitChecklistsPage() {
@@ -227,8 +256,13 @@ export function PermitChecklistsPage() {
   const [uploading, setUploading] = useState<PermitChecklistTemplate | null>(null)
   const [resetting, setResetting] = useState<PermitChecklistTemplate | null>(null)
   const [busy, setBusy] = useState(false)
-  const templates = query.data?.templates ?? []
+  const templates = useMemo(() => query.data?.templates ?? [], [query.data])
   const canManage = Boolean(query.data?.canManage)
+  const longest = useMemo(() => Math.max(1, ...templates.map((template) => template.items.length)), [templates])
+  // The same columns for the legend row and every list row, so the legend sits above the bars.
+  const columns = canManage
+    ? 'grid-cols-[minmax(0,1fr)_2.5rem] @3xl:grid-cols-[minmax(0,20rem)_minmax(0,1fr)_2.5rem]'
+    : 'grid-cols-1 @3xl:grid-cols-[minmax(0,20rem)_minmax(0,1fr)]'
 
   const replaceTemplate = (template: PermitChecklistTemplate) => {
     queryClient.setQueryData(['permit-checklists'], (current: typeof query.data) => current ? { ...current, templates: current.templates.map((entry) => (entry.type === template.type ? template : entry)) } : current)
@@ -243,7 +277,7 @@ export function PermitChecklistsPage() {
       toast.success(`${resetting.title} checklist reset`, 'New permits use the built-in list again.')
       setResetting(null)
     } catch (caught) {
-      toast.error('Could not reset the checklist', (caught as Error).message)
+      toast.error('The checklist was not reset', (caught as Error).message)
     } finally {
       setBusy(false)
     }
@@ -253,63 +287,75 @@ export function PermitChecklistsPage() {
     <div className="space-y-6">
       <PageHeader
         title="Permit checklists"
-        description="Each permit type has a compliance checklist. Upload your company’s own list from Excel. New permits use the saved list."
-        actions={<Button variant="primary" icon={<Download size={15} />} onClick={() => downloadSample()}>Download sample Excel</Button>}
+        actions={canManage ? <Button variant="secondary" icon={<Download size={15} />} onClick={() => downloadSample()}>Download sample Excel</Button> : undefined}
       />
 
-      {query.data && !canManage && (
-        <InlineAlert tone="info" title="You can view the checklists">Only admins and safety managers can upload or change them.</InlineAlert>
+      {query.isError && <ErrorState message={(query.error as Error).message} onRetry={() => void query.refetch()} />}
+
+      {query.isPending && (
+        <div className="surface divide-y divide-line-soft" aria-busy="true" aria-label="Loading the checklists">
+          {Array.from({ length: 6 }, (_, index) => (
+            <div key={index} className="flex items-center gap-6 px-4 py-4 sm:px-5">
+              <div className="w-56 space-y-2"><Skeleton className="h-4 w-44" /><Skeleton className="h-3 w-32" /></div>
+              <Skeleton className="hidden h-2.5 flex-1 sm:block" />
+            </div>
+          ))}
+        </div>
       )}
 
-      <section className="surface p-4 sm:p-5" aria-labelledby="checklist-how">
-        <h2 id="checklist-how" className="font-display text-lead font-semibold text-ink">How to use your own checklist</h2>
-        <ol className="mt-3 grid gap-4 sm:grid-cols-3 sm:gap-0 sm:divide-x sm:divide-line-soft">
-          {[
-            ['Download the sample', 'Open it in Excel. Keep the three columns: Section, Item, Mandatory (Y/N).'],
-            ['Write one requirement per row', 'Put Y in Mandatory for items that must be “Yes” before a permit is approved.'],
-            ['Upload and check', 'Check the preview, then add the items to the current list or replace it.'],
-          ].map(([title, text], index) => (
-            <li key={title} className="flex gap-3 sm:px-4 sm:first:pl-0 sm:last:pr-0">
-              <span className="font-display text-title font-bold leading-none text-ink-3" aria-hidden="true">{index + 1}</span>
-              <span><span className="block text-ui font-bold text-ink">{title}</span><span className="mt-0.5 block text-label leading-relaxed text-ink-2">{text}</span></span>
-            </li>
-          ))}
-        </ol>
-      </section>
+      {query.data && !templates.length && <div className="surface"><EmptyState title="No permit types yet" /></div>}
 
-      {query.isLoading && <div className="grid gap-3 md:grid-cols-2">{Array.from({ length: 4 }, (_, index) => <Skeleton key={index} className="h-40" />)}</div>}
-      {query.isError && <ErrorState message={(query.error as Error).message} onRetry={() => void query.refetch()} />}
-      {query.data && !templates.length && <EmptyState icon={<ListChecks size={22} />} title="No permit types" description="Permit types appear here once they are set up." />}
+      {templates.length > 0 && (
+        <section className="@container surface overflow-hidden" aria-label="Checklists by permit type">
+          <div className={cn('grid gap-x-6 border-b border-line-soft px-4 py-1.5 sm:px-5', columns)}>
+            <div className="-mx-2 @3xl:col-start-2">
+              <ChartLegend items={[{ label: 'Must be “Yes”', color: chartSeries[0], shape: 'bar' }, { label: 'Other checks', color: chartMuted, shape: 'bar' }]} />
+            </div>
+          </div>
 
-      <div className="grid gap-4 md:grid-cols-2">
-        {templates.map((template) => (
-          <article key={template.type} className="surface flex flex-col p-4 sm:p-5">
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <h2 className="font-display text-sub font-semibold text-ink">{template.title}</h2>
-                <p className="mt-0.5 text-label text-ink-3">{template.sourceForm ? `Company form ${template.sourceForm}` : 'SENTRAVA standard checklist'}</p>
-              </div>
-              {template.company
-                ? <Badge tone="gold" icon={<Building2 size={12} />}>Company list</Badge>
-                : <Badge tone="neutral">Built-in</Badge>}
-            </div>
-            <div className="mt-3 flex flex-wrap gap-1.5">
-              <Badge tone="info">{template.items.length} items</Badge>
-              <Badge tone="warning">{template.mandatoryCount} must be Yes</Badge>
-            </div>
-            <p className="mt-2.5 text-label leading-relaxed text-ink-2">
-              {template.company
-                ? `${template.company.mode === 'merge' ? `Built-in list plus items from ${template.company.sourceName || 'an uploaded file'}` : `Replaced by ${template.company.sourceName || 'an uploaded file'}`}. Saved by ${template.company.updatedByName || 'an admin'} on ${formatDateTime(template.company.updatedAt)}.`
-                : template.sourceForm ? `${template.builtInCount} items from the company permit form.` : `${template.builtInCount} items from the SENTRAVA standard list.`}
-            </p>
-            <div className="mt-auto flex flex-wrap gap-2 pt-4">
-              <Button size="md" variant="secondary" icon={<Eye size={14} />} onClick={() => setViewing(template)}>View items</Button>
-              {canManage && <Button size="md" variant="secondary" icon={<Upload size={14} />} onClick={() => setUploading(template)}>Upload Excel</Button>}
-              {canManage && template.company && <Button size="md" variant="ghost" icon={<RotateCcw size={14} />} onClick={() => setResetting(template)}>Use built-in list</Button>}
-            </div>
-          </article>
-        ))}
-      </div>
+          <ul className="divide-y divide-line-soft">
+            {templates.map((template) => (
+              <li key={template.type} className={cn('relative grid items-center gap-x-6 gap-y-2 px-4 py-3.5 transition-colors hover:bg-surface-2 sm:px-5', columns)}>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <h3 className="text-ui font-semibold leading-snug text-ink">
+                      {/* The button's pressable area is stretched over the whole row; the row menu sits above it. */}
+                      <button
+                        type="button"
+                        aria-haspopup="dialog"
+                        className="text-left after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-focus"
+                        onClick={() => setViewing(template)}
+                      >
+                        {template.title}
+                      </button>
+                    </h3>
+                    {template.company && <Badge tone="info">Company list</Badge>}
+                  </div>
+                  <p className="mt-0.5 break-words text-label leading-snug text-ink-2">{sourceLine(template)}</p>
+                  {template.company && (
+                    <p className="mt-0.5 text-meta text-ink-3">Saved {formatDate(template.company.updatedAt)}{template.company.updatedByName ? ` by ${template.company.updatedByName}` : ''}</p>
+                  )}
+                </div>
+                <div className="col-span-full row-start-2 min-w-0 @3xl:col-span-1 @3xl:col-start-2 @3xl:row-start-1">
+                  <ChecklistBar template={template} max={longest} />
+                  <p className="mt-1.5 text-label text-ink-2">
+                    <span className="tabular font-semibold text-ink">{template.items.length}</span> items, <span className="tabular font-semibold text-ink">{template.mandatoryCount}</span> must be “Yes”
+                  </p>
+                </div>
+                {canManage && (
+                  <div className="relative z-10 col-start-2 row-start-1 @3xl:col-start-3">
+                    <MoreMenu label={`More for ${template.title}`}>
+                      <DropdownMenuItem onSelect={() => setUploading(template)}><Upload size={15} />Upload Excel</DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => downloadSample(template)}><Download size={15} />Download as Excel</DropdownMenuItem>
+                      {template.company && <DropdownMenuItem onSelect={() => setResetting(template)}><RotateCcw size={15} />Use built-in list</DropdownMenuItem>}
+                    </MoreMenu>
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {viewing && <ItemsDialog template={viewing} onClose={() => setViewing(null)} />}
       {uploading && (
@@ -326,8 +372,8 @@ export function PermitChecklistsPage() {
       <Dialog open={Boolean(resetting)} onOpenChange={(open) => { if (!open && !busy) setResetting(null) }}>
         <DialogContent variant="center">
           <DialogHeader>
-            <DialogTitle>Use the built-in checklist?</DialogTitle>
-            <DialogDescription>{resetting ? `Your uploaded items for ${resetting.title.toLowerCase()} are removed. New permits use the ${resetting.builtInCount} built-in items. Permits already raised keep their checklist.` : ''}</DialogDescription>
+            <DialogTitle>Use the built-in list?</DialogTitle>
+            <DialogDescription>{resetting ? `The uploaded items for ${resetting.title} are removed. New permits use the ${resetting.builtInCount} built-in items. Permits already raised keep their checklist.` : ''}</DialogDescription>
           </DialogHeader>
           <DialogFooter>
             <Button variant="ghost" onClick={() => setResetting(null)} disabled={busy}>Keep my list</Button>

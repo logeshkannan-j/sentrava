@@ -194,7 +194,7 @@ export function PermitDocumentView({ permit, onSign, printedAt }: {
       </header>
       <div className="ptw-meta">
         <div><span className="ptw-k">Project</span><Value>{project ? `${project.code} · ${project.name}` : ''}</Value></div>
-        <div><span className="ptw-k">Form</span><Value>{type.sourceForm || 'SENTRAVA PTW'}</Value></div>
+        <div><span className="ptw-k">Form</span><Value>{type.sourceForm || 'SANTRA PTW'}</Value></div>
         <div><span className="ptw-k">Issued on</span><Value>{approved ? formatSiteDate(approved.signedAt, timeZone) : ''}</Value></div>
         <div><span className="ptw-k">Revision</span><Value>{doc.revision}</Value></div>
       </div>

@@ -12,16 +12,18 @@ import { cloudSyncSettings, restoreLatestSnapshot, startCloudSync } from './clou
 import { handleIdCardRoutes, handlePublicIdCardRoutes } from './id-card-routes.mjs'
 import { allowedModules, allowedTypes, validateRecord } from './validation.mjs'
 import {
-  allowedTypesForRole, canAccessDepartment, canControlIdCards, canCreateRecord, canDeleteLegalDocs, canEditRecord, canManageLegalDocs,
-  canManageSecurityTeam, canManageStaff, canManageUsers, canReviewInductionDocs, canSendWhatsApp, canUploadInductionDocs, canUseGate,
-  canViewIdCardControl, canViewInductionDocs, canViewLegalDocs, canViewSecurityTeam, canViewType, capabilitiesForRole,
-  createTypesForRole, getConfiguredActor, getConfiguredRole, getDepartmentCatalog, getPermittedProjectIds, getRoleCatalog, publicUser,
-  resolveRequestContext, resolveUserContext,
+  allowedTypesForRole, canAccessDepartment, canControlIdCards, canCreateRecord, canDeleteDownloadDocs, canDeleteLegalDocs, canEditRecord,
+  canManageLegalDocs, canManageSecurityTeam, canManageStaff, canManageUsers, canReviewInductionDocs, canSendWhatsApp, canUploadDownloadDocs,
+  canUploadInductionDocs, canUseGate, canViewDownloadDocs, canViewIdCardControl, canViewInductionDocs, canViewLegalDocs, canViewSecurityTeam,
+  canViewType, capabilitiesForRole, createTypesForRole, getConfiguredActor, getConfiguredRole, getDepartmentCatalog, getPermittedProjectIds,
+  getRoleCatalog, publicUser, resolveRequestContext, resolveUserContext,
 } from './access.mjs'
 import { getWorkflowActions } from './workflows.mjs'
 import { handlePermitRequest, isPermitRoute, startPermitExpiryTimer } from './permit-routes.mjs'
 import { describeRecordWorkflow } from './document-workflows.mjs'
 import { detectRegisterFocus, generateAiReply } from './ai.mjs'
+import { extractDocumentText } from './document-text.mjs'
+import { builtinDownloadDocuments } from './download-catalogue.mjs'
 import { answerWithModel, biggieStatus, chatModelConfig, modelMayAnswer } from './biggie-model.mjs'
 import { buildBriefing } from './biggie-briefing.mjs'
 import { registerFor, registers } from './registers.mjs'
@@ -70,9 +72,9 @@ if (workspace) {
   const notes = []
   if (applied?.removedProjects.length) notes.push(`removed ${applied.removedProjects.length} other project(s) and their data`)
   if (applied?.backupFile) notes.push(`saved the previous database to ${relative(root, applied.backupFile)}`)
-  console.log(`SENTRAVA workspace "${workspace.name}" (${relative(root, workspace.file)}) ${applied?.changed ? 'applied' : 'is up to date'}${notes.length ? `: ${notes.join('; ')}` : ''}.`)
+  console.log(`SANTRA workspace "${workspace.name}" (${relative(root, workspace.file)}) ${applied?.changed ? 'applied' : 'is up to date'}${notes.length ? `: ${notes.join('; ')}` : ''}.`)
 }
-// `npm start` (or SENTRAVA_SERVE_APP=true) also serves the built web app, so SENTRAVA can be hosted as one service.
+// `npm start` (or SENTRAVA_SERVE_APP=true) also serves the built web app, so SANTRA can be hosted as one service.
 const serveApp = process.argv.includes('--serve-app') || process.env.SENTRAVA_SERVE_APP === 'true'
 const staticApp = serveApp ? createStaticApp(resolve(root, 'dist')) : null
 if (serveApp && !staticApp) throw new Error('The built web app was not found in dist/. Run "npm run build" before "npm start".')
@@ -127,6 +129,8 @@ const UPLOAD_MIME_BY_EXTENSION = {
 const INLINE_PREVIEW_MIME = new Set(['application/pdf', 'image/png', 'image/jpeg', 'image/webp', 'text/plain'])
 const LEGAL_CATEGORIES = ['Statutory Licence', 'Labour Licence', 'Insurance Policy', 'Management System', 'Contract Agreement', 'Statutory Return', 'Safety Compliance', 'Other']
 const LEGAL_CONFIDENTIALITY = ['Public', 'Internal', 'Confidential', 'Restricted']
+// Must match the six Upload/Downloads sections in src/lib/downloads.ts.
+const DOWNLOAD_SECTION_IDS = ['work-permits', 'checklists', 'audits', 'worker-fitness', 'coshh', 'monthly']
 
 function sendBuffer(response, status, buffer, headers = {}) {
   response.writeHead(status, {
@@ -173,7 +177,7 @@ function storageUnavailable(response, error, action) {
       ? `Cloud document storage rejected the server's credentials while trying to ${action}. Check the storage access key, secret and bucket permissions.`
       : timedOut
         ? `Cloud document storage timed out while trying to ${action}. Try again shortly.`
-        : `Cloud document storage is unavailable right now, so SENTRAVA could not ${action}. Try again shortly or contact your administrator.`,
+        : `Cloud document storage is unavailable right now, so SANTRA could not ${action}. Try again shortly or contact your administrator.`,
   })
 }
 
@@ -181,6 +185,60 @@ function storageUnavailable(response, error, action) {
 async function readAttachmentBytes(attachment) {
   if (attachment.storageDriver === 's3' && attachment.storageKey) return storage.get(attachment.storageKey)
   return attachment.content
+}
+
+/** Readable text extracted from a stored upload, with the reason when a file has no readable text. */
+function extractionOf(buffer, fileName, mimeType) {
+  try {
+    const extracted = extractDocumentText(buffer, { fileName, mimeType })
+    return { text: typeof extracted?.text === 'string' ? extracted.text : '', format: String(extracted?.format ?? ''), note: String(extracted?.note ?? '') }
+  } catch (error) {
+    console.warn(`Could not extract text from ${fileName}: ${error?.message ?? error}`)
+    return { text: '', format: '', note: 'The text of this file could not be read here.' }
+  }
+}
+
+/**
+ * The project's uploaded Downloads documents plus the static Downloads catalogue for Biggie, each with
+ * their extracted text. Uploaded documents come first and stay distinct (`builtin` is only set on the
+ * static files). Older uploads without cached text are read once; unreadable scans keep their metadata
+ * and note.
+ */
+async function loadBiggieDocuments(store, projectId, role) {
+  if (!canViewDownloadDocs(role)) return []
+  const builtins = builtinDownloadDocuments()
+  let docs
+  try {
+    docs = store.listDownloadDocuments([projectId])
+  } catch (error) {
+    console.warn(`Could not list download documents for ${projectId}:`, error?.message ?? error)
+    docs = []
+  }
+  const out = []
+  for (const doc of docs) {
+    let extraction = null
+    try {
+      extraction = store.getDownloadDocumentExtraction(doc.id, [projectId])
+    } catch { extraction = null }
+    if (!extraction?.extracted) {
+      let fresh = null
+      try {
+        const attachment = store.getDownloadDocumentAttachment(doc.id, [projectId])
+        if (attachment) {
+          const bytes = await readAttachmentBytes(attachment)
+          fresh = extractionOf(bytes, doc.fileName, doc.mimeType)
+          try { store.saveDownloadDocumentExtraction(doc.id, fresh, [projectId]) } catch (error) {
+            console.warn(`Could not cache extracted text for download document ${doc.id}:`, error?.message ?? error)
+          }
+        }
+      } catch (error) {
+        console.warn(`Could not read download document ${doc.id} for Biggie:`, error?.message ?? error)
+      }
+      extraction = fresh ?? { text: '', format: '', note: 'The stored file could not be read from storage.' }
+    }
+    out.push({ ...doc, text: extraction.text ?? '', textFormat: extraction.format ?? '', textNote: extraction.note ?? '' })
+  }
+  return [...out, ...builtins]
 }
 
 /** Best-effort removal of cloud objects after their database rows were deleted. */
@@ -642,7 +700,7 @@ function departmentSummary(context, requestedDepartment = '') {
   }
 }
 
-function composeRecordMessage(record, intro = 'SENTRAVA notification') {
+function composeRecordMessage(record, intro = 'SANTRA notification') {
   const register = registerFor(record.type)
   const lines = [
     `*${intro}*`,
@@ -661,7 +719,7 @@ function composeRecordMessage(record, intro = 'SENTRAVA notification') {
   if (record.type === 'permit' && (record.location || record.trade)) lines.push(`Work location / trade: ${[record.trade, record.location].filter(Boolean).join(' · ')}`)
   if (record.priority && record.priority !== 'Medium') lines.push(`Priority: ${record.priority}`)
   if (record.description) lines.push('', record.description.slice(0, 600))
-  lines.push('', 'Open SENTRAVA to review the full record and audit history.')
+  lines.push('', 'Open SANTRA to review the full record and audit history.')
   return lines.join('\n')
 }
 
@@ -747,12 +805,12 @@ async function handleWhatsAppInbound(message) {
   const allProjects = store.listProjects()
   if (!identity || !ROLE_DEFINITIONS[identity.role]) {
     store.logActivity({ projectId: '', actorId: `whatsapp:${maskPhone(phone)}`, actorRole: 'unauthenticated', action: 'whatsapp_denied', entityType: 'whatsapp', entityId: message.id, detail: 'Sender is not an authorized WhatsApp user.' })
-    await replyToSender('This WhatsApp number is not authorised to use SENTRAVA. Ask your Organization Admin to register your number and role before requesting project information.')
+    await replyToSender('This WhatsApp number is not authorised to use SANTRA. Ask your Organization Admin to register your number and role before requesting project information.')
     return
   }
   const permittedProjects = getPermittedProjectIds(allProjects, identity.projects)
   if (!permittedProjects.length) {
-    await replyToSender('Your SENTRAVA account has no project access. Contact your Organization Admin.')
+    await replyToSender('Your SANTRA account has no project access. Contact your Organization Admin.')
     return
   }
   senderActorId = identity.actorId
@@ -780,7 +838,7 @@ async function handleWhatsAppInbound(message) {
     store.setWhatsAppSession(phone, { role: identity.role, projectId, focusType: '' })
     store.setWhatsAppPending(phone, null)
     await replyToSender(agent.enabled
-      ? `Fresh start, ${firstName}. I'm Biggie, your SENTRAVA site-safety agent for ${projectName}. Ask me anything about permits, observations, incidents or your team, or tell me what happened on site and I'll log it for you.`
+      ? `Fresh start, ${firstName}. I'm Biggie, your SANTRA site-safety agent for ${projectName}. Ask me anything about permits, observations, incidents or your team, or tell me what happened on site and I'll log it for you.`
       : `Conversation cleared. Ask about a register (for example "Show observation register") or send "create <register>: <title> | field=value".`, { projectId })
     return
   }
@@ -822,14 +880,14 @@ async function handleWhatsAppInbound(message) {
   if (switchMatch) {
     const wanted = permittedProjects.find((id) => id.toLowerCase() === switchMatch[1].toLowerCase()) ?? switchMatch[1].toUpperCase()
     if (!permittedProjects.includes(wanted)) {
-      await respond(`Project ${wanted} is not assigned to your SENTRAVA account. Your permitted projects: ${permittedProjects.join(', ')}.`, { projectId })
+      await respond(`Project ${wanted} is not assigned to your SANTRA account. Your permitted projects: ${permittedProjects.join(', ')}.`, { projectId })
       return
     }
     projectId = wanted
     project = store.getProject(projectId, permittedProjects)
     store.setWhatsAppSession(phone, { role: identity.role, projectId, focusType: '' })
     store.logActivity({ projectId, actorId: identity.actorId, actorRole: identity.role, action: 'whatsapp_project_switch', entityType: 'whatsapp', entityId: message.id, detail: `Switched WhatsApp context to ${wanted}` })
-    await respond(`SENTRAVA context switched to ${project?.name ?? projectId} (${projectId}). ${agent.enabled ? 'What would you like to check or log?' : 'Ask about your registers or send "create <register>: <title> | field=value".'}`, { projectId })
+    await respond(`SANTRA context switched to ${project?.name ?? projectId} (${projectId}). ${agent.enabled ? 'What would you like to check or log?' : 'Ask about your registers or send "create <register>: <title> | field=value".'}`, { projectId })
     return
   }
 
@@ -865,7 +923,7 @@ async function handleWhatsAppInbound(message) {
       const record = store.createRecord(body, { projectId })
       store.logActivity({ projectId, actorId: identity.actorId, actorRole: identity.role, action: 'whatsapp_record_created', entityType: record.type, entityId: record.id, detail: `${record.code} · ${record.name} (via WhatsApp)` })
       store.setWhatsAppSession(phone, { role: identity.role, projectId, focusType: record.type })
-      await respond(`${register.label} created successfully.\n\n• Reference: ${record.code}\n• Title: ${record.name}\n• Status: ${record.status}\n• ${register.dateLabel}: ${record.date}\n• ${register.ownerLabel}: ${record.owner}\n\nSaved in ${projectName} by ${identity.name}. Open SENTRAVA to attach evidence and run the workflow.`, { projectId, recordId: record.id })
+      await respond(`${register.label} created successfully.\n\n• Reference: ${record.code}\n• Title: ${record.name}\n• Status: ${record.status}\n• ${register.dateLabel}: ${record.date}\n• ${register.ownerLabel}: ${record.owner}\n\nSaved in ${projectName} by ${identity.name}. Open SANTRA to attach evidence and run the workflow.`, { projectId, recordId: record.id })
     } catch (error) {
       await respond(`The ${register.label} could not be created: ${error.message}`, { projectId })
     }
@@ -877,7 +935,7 @@ async function handleWhatsAppInbound(message) {
     const keepTyping = setInterval(() => { void sendWhatsAppTyping(message.id) }, 20_000)
     let outcome = null
     try {
-      outcome = await runWhatsAppAgent({ store, identity, text, projectId, permittedProjects, allowedTypes, scopedDashboard, history, pending, config: agent })
+      outcome = await runWhatsAppAgent({ store, identity, text, projectId, permittedProjects, allowedTypes, scopedDashboard, history, pending, config: agent, loadDocuments: (targetProjectId) => loadBiggieDocuments(store, targetProjectId, identity.role) })
     } catch (error) {
       console.error('[whatsapp-agent] turn failed:', error)
       outcome = null
@@ -913,16 +971,17 @@ async function handleWhatsAppInbound(message) {
     focusType = previous.focusType
   }
   const records = store.listRecords({ projectIds: [projectId], limit: 500 }).records.filter((record) => contextCanView(allowedTypes, record.type))
+  const documents = await loadBiggieDocuments(store, projectId, identity.role)
   const dashboard = scopedDashboard(store.getDashboard([projectId]), records, base)
   // The same role rules as the web chat: what this person may see and raise, and their role in each workflow.
   const result = generateAiReply({
-    message: text, language: 'auto', dashboard, records, projectName, focusType, role: identity.role,
+    message: text, language: 'auto', dashboard, records, documents, projectName, focusType, role: identity.role,
     roleLabel: roleDefinition(identity.role).label, personName: identity.name ?? '', ownerName: identity.name || roleDefinition(identity.role).label,
     canView: (type) => contextCanView(allowedTypes, type), canCreate: (type) => canCreateRecord(identity.role, type),
   })
   const nextFocus = result.meta?.focusType || focusType || ''
   store.setWhatsAppSession(phone, { role: identity.role, projectId, focusType: nextFocus })
-  const prefix = `SENTRAVA · ${projectName} · ${identity.name}\n\n`
+  const prefix = `SANTRA · ${projectName} · ${identity.name}\n\n`
   // Without the agent there is no YES step on WhatsApp, so a draft is not offered here: the sender gets the one-line
   // command that saves the record instead (handled above, with the same checks as the web form).
   const draftType = result.meta?.proposal?.payload?.type ?? (result.meta?.context?.intent === 'draft' ? result.meta.context.draft?.type : null)
@@ -1387,7 +1446,7 @@ const server = createServer(async (request, response) => {
         record = store.getRecord(recordId, context.projectIds)
         if (!record) { send(response, 404, { error: 'Record not found in the selected project scope.' }); return }
         if (!recordVisible(context, record)) { send(response, 403, { error: 'Your role is not permitted to share this record.' }); return }
-        const intro = typeof body.intro === 'string' && body.intro.trim() ? body.intro.trim().slice(0, 80) : 'SENTRAVA notification'
+        const intro = typeof body.intro === 'string' && body.intro.trim() ? body.intro.trim().slice(0, 80) : 'SANTRA notification'
         text = composeRecordMessage(record, intro)
       }
       if (!text) { send(response, 400, { error: 'Provide a message or select a record to share.' }); return }
@@ -1883,6 +1942,106 @@ const server = createServer(async (request, response) => {
       return
     }
 
+    // Downloads library uploads: extra documents stored for each Downloads section (permits, checklists, ...).
+    if (request.method === 'GET' && pathname === '/api/download-documents') {
+      if (!canViewDownloadDocs(context.role)) { send(response, 403, { error: 'Your role cannot view uploaded download documents.' }); return }
+      const sectionId = (url.searchParams.get('sectionId') ?? '').trim()
+      if (sectionId && !DOWNLOAD_SECTION_IDS.includes(sectionId)) {
+        send(response, 400, { error: `sectionId must be one of: ${DOWNLOAD_SECTION_IDS.join(', ')}.` })
+        return
+      }
+      send(response, 200, {
+        documents: store.listDownloadDocuments(context.projectIds, { sectionId: sectionId || undefined }),
+        canUpload: canUploadDownloadDocs(context.role),
+        canDelete: canDeleteDownloadDocs(context.role),
+      })
+      return
+    }
+    if (request.method === 'POST' && pathname === '/api/download-documents') {
+      if (!canUploadDownloadDocs(context.role)) { send(response, 403, { error: 'Only administrators and the safety team can upload documents to Downloads.' }); return }
+      if (!requireSpecificProject('Select a specific project before uploading a document.')) return
+      const body = await readJson(request, { maxBytes: UPLOAD_JSON_MAX_BYTES })
+      const sectionId = textValue(body.sectionId, 40)
+      if (!DOWNLOAD_SECTION_IDS.includes(sectionId)) {
+        send(response, 400, { error: `sectionId must be one of: ${DOWNLOAD_SECTION_IDS.join(', ')}.` })
+        return
+      }
+      if (body.title !== undefined && (typeof body.title !== 'string' || body.title.trim().length > 160)) {
+        send(response, 400, { error: 'Document title must be 160 characters or fewer.' }); return
+      }
+      if (body.description !== undefined && (typeof body.description !== 'string' || body.description.trim().length > 1000)) {
+        send(response, 400, { error: 'Description must be 1000 characters or fewer.' }); return
+      }
+      const upload = parseUploadPayload(body)
+      const title = typeof body.title === 'string' && body.title.trim()
+        ? body.title.trim()
+        : upload.fileName.replace(/\.[^.]+$/, '').replace(/_+/g, ' ').trim().slice(0, 160) || upload.fileName
+      const extraction = extractionOf(upload.data, upload.fileName, upload.mimeType)
+      const attachmentId = randomUUID()
+      let attachmentStorage
+      try {
+        attachmentStorage = await storeUploadInCloud({ projectId: context.projectId, entityType: 'download_document', attachmentId, fileName: upload.fileName, mimeType: upload.mimeType, data: upload.data })
+      } catch (error) {
+        storageUnavailable(response, error, 'store the uploaded document in cloud storage')
+        return
+      }
+      let document
+      try {
+        document = store.createDownloadDocument({
+          projectId: context.projectId, sectionId, title,
+          description: typeof body.description === 'string' ? body.description.trim() : '',
+          extraction,
+        }, { ...upload, id: attachmentId, ...attachmentStorage }, { ...context, actorRole: context.role })
+      } catch (error) {
+        await removeCloudObjects([{ id: attachmentId, ...attachmentStorage }], 'download document')
+        throw error
+      }
+      store.logActivity({ projectId: document.projectId, actorId: context.actorId, actorRole: context.role, action: 'download_document_uploaded', entityType: 'download_document', entityId: document.id, detail: `${document.fileName} uploaded to ${sectionId} downloads` })
+      send(response, 201, { document })
+      return
+    }
+    const downloadDocumentFileMatch = pathname.match(/^\/api\/download-documents\/([^/]+)\/download$/)
+    if (downloadDocumentFileMatch && request.method === 'GET') {
+      if (!canViewDownloadDocs(context.role)) { send(response, 403, { error: 'Your role cannot download uploaded download documents.' }); return }
+      const id = decodeId(downloadDocumentFileMatch[1])
+      const attachment = store.getDownloadDocumentAttachment(id, context.projectIds)
+      if (!attachment) { send(response, 404, { error: 'Uploaded document not found in the selected project scope.' }); return }
+      let bytes
+      try {
+        bytes = await readAttachmentBytes(attachment)
+      } catch (error) {
+        if (error instanceof ObjectStorageError && error.status === 404) {
+          console.error(`Download document ${id} is missing from cloud storage:`, error.message)
+          send(response, 502, { error: 'The stored file could not be found in cloud storage. Contact your administrator.' })
+          return
+        }
+        storageUnavailable(response, error, 'retrieve the file from cloud storage')
+        return
+      }
+      const wantsInline = url.searchParams.get('disposition') === 'inline' && INLINE_PREVIEW_MIME.has(attachment.mimeType)
+      sendBuffer(response, 200, bytes, {
+        'content-type': attachment.mimeType,
+        'content-length': String(bytes.length),
+        'content-disposition': `${wantsInline ? 'inline' : 'attachment'}; ${cleanUploadHeaders(attachment.fileName)}`,
+        'x-content-type-options': 'nosniff',
+      })
+      return
+    }
+    const downloadDocumentMatch = pathname.match(/^\/api\/download-documents\/([^/]+)$/)
+    if (downloadDocumentMatch && request.method === 'DELETE') {
+      if (!canDeleteDownloadDocs(context.role)) { send(response, 403, { error: 'Only administrators and the safety manager can delete uploaded download documents.' }); return }
+      if (!requireSpecificProject('Select a specific project before deleting an uploaded document.')) return
+      const id = decodeId(downloadDocumentMatch[1])
+      const existing = store.getDownloadDocument(id, context.projectIds)
+      if (!existing) { send(response, 404, { error: 'Uploaded document not found in the selected project scope.' }); return }
+      const cloudObjects = store.listAttachmentStorage('download_document', id)
+      store.deleteDownloadDocument(id, context.projectIds)
+      await removeCloudObjects(cloudObjects, 'download document')
+      store.logActivity({ projectId: existing.projectId, actorId: context.actorId, actorRole: context.role, action: 'download_document_deleted', entityType: 'download_document', entityId: id, detail: `${existing.fileName} removed from ${existing.sectionId} downloads` })
+      send(response, 200, { ok: true })
+      return
+    }
+
     // Induction documents: uploads by contractors / workforce team, screening by HR / safety.
     if (request.method === 'GET' && pathname === '/api/induction-documents') {
       if (!canViewInductionDocs(context.role)) { send(response, 403, { error: 'Your role cannot view induction documents.' }); return }
@@ -2096,9 +2255,10 @@ const server = createServer(async (request, response) => {
       const userMessage = store.addMessage(conversation.id, 'user', message)
       const history = (store.getConversation(conversation.id)?.messages ?? []).filter((item) => item.id !== userMessage.id)
       const scope = biggieScope(conversation.projectId)
+      const documents = await loadBiggieDocuments(store, conversation.projectId, context.role)
       const now = new Date()
       // The built-in engine always answers first, from the records this role may see; nothing leaves the server.
-      let result = generateAiReply({ ...scope, message, language: body.language ?? 'auto', focusType, page: biggiePage(body.page), history, now, role: context.role })
+      let result = generateAiReply({ ...scope, documents, message, language: body.language ?? 'auto', focusType, page: biggiePage(body.page), history, now, role: context.role })
       // Safety net: a draft is only offered to a role that may raise that record.
       const checkProposal = () => {
         const proposalType = result.meta?.proposal?.kind === 'create_record' ? result.meta.proposal.payload?.type : null
@@ -2112,7 +2272,7 @@ const server = createServer(async (request, response) => {
       // from the built-in answer, never handles drafts or questions back, and any failure, or a reply naming a record or
       // figure that no tool gave it, keeps the built-in answer.
       if (modelMayAnswer(result) && chatModelConfig().enabled) {
-        const enhanced = await answerWithModel({ ...scope, message, history, now, rules: result })
+        const enhanced = await answerWithModel({ ...scope, documents, message, history, now, rules: result })
         if (enhanced) {
           result = enhanced
           checkProposal()
@@ -2229,7 +2389,7 @@ const server = createServer(async (request, response) => {
     // Settings
     if (pathname === '/api/settings') {
       const defaults = {
-        orgName: 'SENTRAVA Infra Projects', orgShort: 'SI', orgTagline: 'Your site, your team, your intelligence.',
+        orgName: 'SANTRA Infra Projects', orgShort: 'SI', orgTagline: 'Your site, your team, your intelligence.',
         region: 'India', timezone: 'Asia/Kolkata', language: 'en', dateFormat: 'DD MMM YYYY',
         currency: 'INR', retentionYears: 7, mfaRequired: true, ssoEnabled: false, ssoProvider: '', sessionTimeout: 30,
         aiLanguage: 'auto', weeklyDigest: true, criticalAlerts: true,
@@ -2250,13 +2410,13 @@ const server = createServer(async (request, response) => {
     send(response, 404, { error: 'API route not found.' })
   } catch (error) {
     const status = Number.isInteger(error.status) ? error.status : 500
-    if (status === 500) console.error('SENTRAVA API request failed:', error)
+    if (status === 500) console.error('SANTRA API request failed:', error)
     send(response, status, { error: status === 500 ? 'The API could not complete the request.' : error.message, ...(error.extra ?? {}) })
   }
 })
 
 server.listen(port, host, () => {
-  console.log(`SENTRAVA API listening on http://${host}:${port}`)
+  console.log(`SANTRA API listening on http://${host}:${port}`)
   if (staticApp) console.log('Web app: serving the built app from dist/')
   console.log(`SQLite database: ${databasePath}`)
   console.log(storage.cloud
@@ -2271,7 +2431,7 @@ const syncer = cloudSync.enabled
   ? startCloudSync({ store, storage, backupDir, intervalMs: cloudSync.intervalMs, keep: cloudSync.keep, uploadNow: restored?.reason === 'none' })
   : null
 server.on('error', (error) => {
-  console.error(`SENTRAVA API could not start on port ${port}: ${error.message}`)
+  console.error(`SANTRA API could not start on port ${port}: ${error.message}`)
   process.exit(1)
 })
 // Permits whose end time has passed move to Expired (checked at start-up and every minute).
