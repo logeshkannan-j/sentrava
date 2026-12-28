@@ -173,7 +173,10 @@ export function GateDashboardPage() {
   const shown: GateTab = tabbed ? tab : inUse[0] ?? 'occupancy'
   const refusedShown = shown === 'register' && refusedOnly && refused.length > 0
   const shownEvents = refusedShown ? refused : events
-  const showGates = data.gateLocations.length > 1
+  const gateList = data.securityGates.length > 0
+    ? data.securityGates.map((entry) => ({ id: entry.id, name: entry.name, type: [entry.area, `radius ${entry.radiusM} m`].filter(Boolean).join(' · '), status: entry.active ? 'Open' : 'Closed' }))
+    : data.gateLocations
+  const showGates = gateList.length > 1
 
   const showTab = (next: GateTab, onlyRefused = false) => {
     setTab(next)
@@ -362,7 +365,7 @@ export function GateDashboardPage() {
         {showGates && (
           <Panel title="Site gates" flush>
             <ul className="divide-y divide-line-soft">
-              {data.gateLocations.map((location) => (
+              {gateList.map((location) => (
                 <li key={location.id} className="flex items-center gap-3 px-4 py-3 sm:px-5">
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-ui font-semibold text-ink">{location.name}</div>

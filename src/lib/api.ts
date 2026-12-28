@@ -1,10 +1,10 @@
 import type {
   AiMessage, AiStatus, ApiContext, AuditEvent, AuthMeResponse, Conversation, ConversationSummary, CreateRecordInput, CreateUserInput, DashboardData,
   DatabaseBackupInfo, DatabaseBackupList, DemoAccount, DepartmentCatalogEntry, DepartmentSummaryResponse, DownloadDocument, DownloadDocumentsResponse,
-  DownloadUploadInput, GateData, GateEvent, GateScan, IdCardControlListResponse, IdCardControlRow,
+  DownloadUploadInput, GateAttendance, GateData, GateGpsReading, GateEvent, GateScan, IdCardControlListResponse, IdCardControlRow,
   InductionDocument, InductionDocumentsResponse, InductionReviewStatus, InductionUploadInput, LegalDocument, LegalDocumentsResponse, LegalDocumentInput,
   LoginResponse, MonthlyReportsResponse, NotificationRow, OrgSettings, OverviewData, ProjectSummary, RecordListResponse, RecordRow, RecordUpdateInput, RoleCatalogEntry,
-  SecurityTeamInput, SecurityTeamListResponse, SecurityTeamMember, StaffInput, StaffListResponse, StaffMember, StaffMovement, SystemInfo,
+  SecurityGate, SecurityGateInput, SecurityShiftConfig, SecurityTeamInput, SecurityTeamListResponse, SecurityTeamMember, ShiftAssignment, ShiftAssignmentInput, StaffInput, StaffListResponse, StaffMember, StaffMovement, SystemInfo,
   TransitionInput, UpdateUserInput, UploadFileInput, UserAccount, WhatsAppHealth, WhatsAppSendResponse, WhatsAppStatus, WorkflowEvent,
 } from './types'
 import type {
@@ -249,11 +249,39 @@ export const getWorkflowHistory = (id: string, signal?: AbortSignal) =>
 export const getRecordWorkflow = (id: string, signal?: AbortSignal) =>
   request<{ workflow: RecordWorkflow }>(`/records/${encodeURIComponent(id)}/workflow`, { signal })
 
-export const gateScan = (body: { code: string; logDenied?: boolean; gate?: string; direction?: string }) =>
+export const gateScan = (body: { code: string; logDenied?: boolean; gate?: string; gateId?: string; gps?: GateGpsReading; direction?: string }) =>
   request<GateScan>('/gate/scan', { method: 'POST', body: JSON.stringify(body) })
 
-export const gateAction = (body: { code: string; direction?: 'IN' | 'OUT'; gate: string; method: string; logDenied?: boolean }) =>
-  request<{ ok: true; event: GateEvent; scan: GateScan }>('/gate/action', { method: 'POST', body: JSON.stringify(body) })
+export const gateAction = (body: { code: string; direction?: 'IN' | 'OUT'; gate: string; gateId?: string; gps?: GateGpsReading; method: string; logDenied?: boolean; reason?: string; clientEventId?: string }) =>
+  request<{ ok: true; duplicate?: boolean; event: GateEvent; scan: GateScan }>('/gate/action', { method: 'POST', body: JSON.stringify(body) })
+
+export const getGateAttendance = (date: string, shift: 'Day' | 'Night', signal?: AbortSignal) =>
+  request<GateAttendance>(`/gate/attendance?date=${encodeURIComponent(date)}&shift=${shift}`, { signal })
+
+export const getShiftConfig = (signal?: AbortSignal) =>
+  request<{ config: SecurityShiftConfig; canManage: boolean }>('/security-gate/shift-config', { signal })
+
+export const updateShiftConfig = (config: SecurityShiftConfig) =>
+  request<{ config: SecurityShiftConfig }>('/security-gate/shift-config', { method: 'PUT', body: JSON.stringify({ config }) })
+
+export const getShiftAssignments = (signal?: AbortSignal) =>
+  request<{ assignments: ShiftAssignment[]; canManage: boolean }>('/shift-assignments', { signal })
+
+export const createShiftAssignment = (input: ShiftAssignmentInput) =>
+  request<{ assignment: ShiftAssignment }>('/shift-assignments', { method: 'POST', body: JSON.stringify(input) })
+
+export const deleteShiftAssignment = (id: string) =>
+  request<{ ok: true }>(`/shift-assignments/${encodeURIComponent(id)}`, { method: 'DELETE' })
+
+/** Administrator-set security gates (GPS point + allowed radius) for the selected project. */
+export const getSecurityGates = (signal?: AbortSignal) =>
+  request<{ gates: SecurityGate[]; canManage: boolean }>('/security-gates?includeInactive=1', { signal })
+
+export const createSecurityGate = (input: SecurityGateInput) =>
+  request<{ gate: SecurityGate }>('/security-gates', { method: 'POST', body: JSON.stringify(input) })
+
+export const updateSecurityGate = (id: string, input: SecurityGateInput) =>
+  request<{ gate: SecurityGate }>(`/security-gates/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(input) })
 
 export const getConversations = (signal?: AbortSignal) => request<{ conversations: ConversationSummary[] }>('/ai/conversations', { signal })
 export const getAiStatus = (signal?: AbortSignal) => request<AiStatus>('/ai/status', { signal })

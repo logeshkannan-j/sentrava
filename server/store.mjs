@@ -12,7 +12,8 @@ import { applyWorkspaceToDatabase, readWorkspaceInfo } from './workspace.mjs'
 import { createAccountStore } from './account-store.mjs'
 import { createIdCardStore } from './id-cards.mjs'
 import { createPermitStore } from './permit-document.mjs'
-import { DEFAULT_TIME_ZONE, setSiteTimeZone, siteDay, siteDayPlus } from './site-time.mjs'
+import { validateGpsReading } from './geo.mjs'
+import { DEFAULT_TIME_ZONE, addDaysToDay, setSiteTimeZone, siteDay, siteDayAndMinutes, siteDayPlus, zonedInstant } from './site-time.mjs'
 
 const inClause = (items) => items.map(() => '?').join(', ')
 const parseJson = (value, fallback) => {
@@ -39,6 +40,13 @@ const toRecord = (row) => ({
   createdAt: row.created_at,
   updatedAt: row.updated_at ?? row.created_at,
 })
+
+const toSecurityGate = (row) => row ? ({
+  id: row.id, projectId: row.project_id, name: row.name, area: row.area ?? '',
+  lat: row.lat, lng: row.lng, radiusM: row.radius_m,
+  active: Boolean(row.active), createdByName: row.created_by_name ?? '',
+  createdAt: row.created_at, updatedAt: row.updated_at,
+}) : null
 
 const toMonthlyReport = (row) => ({
   projectId: row.project_id, month: row.month, title: row.title ?? '', source: row.source ?? '',
@@ -94,6 +102,22 @@ export function createStore(path = ':memory:', { seed = false, workspace = null,
       id TEXT PRIMARY KEY, project_id TEXT NOT NULL, code TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL,
       direction TEXT NOT NULL, gate TEXT NOT NULL, method TEXT NOT NULL, result TEXT NOT NULL, detail TEXT NOT NULL, created_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS security_gates (
+      id TEXT PRIMARY KEY, project_id TEXT NOT NULL, name TEXT NOT NULL, area TEXT NOT NULL DEFAULT '',
+      lat REAL NOT NULL, lng REAL NOT NULL, radius_m INTEGER NOT NULL DEFAULT 200,
+      active INTEGER NOT NULL DEFAULT 1, created_by TEXT NOT NULL DEFAULT '', created_by_name TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_security_gates_project ON security_gates(project_id, name);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_security_gates_project_name ON security_gates(project_id, lower(name));
+    CREATE TABLE IF NOT EXISTS worker_shift_assignments (
+      id TEXT PRIMARY KEY, project_id TEXT NOT NULL, worker_id TEXT NOT NULL, shift TEXT NOT NULL,
+      effective_from TEXT NOT NULL, effective_to TEXT NOT NULL DEFAULT '',
+      created_by TEXT NOT NULL DEFAULT '', created_by_name TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+      FOREIGN KEY (worker_id) REFERENCES records(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_worker_shift_assignments_worker ON worker_shift_assignments(project_id, worker_id, effective_from);
     CREATE TABLE IF NOT EXISTS conversations (
       id TEXT PRIMARY KEY, project_id TEXT NOT NULL, title TEXT NOT NULL, language TEXT NOT NULL DEFAULT 'en', actor_id TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL
     );
@@ -222,6 +246,15 @@ export function createStore(path = ':memory:', { seed = false, workspace = null,
   ensureColumns('download_documents', [
     ['extracted_text', 'TEXT'], ['extracted_format', "TEXT NOT NULL DEFAULT ''"], ['extracted_note', "TEXT NOT NULL DEFAULT ''"],
   ])
+  // Security Gate location checks: which gate was used and where the scanning device said it was.
+  ensureColumns('gate_events', [
+    ['gate_id', "TEXT NOT NULL DEFAULT ''"], ['gps_lat', 'REAL'], ['gps_lng', 'REAL'],
+    ['gps_accuracy_m', 'REAL'], ['gps_distance_m', 'REAL'],
+    ['shift', "TEXT NOT NULL DEFAULT ''"], ['attendance_date', "TEXT NOT NULL DEFAULT ''"],
+    ['manual_reason', "TEXT NOT NULL DEFAULT ''"], ['client_event_id', "TEXT NOT NULL DEFAULT ''"],
+  ])
+  // One event per client-generated id, so an offline queue can safely retry a send (Phase 3b uses this).
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_gate_events_client_event ON gate_events(client_event_id) WHERE client_event_id <> ''")
   // Sign-in by email, password reset codes, site access codes and the first-time guide (server/account-store.mjs).
   const accounts = createAccountStore(db, { getUser: (id) => getUser(id), createUser: (input) => createUser(input), updateUser: (id, patch) => updateUser(id, patch) })
   db.exec('PRAGMA foreign_keys = ON;')
@@ -576,10 +609,12 @@ export function createStore(path = ':memory:', { seed = false, workspace = null,
   function canPerformWorkflowAction(id, action, actorId) {
     const stepType = db.prepare('SELECT record_type FROM records WHERE id = ?').get(id)?.record_type
     if (stepType && independenceConflict(stepType, action, actorId, (name) => lastStepActor(id, name))) return false
-    const sourceAction = { verify_worker: 'submit_for_verification', approve_permit: 'submit_for_approval', close_incident: 'start_incident_review' }[action]
+    const sourceAction = { verify_worker: 'submit_for_verification', reject_worker: 'submit_for_verification', approve_permit: 'submit_for_approval', close_incident: 'start_incident_review' }[action]
     if (!sourceAction) return true
     const sourceEvent = db.prepare('SELECT actor_id FROM workflow_events WHERE record_id = ? AND action = ? ORDER BY rowid DESC LIMIT 1').get(id, sourceAction)
-    return Boolean(sourceEvent && sourceEvent.actor_id !== actorId)
+    // A worker brought in already waiting for a check (imported or seeded) has no sender to differ from.
+    if (!sourceEvent) return sourceAction === 'submit_for_verification'
+    return sourceEvent.actor_id !== actorId
   }
 
   function transitionRecord(id, input, context) {
@@ -591,11 +626,11 @@ export function createStore(path = ':memory:', { seed = false, workspace = null,
     if (step.error) return step
     const validation = validateTransition(record, step.input, context.role)
     if (validation.error) return validation
-    const approvalSourceAction = { verify_worker: 'submit_for_verification', approve_permit: 'submit_for_approval', close_incident: 'start_incident_review' }[input.action]
+    const approvalSourceAction = { verify_worker: 'submit_for_verification', reject_worker: 'submit_for_verification', approve_permit: 'submit_for_approval', close_incident: 'start_incident_review' }[input.action]
     if (approvalSourceAction) {
       const sourceEvent = db.prepare('SELECT actor_id FROM workflow_events WHERE record_id = ? AND action = ? ORDER BY rowid DESC LIMIT 1').get(id, approvalSourceAction)
-      if (!sourceEvent) return { error: 'The required submitted or review history is missing for this approval.', status: 409 }
-      if (sourceEvent.actor_id === context.actorId) return { error: 'A different authorized reviewer must approve this workflow step.', status: 403 }
+      if (!sourceEvent && approvalSourceAction !== 'submit_for_verification') return { error: 'The required submitted or review history is missing for this approval.', status: 409 }
+      if (sourceEvent?.actor_id === context.actorId) return { error: input.action === 'verify_worker' || input.action === 'reject_worker' ? 'You sent this worker for verification, so another person must check it.' : 'A different authorized reviewer must approve this workflow step.', status: 403 }
     }
     if (input.action === 'verify_access' || input.action === 'admit_worker') {
       const activeWorker = db.prepare("SELECT 1 FROM records WHERE project_id = ? AND record_type = 'worker' AND reference = ? AND status IN ('Active', 'Inside', 'Outside', 'Suspended')").get(existing.project_id, input.evidence.workerCode.trim())
@@ -706,6 +741,308 @@ export function createStore(path = ':memory:', { seed = false, workspace = null,
     }
   }
 
+  // ---------- Security gates (named GPS points with an allowed radius, per project) ----------
+
+  const gateInputError = (message) => Object.assign(new Error(message), { status: 400 })
+  const cleanGateText = (value, max) => (typeof value === 'string' ? value.trim().slice(0, max) : '')
+  const gateCoordinate = (value, min, max, label) => {
+    const number = Number(value)
+    if (value === '' || value === null || value === undefined || !Number.isFinite(number) || number < min || number > max) {
+      throw gateInputError(`${label} must be a number between ${min} and ${max}.`)
+    }
+    return number
+  }
+  const gateRadius = (value, fallback) => {
+    if (value === undefined) return fallback
+    const radius = Number(value)
+    if (!Number.isInteger(radius) || radius < 10 || radius > 700) throw gateInputError('Radius must be a whole number between 10 and 700 metres.')
+    return radius
+  }
+
+  function listSecurityGates(projectIds = ALL_PROJECT_IDS, { includeInactive = false } = {}) {
+    const ids = scopeOf(projectIds)
+    if (!ids.length) return []
+    const rows = db.prepare(`SELECT * FROM security_gates WHERE project_id IN (${inClause(ids)})${includeInactive ? '' : ' AND active = 1'} ORDER BY name ASC`).all(...ids)
+    return rows.map(toSecurityGate)
+  }
+
+  function getSecurityGate(id, projectIds = ALL_PROJECT_IDS) {
+    const ids = scopeOf(projectIds)
+    if (!ids.length || !id) return null
+    return toSecurityGate(db.prepare(`SELECT * FROM security_gates WHERE id = ? AND project_id IN (${inClause(ids)})`).get(String(id), ...ids))
+  }
+
+  function createSecurityGate(input = {}, { projectId = defaultProjectId(), actorId = '', actorName = '' } = {}) {
+    const name = cleanGateText(input.name, 80)
+    if (name.length < 2) throw gateInputError('Enter the gate name (at least 2 characters).')
+    const area = cleanGateText(input.area, 120)
+    const lat = gateCoordinate(input.lat, -90, 90, 'Latitude')
+    const lng = gateCoordinate(input.lng, -180, 180, 'Longitude')
+    const radiusM = gateRadius(input.radiusM ?? input.radius, 200)
+    const duplicate = db.prepare('SELECT id FROM security_gates WHERE project_id = ? AND lower(name) = lower(?)').get(projectId, name)
+    if (duplicate) throw Object.assign(new Error(`A gate named "${name}" already exists in this project.`), { status: 409 })
+    const now = nowIso()
+    const id = randomUUID()
+    db.prepare(`INSERT INTO security_gates (id, project_id, name, area, lat, lng, radius_m, active, created_by, created_by_name, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      id, projectId, name, area, lat, lng, radiusM, input.active === false ? 0 : 1, actorId, actorName, now, now,
+    )
+    return getSecurityGate(id, [projectId])
+  }
+
+  function updateSecurityGate(id, patch = {}, projectIds = ALL_PROJECT_IDS) {
+    const existing = getSecurityGate(id, projectIds)
+    if (!existing) return null
+    const name = patch.name === undefined ? existing.name : cleanGateText(patch.name, 80)
+    if (name.length < 2) throw gateInputError('Enter the gate name (at least 2 characters).')
+    const duplicate = db.prepare('SELECT id FROM security_gates WHERE project_id = ? AND lower(name) = lower(?) AND id != ?').get(existing.projectId, name, existing.id)
+    if (duplicate) throw Object.assign(new Error(`A gate named "${name}" already exists in this project.`), { status: 409 })
+    const next = {
+      name,
+      area: patch.area === undefined ? existing.area : cleanGateText(patch.area, 120),
+      lat: patch.lat === undefined ? existing.lat : gateCoordinate(patch.lat, -90, 90, 'Latitude'),
+      lng: patch.lng === undefined ? existing.lng : gateCoordinate(patch.lng, -180, 180, 'Longitude'),
+      radiusM: gateRadius(patch.radiusM ?? patch.radius, existing.radiusM),
+      active: patch.active === undefined ? existing.active : Boolean(patch.active),
+    }
+    db.prepare('UPDATE security_gates SET name = ?, area = ?, lat = ?, lng = ?, radius_m = ?, active = ?, updated_at = ? WHERE id = ?')
+      .run(next.name, next.area, next.lat, next.lng, next.radiusM, next.active ? 1 : 0, nowIso(), existing.id)
+    return getSecurityGate(existing.id, [existing.projectId])
+  }
+
+  /**
+   * The gate a scan/action belongs to and whether the submitted GPS reading may be at it.
+   * A gate id wins; a gate name (older clients) is matched against this project's gates.
+   * Gates without a GPS point in the database are not enforced (`geo.enforced:false`).
+   */
+  function evaluateGateGeo(input = {}, projectIds = ALL_PROJECT_IDS) {
+    const ids = scopeOf(projectIds)
+    let gate = null
+    const gateId = typeof input?.gateId === 'string' ? input.gateId.trim() : ''
+    if (gateId) {
+      gate = getSecurityGate(gateId, ids)
+    } else if (typeof input?.gate === 'string' && input.gate.trim()) {
+      gate = listSecurityGates(ids).find((entry) => entry.name.toLowerCase() === input.gate.trim().toLowerCase()) ?? null
+    }
+    const gateName = gate?.name || (typeof input?.gate === 'string' && input.gate.trim() ? input.gate.trim() : 'North Gate')
+    if (gate && !gate.active) {
+      const geo = validateGpsReading(input?.gps, gate)
+      return { gate, gateName, geo: { ...geo, enforced: true, ok: false, withinZone: false, code: 'GATE_INACTIVE', message: 'This gate is not active. Choose another gate.' } }
+    }
+    return { gate, gateName, geo: validateGpsReading(input?.gps, gate) }
+  }
+
+  // ---------- Attendance: shift windows, weekly roster and per-shift attendance ----------
+
+  const DEFAULT_SHIFT_CONFIG = { day: { start: '08:00', end: '20:00' }, night: { start: '20:00', end: '08:00' } }
+  const SHIFT_TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/
+  const SHIFT_DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/
+  const isValidShiftDay = (value) => typeof value === 'string' && SHIFT_DAY_PATTERN.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00.000Z`)) && new Date(`${value}T00:00:00.000Z`).toISOString().slice(0, 10) === value
+  const shiftWindowError = (message) => Object.assign(new Error(message), { status: 400 })
+
+  function normalizeShiftConfig(raw) {
+    const pick = (section, field) => {
+      const value = raw?.[section]?.[field]
+      return typeof value === 'string' && SHIFT_TIME_PATTERN.test(value) ? value : DEFAULT_SHIFT_CONFIG[section][field]
+    }
+    return {
+      day: { start: pick('day', 'start'), end: pick('day', 'end') },
+      night: { start: pick('night', 'start'), end: pick('night', 'end') },
+    }
+  }
+
+  function getShiftConfig(projectId) {
+    const raw = projectId ? getSettings()[`securityShifts:${projectId}`] : null
+    return normalizeShiftConfig(raw && typeof raw === 'object' ? raw : null)
+  }
+
+  function setShiftConfig(projectId, raw = {}) {
+    const readTime = (section, field, label) => {
+      const value = raw?.[section]?.[field]
+      if (typeof value !== 'string' || !SHIFT_TIME_PATTERN.test(value)) throw shiftWindowError(`${label} must be a time such as 08:00.`)
+      return value
+    }
+    const config = {
+      day: { start: readTime('day', 'start', 'Day shift start'), end: readTime('day', 'end', 'Day shift end') },
+      night: { start: readTime('night', 'start', 'Night shift start'), end: readTime('night', 'end', 'Night shift end') },
+    }
+    if (config.day.start === config.day.end) throw shiftWindowError('Day shift start and end cannot be the same time.')
+    if (config.night.start === config.night.end) throw shiftWindowError('Night shift start and end cannot be the same time.')
+    setSetting(`securityShifts:${projectId}`, config)
+    return config
+  }
+
+  function shiftWindowCandidate(shift, anchorDay, startTime, endTime) {
+    const endDay = endTime > startTime ? anchorDay : addDaysToDay(anchorDay, 1)
+    return {
+      shift, attendanceDate: anchorDay,
+      startAt: zonedInstant(anchorDay, startTime)?.toISOString() ?? null,
+      endAt: zonedInstant(endDay, endTime)?.toISOString() ?? null,
+    }
+  }
+
+  /** The Day/Night window a moment belongs to; a night moment after midnight belongs to the day the shift started. */
+  function resolveShiftWindow(at = new Date(), config = DEFAULT_SHIFT_CONFIG) {
+    const instant = at instanceof Date ? at : new Date(at)
+    const { day } = siteDayAndMinutes(instant)
+    const normalized = normalizeShiftConfig(config)
+    const candidates = [
+      shiftWindowCandidate('Day', day, normalized.day.start, normalized.day.end),
+      shiftWindowCandidate('Night', day, normalized.night.start, normalized.night.end),
+      shiftWindowCandidate('Night', addDaysToDay(day, -1), normalized.night.start, normalized.night.end),
+    ]
+    const found = candidates.find((candidate) => candidate.startAt && candidate.endAt && instant >= new Date(candidate.startAt) && instant < new Date(candidate.endAt))
+    return found ?? candidates[0]
+  }
+
+  function shiftWindowForDate(date, shift, config = DEFAULT_SHIFT_CONFIG) {
+    const normalized = normalizeShiftConfig(config)
+    const section = shift === 'Night' ? normalized.night : normalized.day
+    return shiftWindowCandidate(shift === 'Night' ? 'Night' : 'Day', date, section.start, section.end)
+  }
+
+  const toShiftAssignment = (row) => row ? ({
+    id: row.id, projectId: row.project_id, workerId: row.worker_id,
+    workerCode: row.worker_code ?? '', workerName: row.worker_name ?? '',
+    shift: row.shift, effectiveFrom: row.effective_from, effectiveTo: row.effective_to ?? '',
+    createdByName: row.created_by_name ?? '', createdAt: row.created_at, updatedAt: row.updated_at,
+  }) : null
+
+  const shiftAssignmentSelect = `SELECT a.*, r.reference AS worker_code, r.name AS worker_name FROM worker_shift_assignments a LEFT JOIN records r ON r.id = a.worker_id`
+
+  function listShiftAssignments(projectIds = ALL_PROJECT_IDS, { workerId = '', date = '' } = {}) {
+    const ids = scopeOf(projectIds)
+    if (!ids.length) return []
+    const conditions = [`a.project_id IN (${inClause(ids)})`]
+    const params = [...ids]
+    if (workerId) { conditions.push('a.worker_id = ?'); params.push(String(workerId)) }
+    if (date) { conditions.push('a.effective_from <= ? AND (a.effective_to = ? OR a.effective_to >= ?)'); params.push(date, '', date) }
+    return db.prepare(`${shiftAssignmentSelect} WHERE ${conditions.join(' AND ')} ORDER BY a.effective_from DESC, r.name ASC`).all(...params).map(toShiftAssignment)
+  }
+
+  function getShiftAssignment(id, projectIds = ALL_PROJECT_IDS) {
+    const ids = scopeOf(projectIds)
+    if (!ids.length || !id) return null
+    return toShiftAssignment(db.prepare(`${shiftAssignmentSelect} WHERE a.id = ? AND a.project_id IN (${inClause(ids)})`).get(String(id), ...ids))
+  }
+
+  function createShiftAssignment(input = {}, { projectId = defaultProjectId(), actorId = '', actorName = '' } = {}) {
+    const workerId = typeof input.workerId === 'string' ? input.workerId.trim() : ''
+    const worker = workerId ? getRecord(workerId, [projectId]) : null
+    if (!worker || worker.type !== 'worker') throw Object.assign(new Error('Worker not found in this project.'), { status: 404 })
+    const shift = input.shift === 'Night' ? 'Night' : input.shift === 'Day' ? 'Day' : null
+    if (!shift) throw shiftWindowError('Shift must be Day or Night.')
+    if (!isValidShiftDay(input.effectiveFrom)) throw shiftWindowError('Choose the date this shift assignment starts from.')
+    const effectiveFrom = input.effectiveFrom
+    const effectiveTo = input.effectiveTo === undefined || input.effectiveTo === null ? '' : String(input.effectiveTo)
+    if (effectiveTo !== '' && (!isValidShiftDay(effectiveTo) || effectiveTo < effectiveFrom)) throw shiftWindowError('The assignment end date must be on or after its start date.')
+    const now = nowIso()
+    const id = randomUUID()
+    db.exec('BEGIN')
+    try {
+      // A new assignment supersedes an open-ended earlier one from its start date.
+      db.prepare(`UPDATE worker_shift_assignments SET effective_to = ?, updated_at = ? WHERE project_id = ? AND worker_id = ? AND effective_from < ? AND (effective_to = '' OR effective_to >= ?)`)
+        .run(addDaysToDay(effectiveFrom, -1), now, projectId, workerId, effectiveFrom, effectiveFrom)
+      db.prepare(`INSERT INTO worker_shift_assignments (id, project_id, worker_id, shift, effective_from, effective_to, created_by, created_by_name, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, projectId, workerId, shift, effectiveFrom, effectiveTo, actorId, actorName, now, now)
+      db.exec('COMMIT')
+    } catch (error) { db.exec('ROLLBACK'); throw error }
+    return getShiftAssignment(id, [projectId])
+  }
+
+  function deleteShiftAssignment(id, projectIds = ALL_PROJECT_IDS) {
+    const ids = scopeOf(projectIds)
+    if (!ids.length || !id) return false
+    return db.prepare(`DELETE FROM worker_shift_assignments WHERE id = ? AND project_id IN (${inClause(ids)})`).run(String(id), ...ids).changes > 0
+  }
+
+  /** The rostered shift for a worker on an attendance date: weekly assignments first, then the worker's default shift. */
+  function resolveWorkerShift(workerId, attendanceDate, projectIds = ALL_PROJECT_IDS, fallbackShift = '') {
+    const ids = scopeOf(projectIds)
+    if (workerId && ids.length && attendanceDate) {
+      const row = db.prepare(`SELECT shift FROM worker_shift_assignments WHERE worker_id = ? AND project_id IN (${inClause(ids)}) AND effective_from <= ? AND (effective_to = '' OR effective_to >= ?) ORDER BY effective_from DESC LIMIT 1`)
+        .get(String(workerId), ...ids, attendanceDate, attendanceDate)
+      if (row?.shift === 'Day' || row?.shift === 'Night') return row.shift
+    }
+    return fallbackShift === 'Night' ? 'Night' : 'Day'
+  }
+
+  /** Which shift window a stored gate event belongs to (events stamped before Phase 3 are attributed by their time). */
+  function eventAttendance(row, config) {
+    if (row.attendance_date && (row.shift === 'Day' || row.shift === 'Night')) return { shift: row.shift, attendanceDate: row.attendance_date }
+    const win = resolveShiftWindow(new Date(row.created_at), config)
+    return { shift: win.shift, attendanceDate: win.attendanceDate }
+  }
+
+  function attendanceEventsInWindow(projectIds, win, config = DEFAULT_SHIFT_CONFIG) {
+    const ids = scopeOf(projectIds)
+    if (!ids.length) return []
+    const rows = db.prepare(`SELECT * FROM gate_events WHERE project_id IN (${inClause(ids)}) AND kind = 'worker' AND result = 'Granted'
+      AND ((attendance_date = ? AND shift = ?) OR (attendance_date = '' AND created_at >= ? AND created_at < ?))
+      ORDER BY created_at ASC, rowid ASC`).all(...ids, win.attendanceDate, win.shift, win.startAt, win.endAt)
+    return rows.filter((row) => {
+      const attributed = eventAttendance(row, config)
+      return attributed.attendanceDate === win.attendanceDate && attributed.shift === win.shift
+    })
+  }
+
+  /** Whether a worker is already marked in for a window, and when they first were. */
+  function workerAttendanceState(code, projectIds, win, config = DEFAULT_SHIFT_CONFIG) {
+    const events = attendanceEventsInWindow(projectIds, win, config).filter((row) => row.code === code)
+    const last = events.at(-1)
+    const firstIn = events.find((row) => row.direction === 'IN')
+    return { alreadyIn: Boolean(last && last.direction === 'IN'), lastInAt: firstIn?.created_at ?? null, insideNow: Boolean(last && last.direction === 'IN') }
+  }
+
+  /** Present workers for one attendance date + shift, with the counts the attendance screen (and later DLR) needs. */
+  function getAttendance(projectIds = ALL_PROJECT_IDS, { date = '', shift = 'Day' } = {}) {
+    const ids = scopeOf(projectIds)
+    const attendanceDate = isValidShiftDay(date) ? date : siteDay()
+    const wantedShift = shift === 'Night' ? 'Night' : 'Day'
+    const config = getShiftConfig(ids[0] ?? '')
+    const win = shiftWindowForDate(attendanceDate, wantedShift, config)
+    const workersByCode = new Map(
+      db.prepare(`${recordSelect} WHERE record_type = 'worker' AND project_id IN (${inClause(ids)})`).all(...ids).map((row) => { const worker = toRecord(row); return [worker.code, worker] }),
+    )
+    const groups = new Map()
+    for (const row of attendanceEventsInWindow(ids, win, config)) {
+      const group = groups.get(row.code) ?? { code: row.code, firstInAt: null, lastDirection: '', manual: false }
+      if (row.direction === 'IN' && !group.firstInAt) group.firstInAt = row.created_at
+      group.lastDirection = row.direction
+      if (row.method === 'Manual entry' || row.method === 'Manual' || row.manual_reason) group.manual = true
+      groups.set(row.code, group)
+    }
+    const present = [...groups.values()].filter((group) => group.firstInAt).map((group) => {
+      const worker = workersByCode.get(group.code)
+      return {
+        workerId: worker?.id ?? '', code: group.code, name: worker?.name ?? group.code,
+        trade: worker?.trade ?? '', owner: worker?.owner ?? '',
+        gender: worker?.meta?.gender ?? '', employmentType: worker?.meta?.employmentType ?? '',
+        rosteredShift: worker ? resolveWorkerShift(worker.id, attendanceDate, ids, worker.meta?.shift) : wantedShift,
+        insideNow: group.lastDirection === 'IN', firstInAt: group.firstInAt, manual: group.manual,
+      }
+    }).sort((a, b) => String(a.firstInAt).localeCompare(String(b.firstInAt)))
+    const gateEligible = [...workersByCode.values()].filter((worker) => ['Active', 'Inside', 'Outside'].includes(worker.status))
+    const counts = {
+      present: present.length,
+      insideNow: present.filter((entry) => entry.insideNow).length,
+      male: present.filter((entry) => entry.gender === 'Male').length,
+      female: present.filter((entry) => entry.gender === 'Female').length,
+      other: present.filter((entry) => entry.gender === 'Other').length,
+      genderUnspecified: present.filter((entry) => !['Male', 'Female', 'Other'].includes(entry.gender)).length,
+      inHouse: present.filter((entry) => entry.employmentType === 'In-house').length,
+      contractor: present.filter((entry) => entry.employmentType === 'Contractor').length,
+      employmentUnspecified: present.filter((entry) => !['In-house', 'Contractor'].includes(entry.employmentType)).length,
+    }
+    return {
+      date: attendanceDate, shift: wantedShift, config,
+      window: { startsAt: win.startAt, endsAt: win.endAt },
+      counts,
+      assignedCount: gateEligible.filter((worker) => resolveWorkerShift(worker.id, attendanceDate, ids, worker.meta?.shift) === wantedShift).length,
+      present,
+    }
+  }
+
   function getGateData(projectIds = ALL_PROJECT_IDS, activeProjectId = 'all') {
     const ids = scopeOf(projectIds)
     const scope = `project_id IN (${inClause(ids)})`
@@ -723,7 +1060,7 @@ export function createStore(path = ':memory:', { seed = false, workspace = null,
     const visitors = db.prepare(`${recordSelect} WHERE record_type = 'visitor' AND ${scope} ORDER BY updated_at DESC LIMIT 50`).all(...ids).map(toRecord)
     const vehicles = db.prepare(`${recordSelect} WHERE record_type = 'vehicle' AND ${scope} ORDER BY updated_at DESC LIMIT 50`).all(...ids).map(toRecord)
     const materials = db.prepare(`${recordSelect} WHERE record_type = 'material' AND ${scope} ORDER BY updated_at DESC LIMIT 50`).all(...ids).map(toRecord)
-    const events = db.prepare(`SELECT id, project_id AS projectId, code, kind, name, direction, gate, method, result, detail, created_at AS createdAt FROM gate_events WHERE ${scope} ORDER BY created_at DESC LIMIT 40`).all(...ids)
+    const events = db.prepare(`SELECT id, project_id AS projectId, code, kind, name, direction, gate, gate_id AS gateId, gps_lat AS gpsLat, gps_lng AS gpsLng, gps_accuracy_m AS gpsAccuracyM, gps_distance_m AS gpsDistanceM, shift, attendance_date AS attendanceDate, manual_reason AS manualReason, method, result, detail, created_at AS createdAt FROM gate_events WHERE ${scope} ORDER BY created_at DESC LIMIT 40`).all(...ids)
     const pendingPasses = [...passes.filter((p) => p.status === 'Pending'), ...visitors.filter((v) => v.status === 'Pending')]
     const insideWorkers = workers.filter((worker) => worker.status === 'Inside')
     const insideVisitors = visitors.filter((visitor) => visitor.status === 'Checked in')
@@ -753,6 +1090,7 @@ export function createStore(path = ':memory:', { seed = false, workspace = null,
         deniedToday: eventsToday.filter((event) => event.result === 'Denied').length,
       },
       gateLocations: siteLayout.gateLocations,
+      securityGates: listSecurityGates(ids),
       pendingList: pendingPasses.slice(0, 8),
       insideWorkerList: insideWorkers,
       insideVisitorList: insideVisitors,
@@ -760,7 +1098,7 @@ export function createStore(path = ':memory:', { seed = false, workspace = null,
     }
   }
 
-  function getGateScan(codeInput, projectIds = ALL_PROJECT_IDS) {
+  function getGateScanUnchecked(codeInput, projectIds = ALL_PROJECT_IDS) {
     // A scanned ID card address ("…/verify/<card code>") or an older card's QR resolves to the worker it belongs to.
     const scanned = idCards.resolveScanInput(codeInput)
     if (scanned.result) return scanned.result
@@ -785,15 +1123,17 @@ export function createStore(path = ':memory:', { seed = false, workspace = null,
         status: worker.status, eligible, currentState: state, suggestedDirection: state === 'Inside' ? 'OUT' : 'IN', projectId: worker.projectId,
         idCard: { state: idCardState, rejected: cardRejected, reason: rejectionReason, decidedBy: control?.decided_by_name ?? '', decidedAt: control?.decided_at ?? null },
         identification: { label: 'Worker ID', value: cardRejected ? `${worker.code}, ID card rejected` : worker.code, verified: eligible },
-        induction: { label: 'Induction', value: inductionValid ? 'Induction is current' : `Not cleared: ${worker.status}`, verified: inductionValid },
+        induction: { label: 'Induction', value: inductionValid ? 'Induction is current' : `Not completed: ${worker.status}`, verified: inductionValid },
         authorization: { label: 'Project authorization', value: cardRejected ? `ID card rejected: ${rejectionReason}` : cardProblem && statusEligible ? 'ID card expired' : eligible ? 'Authorised for this project' : 'Not authorised for gate entry', verified: eligible },
         photoTag: idCards.photoTag('worker', worker.id),
-        notice: eligible ? idCards.cardNotice({ card }) : '',
+        notice: eligible ? (card ? idCards.cardNotice({ card }) : 'No ID card has been issued for this worker yet. Entry here is by worker ID — ask the office to issue a card after induction.') : '',
         message: cardRejected
           ? `ID card rejected: ${rejectionReason}. Send the worker to the safety office.`
           : cardProblem && statusEligible ? cardProblem : eligible
             ? (state === 'Inside' ? 'This worker is on site now. Record the exit.' : 'This worker is cleared for this site. Record the entry.')
-            : `This worker's status is ${worker.status}, so entry is not allowed.`,
+            : worker.status === 'Suspended'
+              ? 'This worker is suspended, so entry is not allowed. Send the worker to the safety office.'
+              : `Induction is not completed for this worker (${worker.status}), so entry is not allowed. No ID card is issued until induction is completed.`,
         worker: { ...worker, idCardState, idCardRejected: cardRejected, idCardReason: rejectionReason }, record: worker,
       }
     }
@@ -847,45 +1187,113 @@ export function createStore(path = ':memory:', { seed = false, workspace = null,
   }
 
   /**
+   * A gate scan with its site-zone verdict. The zone check runs here (and again in gateAction) on the
+   * server: when the gate has a GPS point, a missing, stale, inaccurate or outside reading refuses the
+   * scan with the reason, whatever the card itself would have allowed.
+   */
+  function getGateScan(codeInput, projectIds = ALL_PROJECT_IDS, options = {}) {
+    const scan = getGateScanUnchecked(codeInput, projectIds)
+    const { gate, gateName, geo } = evaluateGateGeo(options, projectIds)
+    const located = { ...scan, gateId: gate?.id ?? '', gateName, geo }
+    if (scan.kind === 'worker' && scan.id) {
+      const config = getShiftConfig(scan.projectId)
+      const win = resolveShiftWindow(new Date(), config)
+      const state = workerAttendanceState(scan.code, [scan.projectId], win, config)
+      located.attendance = {
+        shift: win.shift, attendanceDate: win.attendanceDate,
+        rosteredShift: resolveWorkerShift(scan.id, win.attendanceDate, [scan.projectId], scan.worker?.meta?.shift),
+        alreadyIn: state.alreadyIn, lastInAt: state.lastInAt,
+      }
+      if (state.alreadyIn && scan.eligible && !(options?.direction === 'OUT')) {
+        located.message = 'Attendance already marked for this shift. This worker is on site now — record the exit when they leave.'
+      }
+    }
+    if (!geo.enforced || geo.ok) return located
+    return {
+      ...located,
+      eligible: false,
+      logReason: geo.message,
+      message: geo.message,
+      siteZone: { label: 'Site zone', value: geo.message, verified: false },
+      authorization: scan.found ? { label: 'Site zone', value: geo.message, verified: false } : scan.authorization,
+    }
+  }
+
+  /**
    * Write a refusal to the gate register. A person, pass or vehicle the site knows keeps its own name and kind,
    * so the register says who was refused; only a card the site has never seen is logged as unregistered.
    */
-  function gateScanLog(code, reason, projectIds = ALL_PROJECT_IDS, gate = 'North Gate', direction = 'IN', { scan = null, method = 'QR scan' } = {}) {
+  function gateScanLog(code, reason, projectIds = ALL_PROJECT_IDS, gate = 'North Gate', direction = 'IN', { scan = null, method = 'QR scan', gateId = '', geo = null, manualReason = '' } = {}) {
     const known = Boolean(scan?.found && scan.name)
     const projectId = (known && scan.projectId) || scopeOf(projectIds)[0]
     const kind = known ? scan.kind : 'unknown'
     const name = known ? scan.name : 'Unregistered credential'
     const now = nowIso()
     const id = randomUUID()
-    db.prepare('INSERT INTO gate_events (id, project_id, code, kind, name, direction, gate, method, result, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(id, projectId, code, kind, name, direction, gate, method, 'Denied', reason, now)
-    return { id, projectId, code, kind, name, direction, gate, method, result: 'Denied', detail: reason, createdAt: now }
+    const located = geo ?? scan?.geo ?? null
+    db.prepare('INSERT INTO gate_events (id, project_id, code, kind, name, direction, gate, gate_id, gps_lat, gps_lng, gps_accuracy_m, gps_distance_m, shift, attendance_date, manual_reason, method, result, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(id, projectId, code, kind, name, direction, gate, gateId || located?.gateId || '', located?.lat ?? null, located?.lng ?? null, located?.accuracyM ?? null, located?.distanceM ?? null, scan?.attendance?.shift ?? '', scan?.attendance?.attendanceDate ?? '', manualReason, method, 'Denied', reason, now)
+    return { id, projectId, code, kind, name, direction, gate, gateId: gateId || located?.gateId || '', gpsLat: located?.lat ?? null, gpsLng: located?.lng ?? null, gpsAccuracyM: located?.accuracyM ?? null, gpsDistanceM: located?.distanceM ?? null, shift: scan?.attendance?.shift ?? '', attendanceDate: scan?.attendance?.attendanceDate ?? '', manualReason, method, result: 'Denied', detail: reason, createdAt: now }
   }
 
   function gateAction(input, context) {
     const code = String(input.code ?? '').trim()
     const direction = input.direction === 'OUT' ? 'OUT' : 'IN'
-    const gate = String(input.gate ?? 'North Gate')
     const method = String(input.method ?? 'QR scan')
     const ids = scopeOf(context.projectIds)
-    const scan = getGateScan(code, ids)
+    const clientEventId = typeof input.clientEventId === 'string' ? input.clientEventId.trim().slice(0, 120) : ''
+    const manualReason = typeof input.reason === 'string' ? input.reason.trim().slice(0, 500) : typeof input.manualReason === 'string' ? input.manualReason.trim().slice(0, 500) : ''
+    const isManual = method === 'Manual entry' || method === 'Manual'
+    // A retried send (for example from an offline queue) returns the movement it already recorded.
+    if (clientEventId) {
+      const existing = db.prepare(`SELECT * FROM gate_events WHERE client_event_id = ? AND project_id IN (${inClause(ids)})`).get(clientEventId, ...ids)
+      if (existing) {
+        return {
+          ok: true, duplicate: true,
+          event: { id: existing.id, code: existing.code, kind: existing.kind, name: existing.name, direction: existing.direction, gate: existing.gate, gateId: existing.gate_id, shift: existing.shift, attendanceDate: existing.attendance_date, manualReason: existing.manual_reason, method: existing.method, result: existing.result, detail: existing.detail, createdAt: existing.created_at },
+          scan: getGateScan(code, ids, input),
+        }
+      }
+    }
+    // The zone verdict is recomputed here from the submitted reading, never trusted from the earlier scan.
+    const { gate: locatedGate, gateName: gate, geo } = evaluateGateGeo(input, ids)
+    const scan = getGateScan(code, ids, input)
+    if (geo.enforced && !geo.ok) {
+      if (input.logDenied) gateScanLog(scan.code || code.toUpperCase(), geo.message, ids, gate, direction, { scan, method, gateId: locatedGate?.id ?? '', geo, manualReason })
+      return { error: geo.message, status: 403, code: geo.code, scan }
+    }
     if (!scan.found) {
-      if (input.logDenied) gateScanLog(String(scan.code || code).toUpperCase(), scan.logReason || 'Invalid ID — not registered', ids, gate, direction, { method })
+      if (input.logDenied) gateScanLog(String(scan.code || code).toUpperCase(), scan.logReason || 'Invalid ID — not registered', ids, gate, direction, { scan, method, gateId: locatedGate?.id ?? '', geo, manualReason })
       return { error: scan.message, status: 404, scan }
     }
     if (!scan.eligible) {
-      if (input.logDenied) gateScanLog(scan.code, scan.message, ids, gate, direction, { scan, method })
+      if (input.logDenied) gateScanLog(scan.code, scan.message, ids, gate, direction, { scan, method, gateId: locatedGate?.id ?? '', geo, manualReason })
       return { error: scan.message, status: 403, scan }
     }
     if (input.direction && scan.suggestedDirection !== direction) {
+      if (scan.kind === 'worker' && direction === 'IN' && scan.currentState === 'Inside') {
+        return { error: 'Attendance already marked for this shift.', status: 409, code: 'ALREADY_MARKED_IN', scan }
+      }
+      if (scan.kind === 'worker' && direction === 'OUT' && scan.currentState === 'Outside') {
+        return { error: 'Attendance already marked out for this shift.', status: 409, code: 'ALREADY_MARKED_OUT', scan }
+      }
       return { error: `This ${scan.kind} is already ${scan.currentState.toLowerCase()}. Use ${scan.suggestedDirection} instead.`, status: 409, scan }
+    }
+    // Manual (typed) entries must say why, and the reason is kept with the movement. A manual refusal
+    // above needs no reason: it is the guard recording that entry was refused.
+    if (isManual && manualReason.length < 10) {
+      return { error: 'Give a reason for this manual entry (at least 10 characters), for example “Card forgotten — photo checked”.', status: 400, code: 'MANUAL_REASON_REQUIRED', scan }
     }
     const now = nowIso()
     let targetStatus
     let detail
     if (scan.kind === 'worker') {
       targetStatus = direction === 'IN' ? 'Inside' : 'Outside'
-      if (scan.status === targetStatus) return { error: 'Status already matches the requested direction.', status: 409, scan }
+      if (scan.status === targetStatus) {
+        return direction === 'IN'
+          ? { error: 'Attendance already marked for this shift.', status: 409, code: 'ALREADY_MARKED_IN', scan }
+          : { error: 'Attendance already marked out for this shift.', status: 409, code: 'ALREADY_MARKED_OUT', scan }
+      }
       detail = direction === 'IN' ? 'Identity verified · Induction current · Gate entry granted' : 'Exit recorded · Shift close-out'
     } else if (scan.kind === 'access') {
       targetStatus = direction === 'IN' ? 'Inside' : 'Outside'
@@ -901,11 +1309,12 @@ export function createStore(path = ':memory:', { seed = false, workspace = null,
     try {
       const result = db.prepare('UPDATE records SET status = ?, version = version + 1, updated_at = ? WHERE id = ? AND version = ?').run(targetStatus, now, scan.id, scan.record.version)
       if (result.changes !== 1) throw Object.assign(new Error('This record changed since it was scanned. Scan again.'), { status: 409 })
+      const storedDetail = isManual && manualReason ? `${detail} · Manual entry: ${manualReason}` : detail
       const eventId = randomUUID()
-      db.prepare('INSERT INTO gate_events (id, project_id, code, kind, name, direction, gate, method, result, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-        .run(eventId, scan.projectId, scan.code, scan.kind, scan.name, direction, gate, method, 'Granted', detail, now)
+      db.prepare('INSERT INTO gate_events (id, project_id, code, kind, name, direction, gate, gate_id, gps_lat, gps_lng, gps_accuracy_m, gps_distance_m, shift, attendance_date, manual_reason, client_event_id, method, result, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(eventId, scan.projectId, scan.code, scan.kind, scan.name, direction, gate, locatedGate?.id ?? '', geo.lat ?? null, geo.lng ?? null, geo.accuracyM ?? null, geo.distanceM ?? null, scan.attendance?.shift ?? '', scan.attendance?.attendanceDate ?? '', isManual ? manualReason : '', clientEventId, method, 'Granted', storedDetail, now)
       db.exec('COMMIT')
-      return { ok: true, event: { id: eventId, code: scan.code, kind: scan.kind, name: scan.name, direction, gate, method, result: 'Granted', detail, createdAt: now }, scan: { ...scan, status: targetStatus, currentState: direction === 'IN' ? 'Inside' : 'Outside', suggestedDirection: direction === 'IN' ? 'OUT' : 'IN', eligible: true } }
+      return { ok: true, event: { id: eventId, code: scan.code, kind: scan.kind, name: scan.name, direction, gate, gateId: locatedGate?.id ?? '', gpsLat: geo.lat ?? null, gpsLng: geo.lng ?? null, gpsAccuracyM: geo.accuracyM ?? null, gpsDistanceM: geo.distanceM ?? null, shift: scan.attendance?.shift ?? '', attendanceDate: scan.attendance?.attendanceDate ?? '', manualReason: isManual ? manualReason : '', clientEventId, method, result: 'Granted', detail: storedDetail, createdAt: now }, scan: { ...scan, status: targetStatus, currentState: direction === 'IN' ? 'Inside' : 'Outside', suggestedDirection: direction === 'IN' ? 'OUT' : 'IN', eligible: true } }
     } catch (error) { db.exec('ROLLBACK'); throw error }
   }
 
@@ -1408,7 +1817,7 @@ export function createStore(path = ':memory:', { seed = false, workspace = null,
 
   const cardStateFor = (worker, control) => {
     const gateEligible = WORKER_GATE_STATUSES.includes(worker.status)
-    if (control?.status === 'rejected') return 'Rejected'
+    if (control?.status === 'rejected' || worker.status === 'Rejected') return 'Rejected'
     if (!gateEligible) return 'Pending'
     if (control?.status === 'approved') return 'Approved'
     return 'Active'
@@ -1909,6 +2318,8 @@ export function createStore(path = ':memory:', { seed = false, workspace = null,
   return {
     permits,
     close: () => db.close(), createRecord, canPerformWorkflowAction, getDashboard, getGateData, getGateScan, gateAction, gateScanLog,
+    listSecurityGates, getSecurityGate, createSecurityGate, updateSecurityGate, evaluateGateGeo,
+    getShiftConfig, setShiftConfig, resolveShiftWindow, shiftWindowForDate, listShiftAssignments, getShiftAssignment, createShiftAssignment, deleteShiftAssignment, resolveWorkerShift, getAttendance,
     getRecord, getWorkflowHistory, getWorkflowStepDetails, listRecords, listProjects, getProject, transitionRecord, updateRecord, listAuditEvents,
     listConversations, getConversation, createConversation, addMessage, deleteConversation,
     listNotifications, markNotificationRead, markAllNotificationsRead, getSettings, setSetting, getStats,

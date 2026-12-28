@@ -112,6 +112,10 @@ const authRoutes = createAuthRoutes({ store, mailer, send, readJson, sessionCook
 const startedAt = Date.now()
 const GATE_ROLES = new Set(['org_admin', 'project_admin', 'gate_operator', 'supervisor'])
 const ADMIN_ROLES = new Set(['org_admin', 'project_admin'])
+// Security Gate setup: admins change gates; gate team and HR/Safety may view them.
+const SECURITY_GATE_VIEW_ROLES = new Set([...GATE_ROLES, 'workforce_admin', 'safety_manager', 'safety_officer'])
+// Shift roster: Admin/HR/Safety assign shifts; the gate team views the result through scan/attendance.
+const SHIFT_WRITE_ROLES = new Set(['org_admin', 'project_admin', 'workforce_admin', 'safety_manager', 'safety_officer'])
 const SESSION_COOKIE = 'sentrava_session'
 const allowedTypesForRoleCache = Object.fromEntries(Object.keys(ROLE_DEFINITIONS).map((role) => [role, allowedTypesForRole(role)]))
 const createTypesForRoleCache = Object.fromEntries(Object.keys(ROLE_DEFINITIONS).map((role) => [role, createTypesForRole(role)]))
@@ -2166,10 +2170,10 @@ const server = createServer(async (request, response) => {
       if (!GATE_ROLES.has(context.role)) { send(response, 403, { error: 'Your configured role is not permitted to scan gate passes.' }); return }
       const body = await readJson(request)
       if (typeof body.code !== 'string' || !body.code.trim()) { send(response, 400, { error: 'Provide a worker ID, gate pass or visitor pass code.' }); return }
-      const scan = store.getGateScan(body.code, context.projectIds)
+      const scan = store.getGateScan(body.code, context.projectIds, { gateId: body.gateId, gate: body.gate, gps: body.gps })
       if (!scan.found && body.logDenied) {
         const activeProject = context.projectId === 'all' ? context.projectIds[0] : context.projectId
-        store.gateScanLog(String(scan.code || body.code.trim()).toUpperCase(), scan.logReason || 'Invalid ID — not registered', [activeProject], typeof body.gate === 'string' ? body.gate : 'North Gate', body.direction === 'OUT' ? 'OUT' : 'IN')
+        store.gateScanLog(String(scan.code || body.code.trim()).toUpperCase(), scan.logReason || 'Invalid ID — not registered', [activeProject], scan.gateName || (typeof body.gate === 'string' ? body.gate : 'North Gate'), body.direction === 'OUT' ? 'OUT' : 'IN', { gateId: scan.gateId ?? '', geo: scan.geo ?? null })
       }
       send(response, 200, scan)
       return
@@ -2180,8 +2184,90 @@ const server = createServer(async (request, response) => {
       const body = await readJson(request)
       if (typeof body.code !== 'string' || !body.code.trim()) { send(response, 400, { error: 'Provide a worker ID or pass code.' }); return }
       const result = store.gateAction(body, { ...context, actorId: context.actorId })
-      if (result.error) { send(response, result.status, { error: result.error, scan: result.scan }); return }
+      if (result.error) { send(response, result.status, { error: result.error, code: result.code ?? result.scan?.geo?.code ?? '', scan: result.scan }); return }
+      if (result.ok && !result.duplicate && (body.method === 'Manual entry' || body.method === 'Manual')) {
+        store.logActivity({ projectId: result.event.projectId ?? context.projectId, actorId: context.actorId, actorRole: context.role, action: 'gate_manual_entry', entityType: 'gate_event', entityId: result.event.id, detail: `${result.event.direction} ${result.event.code} (${result.event.name}) by manual entry at ${result.event.gate} — ${typeof body.reason === 'string' ? body.reason.trim().slice(0, 500) : ''}` })
+      }
       send(response, 200, result)
+      return
+    }
+
+    // Security gates: named GPS points with an allowed radius. Admins set them; gate/HR/Safety roles view them.
+    if (pathname === '/api/security-gates' || pathname.startsWith('/api/security-gates/')) {
+      if (!SECURITY_GATE_VIEW_ROLES.has(context.role) && !context.isAdmin) { send(response, 403, { error: 'Your role cannot view security gates.' }); return }
+      if (request.method === 'GET' && pathname === '/api/security-gates') {
+        const includeInactive = url.searchParams.get('includeInactive') === '1' || url.searchParams.get('includeInactive') === 'true'
+        send(response, 200, { gates: store.listSecurityGates(context.projectIds, { includeInactive }), canManage: ADMIN_ROLES.has(context.role) })
+        return
+      }
+      if (request.method === 'POST' && pathname === '/api/security-gates') {
+        if (!ADMIN_ROLES.has(context.role)) { send(response, 403, { error: 'Only administrators can add a gate.' }); return }
+        if (context.projectId === 'all') { send(response, 409, { error: 'Select a specific project before adding a gate.' }); return }
+        const body = await readJson(request)
+        const gate = store.createSecurityGate(body, { projectId: context.projectId, actorId: context.actorId, actorName: context.name })
+        store.logActivity({ projectId: gate.projectId, actorId: context.actorId, actorRole: context.role, action: 'security_gate_created', entityType: 'security_gate', entityId: gate.id, detail: `${gate.name} (${gate.area}) — ${gate.lat}, ${gate.lng}, radius ${gate.radiusM} m` })
+        send(response, 201, { gate })
+        return
+      }
+      const gateMatch = pathname.match(/^\/api\/security-gates\/([^/]+)$/)
+      if (request.method === 'PATCH' && gateMatch) {
+        if (!ADMIN_ROLES.has(context.role)) { send(response, 403, { error: 'Only administrators can change a gate.' }); return }
+        const body = await readJson(request)
+        const gate = store.updateSecurityGate(decodeId(gateMatch[1]), body, context.projectIds)
+        if (!gate) { send(response, 404, { error: 'Gate not found in your projects.' }); return }
+        store.logActivity({ projectId: gate.projectId, actorId: context.actorId, actorRole: context.role, action: gate.active ? 'security_gate_updated' : 'security_gate_deactivated', entityType: 'security_gate', entityId: gate.id, detail: `${gate.name} — ${gate.lat}, ${gate.lng}, radius ${gate.radiusM} m${gate.active ? '' : ' (inactive)'}` })
+        send(response, 200, { gate })
+        return
+      }
+      send(response, 405, { error: 'Only GET, POST and PATCH are supported.' })
+      return
+    }
+
+    // Attendance for one date + shift, the project's shift timings, and the weekly worker roster.
+    if (pathname === '/api/gate/attendance' || pathname === '/api/security-gate/shift-config' || pathname === '/api/shift-assignments' || pathname.startsWith('/api/shift-assignments/')) {
+      if (!SECURITY_GATE_VIEW_ROLES.has(context.role) && !context.isAdmin) { send(response, 403, { error: 'Your role cannot view gate attendance.' }); return }
+      const activeProject = context.projectId === 'all' ? context.projectIds[0] : context.projectId
+      if (request.method === 'GET' && pathname === '/api/gate/attendance') {
+        send(response, 200, store.getAttendance(context.projectIds, { date: url.searchParams.get('date') ?? '', shift: url.searchParams.get('shift') ?? 'Day' }))
+        return
+      }
+      if (pathname === '/api/security-gate/shift-config' && request.method === 'GET') {
+        send(response, 200, { config: store.getShiftConfig(activeProject), canManage: ADMIN_ROLES.has(context.role) })
+        return
+      }
+      if (pathname === '/api/security-gate/shift-config' && request.method === 'PUT') {
+        if (!ADMIN_ROLES.has(context.role)) { send(response, 403, { error: 'Only administrators can change shift timings.' }); return }
+        if (context.projectId === 'all') { send(response, 409, { error: 'Select a specific project before changing shift timings.' }); return }
+        const body = await readJson(request)
+        const config = store.setShiftConfig(context.projectId, body.config ?? body)
+        store.logActivity({ projectId: context.projectId, actorId: context.actorId, actorRole: context.role, action: 'shift_times_changed', entityType: 'settings', entityId: context.projectId, detail: `Day ${config.day.start}–${config.day.end}, Night ${config.night.start}–${config.night.end}` })
+        send(response, 200, { config })
+        return
+      }
+      if (pathname === '/api/shift-assignments' && request.method === 'GET') {
+        send(response, 200, { assignments: store.listShiftAssignments(context.projectIds, { workerId: url.searchParams.get('workerId') ?? '', date: url.searchParams.get('date') ?? '' }), canManage: SHIFT_WRITE_ROLES.has(context.role) })
+        return
+      }
+      if (pathname === '/api/shift-assignments' && request.method === 'POST') {
+        if (!SHIFT_WRITE_ROLES.has(context.role)) { send(response, 403, { error: 'Only Admin, HR or Safety can assign shifts.' }); return }
+        if (context.projectId === 'all') { send(response, 409, { error: 'Select a specific project before assigning a shift.' }); return }
+        const body = await readJson(request)
+        const assignment = store.createShiftAssignment(body, { projectId: context.projectId, actorId: context.actorId, actorName: context.name })
+        store.logActivity({ projectId: assignment.projectId, actorId: context.actorId, actorRole: context.role, action: 'shift_assignment_created', entityType: 'shift_assignment', entityId: assignment.id, detail: `${assignment.workerName} (${assignment.workerCode}) on ${assignment.shift} shift from ${assignment.effectiveFrom}` })
+        send(response, 201, { assignment })
+        return
+      }
+      const assignmentMatch = pathname.match(/^\/api\/shift-assignments\/([^/]+)$/)
+      if (request.method === 'DELETE' && assignmentMatch) {
+        if (!SHIFT_WRITE_ROLES.has(context.role)) { send(response, 403, { error: 'Only Admin, HR or Safety can change shift assignments.' }); return }
+        const existing = store.getShiftAssignment(decodeId(assignmentMatch[1]), context.projectIds)
+        if (!existing) { send(response, 404, { error: 'Shift assignment not found in your projects.' }); return }
+        store.deleteShiftAssignment(existing.id, context.projectIds)
+        store.logActivity({ projectId: existing.projectId, actorId: context.actorId, actorRole: context.role, action: 'shift_assignment_removed', entityType: 'shift_assignment', entityId: existing.id, detail: `${existing.workerName} (${existing.workerCode}) ${existing.shift} shift from ${existing.effectiveFrom} removed` })
+        send(response, 200, { ok: true })
+        return
+      }
+      send(response, 405, { error: 'Only GET, POST, PUT and DELETE are supported here.' })
       return
     }
 

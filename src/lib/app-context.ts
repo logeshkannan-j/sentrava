@@ -38,7 +38,8 @@ export interface AppContextValue {
   pendingAiPrompt: PendingPrompt | null
   consumeAiPrompt: () => void
   pendingRecord: { id: string; type?: string; module?: string; nonce: number } | null
-  openRecord: (record: { id: string; type?: string; module?: string }) => void
+  /** Opens a record. A worker waiting for its ID check (pass its status) opens the check in ID cards instead. */
+  openRecord: (record: { id: string; type?: string; module?: string; status?: string }) => void
   consumePendingRecord: () => void
   /**
    * Start loading a page's code before it is opened (call it when its menu item is hovered, focused or pressed),

@@ -1034,7 +1034,8 @@
         { "id": "Active", "label": "Cleared for site", "step": 5, "tone": "good" },
         { "id": "Inside", "label": "On site", "step": 5, "tone": "good", "note": "Entry and exit are recorded at the gate." },
         { "id": "Outside", "label": "Off site", "step": 5, "tone": "good", "note": "Entry and exit are recorded at the gate." },
-        { "id": "Suspended", "step": 6, "optional": true, "tone": "bad" }
+        { "id": "Suspended", "step": 6, "optional": true, "tone": "bad" },
+        { "id": "Rejected", "step": 6, "optional": true, "tone": "bad", "note": "Fix the details and send the worker for verification again." }
       ]
     },
     "access": {

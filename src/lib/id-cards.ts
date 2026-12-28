@@ -21,7 +21,7 @@ export interface IdCardInfo {
   reason: string
   /** "<scan address>/verify/<code>" */
   verifyUrl: string
-  /** The full QR text: the check address plus a short copy of the printed details after "#". */
+  /** The full QR text: only the check address with the random code — no personal data in the QR. */
   qrValue: string
   /** Rejected in ID Card Control. */
   blocked: boolean

@@ -250,7 +250,7 @@ export function describeRecordWorkflow(record, { role, actorId, events = [], det
     actions = [...byAction.values()].map((action) => {
       const who = whoLabels(action.roles, record.type)
       const roleOk = action.roles.includes(role) && canCreateRecord(role, record.type)
-      const blocked = !canAct ? 'Select a project to work on this record.' : !roleOk ? `Only ${joinOr(who)} can do this step.` : !canPerform(action.action) ? 'A different person must do this step, or an earlier step is missing from the history.' : null
+      const blocked = !canAct ? 'Select a project to work on this record.' : !roleOk ? `Only ${joinOr(who)} can do this step.` : !canPerform(action.action) ? (['verify_worker', 'reject_worker'].includes(action.action) ? `The person who sent this worker for verification cannot also check it. Another ${joinOr(who)} must do it.` : 'A different person must do this step, or an earlier step is missing from the history.') : null
       return {
         action: action.action, label: actionLabel(null, action.action), to: action.to, toLabel: stateLabel(workflow, action.to), tone: 'primary', hint: '',
         evidence: action.evidence.map((key) => ({ key, label: confirmationLabel(key) })),

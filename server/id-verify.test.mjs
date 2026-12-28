@@ -153,7 +153,7 @@ test('card codes are random, 100-bit, URL-safe and survive typing, scanning and 
   assert.equal(legacyWorkerCode('WRK-08421'), '')
 })
 
-test('the QR address stays short enough for a printed card (QR version 10 or lower) and keeps the key details', () => {
+test('the QR carries only the random card code: no personal data, short enough for a printed card', () => {
   const code = generateCardCode()
   const long = {
     name: 'Arunachalam Venkataraman Subramaniam Krishnamurthy', company: 'Metro Infrastructure Contractors Private Limited',
@@ -162,18 +162,14 @@ test('the QR address stays short enough for a printed card (QR version 10 or low
   }
   for (const base of ['https://sentrava-safety.onrender.com', 'http://192.168.100.200:3001', 'https://a-very-long-company-subdomain.example-hosting-provider.co.in/site']) {
     const value = buildCardQrValue(base, code, long)
+    assert.equal(value, `${base}/verify/${code}`, 'the QR value is exactly the check address with the random code')
+    assert.ok(!value.includes('#'), 'no fragment')
+    assert.ok(!value.includes('Arunachalam') && !value.includes('WRK-08421') && !value.includes('Metro'), 'no personal data in the QR')
     assert.ok(Buffer.byteLength(value) <= QR_VALUE_MAX_BYTES, `${value} is ${Buffer.byteLength(value)} bytes`)
     assert.ok(qrVersion(value) <= 10, `QR version ${qrVersion(value)} for ${value}`)
-    assert.ok(value.startsWith(`${base}/verify/${code}`))
     assert.equal(extractCardCode(value), code)
-    const fragment = new URLSearchParams(value.split('#')[1] ?? '')
-    assert.equal(fragment.get('no'), 'WRK-08421', 'the card number is always kept')
-    assert.ok(fragment.get('n')?.startsWith('Arunachalam'), 'the name is always kept')
   }
-  const short = buildCardQrValue('https://sentrava-safety.onrender.com', code, { name: 'Arun Kumar', company: 'Metro Contractors', trade: 'Bar bender', project: 'Harbour Point', cardNumber: 'WRK-08421', validUntil: '2027-03-31' })
-  const fragment = new URLSearchParams(short.split('#')[1])
-  assert.deepEqual(Object.fromEntries(fragment), { n: 'Arun Kumar', o: 'Metro Contractors', t: 'Bar bender', p: 'Harbour Point', no: 'WRK-08421', u: '2027-03-31' })
-  assert.ok(qrVersion(short) <= 9, 'typical details fit in QR version 9')
+  assert.ok(qrVersion(buildCardQrValue('https://sentrava-safety.onrender.com', code)) <= 9, 'a bare code address fits in QR version 9')
 
   assert.equal(normalizeScanBase('https://Sentrava-Safety.onrender.com/'), 'https://sentrava-safety.onrender.com')
   assert.equal(normalizeScanBase('javascript:alert(1)'), null)
@@ -270,12 +266,23 @@ test('cards: first issue, re-issue, expiry, suspension and older photos moved ou
   const longCard = store.idCards.reissueCard(arun.workerId, { reason: 'Renewed', validUntil: daysFromToday(60) }, { name: 'Test' })
   assert.equal(store.getGateScan(longCard.code, [PROJECT]).notice, '', 'no heads-up while the card has more than two weeks left')
 
-  const suspended = store.createRecord({ module: 'Workforce', type: 'worker', name: 'Ravi S.', owner: 'Metro Contractors', status: 'Suspended', date: '2026-12-01', trade: 'Mason', meta: { validUntil: '2030-06-30' } }, { projectId: PROJECT })
-  const suspendedCard = store.idCards.ensureCard(suspended.id)
+  // A card issued while cleared keeps existing through suspension; a worker who was never cleared gets none.
+  const clearedFirst = store.createRecord({ module: 'Workforce', type: 'worker', name: 'Ravi S.', owner: 'Metro Contractors', status: 'Active', date: '2026-12-01', trade: 'Mason', meta: { validUntil: '2030-06-30' } }, { projectId: PROJECT })
+  const suspendedCard = store.idCards.ensureCard(clearedFirst.id)
   assert.equal(suspendedCard.validUntil, '2030-06-30', 'the first card uses the ID validity from screening')
+  const suspended = store.transitionRecord(clearedFirst.id, {
+    action: 'suspend_worker', expectedVersion: clearedFirst.version, reason: 'Under enquiry',
+  }, { projectIds: [PROJECT], actorId: 'safety-1', role: 'safety_manager' })
+  assert.equal(suspended.record.status, 'Suspended', JSON.stringify(suspended))
+  assert.equal(store.idCards.ensureCard(clearedFirst.id).code, suspendedCard.code, 'the existing card is kept while suspended')
   assert.equal(store.idCards.publicCheck(suspendedCard.code, { today: '2026-12-22' }).status, 'suspended')
-  const draft = store.createRecord({ module: 'Workforce', type: 'worker', name: 'Kavya R.', owner: 'Metro Contractors', status: 'Draft', date: '2026-12-01', meta: {} }, { projectId: PROJECT })
-  assert.equal(store.idCards.publicCheck(store.idCards.ensureCard(draft.id).code, { today: '2026-12-22' }).status, 'pending')
+
+  // No card is issued (or re-issued) before induction is completed, whatever the earlier status.
+  for (const status of ['Draft', 'Pending verification', 'Verified', 'Pending induction', 'Suspended']) {
+    const waiting = store.createRecord({ module: 'Workforce', type: 'worker', name: `Waiting ${status}`, owner: 'Metro Contractors', status, date: '2026-12-01', meta: {} }, { projectId: PROJECT })
+    assert.equal(store.idCards.ensureCard(waiting.id), null, `no first card while ${status}`)
+    assert.equal(store.idCards.reissueCard(waiting.id, { reason: 'Lost card' }), null, `no re-issue while ${status}`)
+  }
 
   // A photo saved inside the worker record by an older version moves into the photo table on the next start.
   const legacy = store.createRecord({ module: 'Workforce', type: 'worker', name: 'Old Photo', owner: 'Metro Contractors', status: 'Draft', date: '2026-12-01', meta: { photoDataUrl: dataUrl(fakeJpeg(420, 525)), bloodGroup: 'O+' } }, { projectId: PROJECT })
@@ -291,6 +298,87 @@ test('cards: first issue, re-issue, expiry, suspension and older photos moved ou
   assert.equal(reopened.idCards.findCard(longCard.code).status, 'active', 'cards are kept across restarts')
   assert.equal(reopened.idCards.findCard(second.code).status, 'replaced', 'so is the history of older cards')
   reopened.close()
+})
+
+test('a QR card is issued only when the induction workflow completes', () => {
+  const store = createStore(join(tempDir, 'store-induction.sqlite'), { seed: true })
+  try {
+    const worker = store.createRecord({
+      module: 'Workforce', type: 'worker', name: 'Meena New', owner: 'Metro Contractors', status: 'Draft', date: '2026-12-01', trade: 'Electrician',
+      meta: { gender: 'Female', employmentType: 'Contractor', shift: 'Night', phone: '+91 98000 00000' },
+    }, { projectId: PROJECT })
+    const stored = store.getRecord(worker.id, [PROJECT])
+    assert.equal(stored.meta.gender, 'Female')
+    assert.equal(stored.meta.employmentType, 'Contractor')
+    assert.equal(stored.meta.shift, 'Night')
+
+    const step = (action, actorId, role, extra = {}) => store.transitionRecord(worker.id, { action, ...extra }, { projectIds: [PROJECT], actorId, role })
+    assert.equal(store.idCards.ensureCard(worker.id), null, 'no card while Draft')
+
+    const submitted = step('submit_for_verification', 'hr-1', 'workforce_admin', { expectedVersion: worker.version, evidence: { identity_checked: true, eligibility_reviewed: true } })
+    assert.equal(submitted.record.status, 'Pending verification', JSON.stringify(submitted))
+    assert.equal(store.idCards.ensureCard(worker.id), null, 'no card while Pending verification')
+
+    const verified = step('verify_worker', 'hr-2', 'workforce_admin', { expectedVersion: submitted.record.version, reason: 'Identity documents checked', evidence: { identity_checked: true } })
+    assert.equal(verified.record.status, 'Verified', JSON.stringify(verified))
+    assert.equal(store.idCards.ensureCard(worker.id), null, 'no card while Verified')
+
+    const scheduled = step('schedule_induction', 'hr-1', 'workforce_admin', { expectedVersion: verified.record.version })
+    assert.equal(scheduled.record.status, 'Pending induction', JSON.stringify(scheduled))
+    assert.equal(store.idCards.ensureCard(worker.id), null, 'no card while Pending induction')
+    assert.equal(store.idCards.reissueCard(worker.id, { reason: 'Lost card' }), null, 'no re-issue before induction either')
+
+    const completed = step('complete_induction', 'safety-1', 'safety_manager', { expectedVersion: scheduled.record.version, reason: 'Briefing given and PPE issued', evidence: { induction_completed: true } })
+    assert.equal(completed.record.status, 'Active', JSON.stringify(completed))
+
+    const card = store.idCards.ensureCard(worker.id, { name: 'Test' })
+    assert.match(card.code, CODE_PATTERN)
+    assert.equal(card.issueNo, 1)
+    const scan = store.getGateScan(card.code, [PROJECT])
+    assert.equal(scan.found, true)
+    assert.equal(scan.eligible, true, 'the newly issued card works at the gate')
+  } finally {
+    store.close()
+  }
+})
+
+test('a worker waiting for a check can be rejected by someone else, fixed and sent again', () => {
+  const store = createStore(join(tempDir, 'store-reject.sqlite'), { seed: true })
+  try {
+    const worker = store.createRecord({ module: 'Workforce', type: 'worker', name: 'Arun Sent Back', owner: 'Metro Contractors', status: 'Draft', date: '2026-12-01', trade: 'Fitter' }, { projectId: PROJECT })
+    const step = (action, actorId, extra = {}) => store.transitionRecord(worker.id, { action, ...extra }, { projectIds: [PROJECT], actorId, role: 'workforce_admin' })
+    const submitted = step('submit_for_verification', 'hr-1', { expectedVersion: worker.version, evidence: { identity_checked: true, eligibility_reviewed: true } })
+    assert.equal(submitted.record.status, 'Pending verification')
+
+    const own = step('reject_worker', 'hr-1', { expectedVersion: submitted.record.version, reason: 'The ID does not match the person' })
+    assert.equal(own.status, 403, 'the person who sent it cannot reject it either')
+    assert.match(own.error, /another person must check it/)
+    const noReason = step('reject_worker', 'hr-2', { expectedVersion: submitted.record.version })
+    assert.equal(noReason.status, 400)
+
+    const rejected = step('reject_worker', 'hr-2', { expectedVersion: submitted.record.version, reason: 'The ID does not match the person' })
+    assert.equal(rejected.record.status, 'Rejected', JSON.stringify(rejected))
+    assert.equal(store.idCards.ensureCard(worker.id), null, 'no card while rejected')
+
+    const again = step('submit_for_verification', 'hr-1', { expectedVersion: rejected.record.version, evidence: { identity_checked: true, eligibility_reviewed: true } })
+    assert.equal(again.record.status, 'Pending verification', JSON.stringify(again))
+    const verified = step('verify_worker', 'hr-2', { expectedVersion: again.record.version, reason: 'Original ID seen and matches the worker.', evidence: { identity_checked: true } })
+    assert.equal(verified.record.status, 'Verified', JSON.stringify(verified))
+  } finally {
+    store.close()
+  }
+})
+
+test('a worker brought in already waiting for a check can still be checked', () => {
+  const store = createStore(join(tempDir, 'store-imported.sqlite'), { seed: true })
+  try {
+    const worker = store.createRecord({ module: 'Workforce', type: 'worker', name: 'Imported Waiting', owner: 'Metro Contractors', status: 'Pending verification', date: '2026-12-01', trade: 'Mason' }, { projectId: PROJECT })
+    assert.equal(store.canPerformWorkflowAction(worker.id, 'verify_worker', 'hr-1'), true)
+    const verified = store.transitionRecord(worker.id, { action: 'verify_worker', expectedVersion: worker.version, reason: 'Original ID seen and matches the worker.', evidence: { identity_checked: true } }, { projectIds: [PROJECT], actorId: 'hr-1', role: 'workforce_admin' })
+    assert.equal(verified.record.status, 'Verified', JSON.stringify(verified))
+  } finally {
+    store.close()
+  }
 })
 
 // ---------- HTTP ----------
@@ -388,12 +476,9 @@ test('ID cards over HTTP: QR address, re-issue rules, gate scanning and ID Card 
   const arunCard = list.data.cards[ids['WRK-08421']]
   assert.match(arunCard.code, CODE_PATTERN)
   assert.equal(arunCard.verifyUrl, `http://192.168.1.20:3001/verify/${arunCard.code}`)
-  assert.ok(arunCard.qrValue.startsWith(`${arunCard.verifyUrl}#`))
+  assert.equal(arunCard.qrValue, arunCard.verifyUrl, 'the QR holds only the random-code check address')
+  assert.ok(!arunCard.qrValue.includes('#') && !arunCard.qrValue.includes('Arun') && !arunCard.qrValue.includes('WRK-08421'), 'no personal data in the QR value')
   assert.ok(qrVersion(arunCard.qrValue) <= 10)
-  const fragment = new URLSearchParams(arunCard.qrValue.split('#')[1])
-  assert.equal(fragment.get('n'), 'Arun Kumar')
-  assert.equal(fragment.get('no'), 'WRK-08421')
-  assert.equal(fragment.get('o'), 'Metro Contractors')
 
   const again = await api(baseUrl, '/api/id-cards?origin=http://localhost:5173', { projectId: PROJECT, token: contractor })
   assert.equal(again.data.cards[ids['WRK-08421']].code, arunCard.code, 'codes stay the same until a card is re-issued')
@@ -423,7 +508,7 @@ test('ID cards over HTTP: QR address, re-issue rules, gate scanning and ID Card 
   assert.notEqual(newCard.code, arunCard.code)
   assert.equal(newCard.issueNo, 2)
   assert.equal(newCard.validUntil, daysFromToday(365))
-  assert.equal(new URLSearchParams(newCard.qrValue.split('#')[1]).get('u'), daysFromToday(365))
+  assert.equal(newCard.qrValue, newCard.verifyUrl, 'the re-issued QR is likewise only the random-code address')
 
   const oldScan = await api(baseUrl, '/api/gate/scan', { method: 'POST', projectId: PROJECT, token: gate, body: { code: arunCard.qrValue, logDenied: true, gate: 'North Gate' } })
   assert.equal(oldScan.data.found, false)
@@ -441,6 +526,15 @@ test('ID cards over HTTP: QR address, re-issue rules, gate scanning and ID Card 
   const history = await api(baseUrl, `/api/id-cards/${ids['WRK-08421']}/history`, { projectId: PROJECT, token: safetyManager })
   assert.deepEqual(history.data.history.map((card) => [card.issueNo, card.status, card.reason]), [[2, 'active', 'Card lost on site'], [1, 'replaced', 'First card']])
   assert.ok(history.data.history.every((card) => !('code' in card) && card.codeEnd.length === 4), 'the history never shows full card codes')
+
+  // No card for a worker whose induction is not completed, and no re-issue either.
+  const draftWorker = await api(baseUrl, '/api/records', { method: 'POST', projectId: PROJECT, token: hr, body: { module: 'Workforce', type: 'worker', name: 'Not Inducted', owner: 'Metro Contractors', status: 'Draft', date: '2026-12-20' } })
+  assert.equal(draftWorker.status, 201, JSON.stringify(draftWorker.data))
+  const draftList = await api(baseUrl, '/api/id-cards', { projectId: PROJECT, token: hr })
+  assert.equal(draftList.data.cards[draftWorker.data.record.id], undefined, 'a draft worker is issued no card')
+  const draftReissue = await api(baseUrl, `/api/id-cards/${draftWorker.data.record.id}/reissue`, { method: 'POST', projectId: PROJECT, token: safetyOfficer, body: { reason: 'Lost card' } })
+  assert.equal(draftReissue.status, 403)
+  assert.match(draftReissue.data.error, /induction is not completed/i)
 
   // Another project's worker cannot be re-issued from here.
   const other = await api(baseUrl, '/api/records', { method: 'POST', projectId: OTHER_PROJECT, token: hr, body: { module: 'Workforce', type: 'worker', name: 'Prakash M.', owner: 'North Infra Ltd.', status: 'Draft', date: '2026-12-20' } })
@@ -483,6 +577,18 @@ test('public card check: no sign-in, only the allowed details, every status, not
   })
   assert.equal(created.status, 201, JSON.stringify(created.data))
   const ravi = created.data.record.id
+  // Walk the real induction workflow to Active: only then may a card be issued.
+  const transition = async (action, token, extra = {}) => {
+    const response = await api(baseUrl, `/api/records/${ravi}/transitions`, { method: 'POST', projectId: PROJECT, token, body: { action, expectedVersion: extra.expectedVersion, ...extra } })
+    assert.equal(response.status, 200, `${action}: ${JSON.stringify(response.data)}`)
+    return response.data.record
+  }
+  let current = created.data.record
+  current = await transition('submit_for_verification', hr, { expectedVersion: current.version, evidence: { identity_checked: true, eligibility_reviewed: true } })
+  current = await transition('verify_worker', admin, { expectedVersion: current.version, reason: 'Identity documents checked', evidence: { identity_checked: true } })
+  current = await transition('schedule_induction', hr, { expectedVersion: current.version })
+  current = await transition('complete_induction', admin, { expectedVersion: current.version, reason: 'Briefing given and PPE issued', evidence: { induction_completed: true } })
+  assert.equal(current.status, 'Active')
   await api(baseUrl, `/api/photos/worker/${ravi}`, { method: 'PUT', projectId: PROJECT, token: hr, body: { dataUrl: dataUrl(fakeJpeg()) } })
   const cards = await api(baseUrl, '/api/id-cards', { projectId: PROJECT, token: admin })
   const raviCard = cards.data.cards[ravi]
@@ -491,10 +597,10 @@ test('public card check: no sign-in, only the allowed details, every status, not
   const arunCard = cards.data.cards[ids['WRK-08421']]
   const meenaCard = cards.data.cards[ids['WRK-09118']]
 
-  // Draft worker: the card exists but the worker is not cleared yet.
+  // Induction-completed worker: the issued card checks as valid, still without any private fields.
   const pending = await api(baseUrl, `/api/verify/${raviCard.code}`)
   assert.equal(pending.status, 200)
-  assert.equal(pending.data.status, 'pending')
+  assert.equal(pending.data.status, 'valid')
   assert.match(pending.headers.get('x-robots-tag'), /noindex/)
   assert.equal(pending.headers.get('cache-control'), 'no-store')
   assert.deepEqual(Object.keys(pending.data).sort(), ['card', 'checkedAt', 'orgName', 'status', 'timezone'])

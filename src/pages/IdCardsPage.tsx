@@ -1,6 +1,6 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { CalendarClock, Camera, Copy, ExternalLink, IdCard as IdCardIcon, Lock, Printer, RefreshCw, ShieldAlert, ShieldCheck, UserPlus } from 'lucide-react'
-import { useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useApp } from '../lib/app-context'
 import { getRecords } from '../lib/api'
 import {
@@ -13,6 +13,8 @@ import { cn, formatDate, formatDateTime, shortPlace, statusTone, todayISO } from
 import { IdCardBack, IdCardFront, type IdCardData, type IdCardState, type IdCardTone } from '../components/brand/IdCard'
 import { IdCardPrint, type PrintCard, type PrintLayout } from '../components/idcards/IdCardPrint'
 import { PersonPhoto, PersonPhotoPanel } from '../components/idcards/PersonPhoto'
+import { VerificationQueue, VerifyWorkerDialog } from '../components/idcards/WorkerVerification'
+import { AWAITING_CHECK, takeWorkerReviewRequest, WORKER_REVIEW_EVENT } from '../lib/worker-review'
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog'
 import { KpiStrip, type KpiItem } from '../components/ui/kpi'
 import { DropdownMenuItem, MoreMenu } from '../components/ui/menu'
@@ -107,11 +109,29 @@ export function IdCardsPage() {
     queryFn: ({ signal }) => getRecords({ types: ['worker'], limit: 100, sort: 'name' }, signal),
     placeholderData: (previous) => previous,
   })
+  // Finished registrations wait here for someone to check the ID and accept or reject the worker.
+  const waitingQuery = useQuery({
+    queryKey: ['records', projectId, 'id-cards', 'awaiting-check'],
+    queryFn: ({ signal }) => getRecords({ types: ['worker'], status: AWAITING_CHECK, limit: 100, sort: 'updated' }, signal),
+    placeholderData: (previous) => previous,
+  })
+  const waiting = useMemo(() => waitingQuery.data?.records ?? [], [waitingQuery.data])
+  const [reviewId, setReviewId] = useState<string | null>(null)
+  const [reviewOpen, setReviewOpen] = useState(false)
+  const openReview = (workerId: string) => { setReviewId(workerId); setReviewOpen(true) }
+  // A tap on a waiting worker elsewhere (dashboard, notifications, the record) opens that worker's check here.
+  useEffect(() => {
+    const take = () => { const requested = takeWorkerReviewRequest(); if (requested) openReview(requested) }
+    take()
+    window.addEventListener(WORKER_REVIEW_EVENT, take)
+    return () => window.removeEventListener(WORKER_REVIEW_EVENT, take)
+  }, [])
   const cardsQuery = useIdCards()
   const photosQuery = usePhotoIndex()
   const workers = useMemo(() => workersQuery.data?.records ?? [], [workersQuery.data])
   const cards = cardsQuery.data?.cards
   const photoIndex = photosQuery.data
+  const reviewWorker = waiting.find((worker) => worker.id === reviewId) ?? workers.find((worker) => worker.id === reviewId) ?? null
   const canEditPhotos = canChangeWorkerPhotos(context)
   const many = workers.length >= MANY_WORKERS
 
@@ -244,6 +264,8 @@ export function IdCardsPage() {
       )}
       {cardsQuery.isError && <InlineAlert tone="warning" title="QR codes could not be loaded">{(cardsQuery.error as Error).message}</InlineAlert>}
 
+      <VerificationQueue workers={waiting} photoIndex={photoIndex} onReview={openReview} />
+
       <KpiStrip items={figures} hideWhenEmpty label="ID card figures. Press a figure to show only those workers." />
 
       {loading ? (
@@ -339,6 +361,7 @@ export function IdCardsPage() {
       {selected && selectedCard && (
         <ReissueDialog key={`${selected.id}:${selectedCard.issueNo}`} open={reissueOpen} onOpenChange={setReissueOpen} worker={selected} card={selectedCard} />
       )}
+      <VerifyWorkerDialog worker={reviewWorker} photoIndex={photoIndex} open={reviewOpen} onOpenChange={setReviewOpen} onDone={(record) => setSelectedId(record.id)} />
       {printJob && <IdCardPrint cards={printJob.cards} layout={printJob.layout} tone={printJob.tone} projectName={scopeName} onDone={() => setPrintJob(null)} />}
     </div>
   )
@@ -350,8 +373,14 @@ function SelectedCard({ worker, card, state, data, face, onFace, projectName, ph
   projectName?: string; photo: ReactNode; canReissue: boolean; onPrint: () => void; onReissue: () => void; onOpenRecord: () => void; onCopyLink: (card: IdCardInfo) => void
 }) {
   const badge = stateBadge(worker, card, state)
-  // Why a card is refused is worth one line; "pending" and "valid" are already on the badge and on the card.
-  const refusal = card?.blocked ? 'Blocked in ID card control. The gate refuses this card.' : card?.expired ? `Expired on ${formatDate(card.validUntil)}. Issue a new card to renew it.` : null
+  // Why a card is refused (or not issued yet) is worth one line; status is already on the badge and on the card.
+  const refusal = card?.blocked
+    ? 'Blocked in ID card control. The gate refuses this card.'
+    : card?.expired
+      ? `Expired on ${formatDate(card.validUntil)}. Issue a new card to renew it.`
+      : !card && state === 'provisional'
+        ? `No ID card yet. A card is issued only after induction is completed — this worker is ${worker.status}.`
+        : null
   return (
     <div className="surface overflow-hidden">
       <div className="flex flex-wrap items-start gap-x-4 gap-y-3 p-4 sm:p-5">
@@ -396,7 +425,7 @@ function SelectedCard({ worker, card, state, data, face, onFace, projectName, ph
           className="content-start gap-y-3"
           items={[
             { label: 'Valid until', value: card?.validUntil ? formatDate(card.validUntil) : 'Until project exit' },
-            { label: 'Issued', value: card ? `${formatDateTime(card.issuedAt)}${card.issuedByName ? `, by ${issuerName(card.issuedByName)}` : ''}` : formatDate(worker.date) },
+            { label: 'Issued', value: card ? `${formatDateTime(card.issuedAt)}${card.issuedByName ? `, by ${issuerName(card.issuedByName)}` : ''}` : state === 'provisional' ? 'Not issued yet — induction pending' : formatDate(worker.date) },
             { label: 'Company', value: worker.owner },
             { label: 'Blood group', value: textMeta(worker, 'bloodGroup') ?? 'Not recorded' },
             { label: 'Emergency contact', value: textMeta(worker, 'emergencyContact') ?? 'Site control room', wide: true },

@@ -25,6 +25,9 @@ import { CodeTag, ProjectScopeNotice } from '../components/workforce/list'
 
 const DRAFT_KEY = 'sentrava.workerDraft.v2'
 const BLOOD_GROUPS = ['A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-'] as const
+const GENDERS = ['Male', 'Female', 'Other'] as const
+const EMPLOYMENT_TYPES = ['In-house', 'Contractor'] as const
+const SHIFTS = ['Day', 'Night'] as const
 const SKILL_LEVELS = ['Helper', 'Semi-skilled', 'Skilled', 'Supervisor'] as const
 const TRADES = ['Mason', 'Steel fixer', 'Carpenter', 'Electrician', 'Plumber', 'Welder', 'Fitter', 'Scaffolder', 'Rigger', 'Plant operator', 'Helper', 'Safety steward', 'Supervisor', 'Surveyor', 'Other']
 const ID_TYPES = ['Aadhaar', 'PAN', 'Voter ID', 'Driving Licence', 'Passport'] as const
@@ -49,10 +52,13 @@ const schema = z.object({
   phone: z.string().trim().regex(/^[0-9+\s-]{10,16}$/, 'Enter a phone number of 10 to 15 digits'),
   dateOfBirth: dateString.refine((value) => ageOn(value) >= 18, 'The worker must be at least 18 years old').refine((value) => ageOn(value) <= 75, 'Check the date of birth: the age looks wrong'),
   bloodGroup: z.enum(BLOOD_GROUPS, 'Choose the blood group'),
+  gender: z.enum(GENDERS, 'Choose the gender'),
   emergencyContact: z.string().trim().min(6, 'Enter a name, the relationship and a phone number').max(120, 'Keep this under 120 characters'),
   photoDataUrl: z.string().default(''),
   // 2, Contractor and trade
-  contractor: z.string().trim().min(2, 'Enter the contractor’s name').max(90, 'The contractor’s name is too long'),
+  contractor: z.string().trim().min(2, 'Enter the company name').max(90, 'The company name is too long'),
+  employmentType: z.enum(EMPLOYMENT_TYPES, 'Choose in-house or contractor'),
+  shift: z.enum(SHIFTS, 'Choose the shift'),
   trade: z.string().trim().min(2, 'Choose or enter the trade').max(60, 'The trade is too long'),
   skillLevel: z.enum(SKILL_LEVELS),
   joiningDate: dateString,
@@ -94,8 +100,8 @@ type FormOutput = z.output<typeof schema>
 type CheckName = 'docOriginal' | 'docCopy' | 'docAddress' | 'docPolice' | 'docMedical' | 'eligAge' | 'eligMedical' | 'eligRightToWork' | 'eligNoDuplicate' | 'eligConsent' | 'briefingAcknowledged' | 'ppeIssued' | 'declaration'
 
 const emptyDefaults: FormInput = {
-  fullName: '', phone: '', dateOfBirth: '', bloodGroup: '' as FormInput['bloodGroup'], emergencyContact: '', photoDataUrl: '',
-  contractor: '', trade: '', skillLevel: 'Skilled', joiningDate: todayISO(),
+  fullName: '', phone: '', dateOfBirth: '', bloodGroup: '' as FormInput['bloodGroup'], gender: '' as FormInput['gender'], emergencyContact: '', photoDataUrl: '',
+  contractor: '', employmentType: 'Contractor', shift: 'Day', trade: '', skillLevel: 'Skilled', joiningDate: todayISO(),
   idType: 'Aadhaar', idNumber: '', idValidUntil: '', nationality: 'Indian',
   docOriginal: false, docCopy: false, docAddress: false, docPolice: false, docMedical: false, docNotes: '',
   eligAge: false, eligMedical: false, eligRightToWork: false, eligNoDuplicate: false, eligConsent: false,
@@ -117,8 +123,8 @@ const steps = [
 const LAST_STEP = steps.length
 
 const STEP_FIELDS: Record<number, FieldPath<FormInput>[]> = {
-  1: ['fullName', 'phone', 'dateOfBirth', 'bloodGroup', 'emergencyContact'],
-  2: ['contractor', 'trade', 'skillLevel', 'joiningDate'],
+  1: ['fullName', 'phone', 'dateOfBirth', 'bloodGroup', 'gender', 'emergencyContact'],
+  2: ['contractor', 'employmentType', 'shift', 'trade', 'skillLevel', 'joiningDate'],
   3: ['idType', 'idNumber', 'idValidUntil', 'nationality'],
   4: ['docOriginal', 'docCopy', 'docMedical', 'docNotes'],
   5: ['eligAge', 'eligMedical', 'eligRightToWork', 'eligNoDuplicate', 'eligConsent'],
@@ -162,6 +168,9 @@ function isUntouched(values: Record<string, unknown>): boolean {
 function buildMeta(values: FormOutput): Record<string, unknown> {
   return {
     bloodGroup: values.bloodGroup,
+    gender: values.gender,
+    employmentType: values.employmentType,
+    shift: values.shift,
     phone: values.phone,
     emergencyContact: values.emergencyContact,
     dateOfBirth: values.dateOfBirth,
@@ -486,7 +495,7 @@ export function WorkerRegistrationPage() {
                 <CodeTag>{submitted.code}</CodeTag>
                 <Badge tone={statusTone(submitted.record.status)}>{submitted.record.status}</Badge>
               </div>
-              <p className="mt-1.5 text-ui leading-relaxed text-ink-2">Registered. Someone else must now verify the ID before this worker can enter the site.</p>
+              <p className="mt-1.5 text-ui leading-relaxed text-ink-2">Registered. The worker now waits in ID cards, where another person checks the ID and accepts or rejects them.</p>
               <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
                 <Button variant="primary" className="max-sm:h-12" icon={<UserPlus size={16} />} onClick={registerAnother}>Register another worker</Button>
                 <Button variant="secondary" className="max-sm:h-12" onClick={() => openRecord({ id: submitted.record.id, type: 'worker', module: submitted.record.module })}>Open worker record</Button>
@@ -596,7 +605,13 @@ export function WorkerRegistrationPage() {
                       {BLOOD_GROUPS.map((group) => <option key={group} value={group}>{group}</option>)}
                     </select>
                   </Field>
-                  <Field id="emergencyContact" label="Emergency contact" error={errors.emergencyContact?.message}>
+                  <Field id="gender" label="Gender" error={errors.gender?.message}>
+                    <select id="gender" {...register('gender')} className="field" aria-invalid={Boolean(errors.gender)}>
+                      <option value="">Choose</option>
+                      {GENDERS.map((gender) => <option key={gender} value={gender}>{gender}</option>)}
+                    </select>
+                  </Field>
+                  <Field id="emergencyContact" label="Emergency contact" error={errors.emergencyContact?.message} className="sm:col-span-2">
                     <input id="emergencyContact" {...register('emergencyContact')} className="field" placeholder="Name, relationship, phone" autoComplete="off" aria-invalid={Boolean(errors.emergencyContact)} />
                   </Field>
                 </div>
@@ -606,9 +621,19 @@ export function WorkerRegistrationPage() {
             {/* 2, Contractor and trade */}
             {step === 2 && (
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <Field id="contractor" label="Contractor" error={errors.contractor?.message} className="sm:col-span-2">
+                <Field id="contractor" label={values.employmentType === 'In-house' ? 'Company / employer' : 'Contractor company'} error={errors.contractor?.message} className="sm:col-span-2">
                   <input id="contractor" {...register('contractor')} className="field" list="contractor-suggestions" autoComplete="off" aria-invalid={Boolean(errors.contractor)} />
                   <datalist id="contractor-suggestions">{contractorNames.map((name) => <option key={name} value={name} />)}</datalist>
+                </Field>
+                <Field id="employmentType" label="Employment type" error={errors.employmentType?.message}>
+                  <select id="employmentType" {...register('employmentType')} className="field" aria-invalid={Boolean(errors.employmentType)}>
+                    {EMPLOYMENT_TYPES.map((type) => <option key={type} value={type}>{type}</option>)}
+                  </select>
+                </Field>
+                <Field id="shift" label="Shift" error={errors.shift?.message}>
+                  <select id="shift" {...register('shift')} className="field" aria-invalid={Boolean(errors.shift)}>
+                    {SHIFTS.map((shift) => <option key={shift} value={shift}>{shift}</option>)}
+                  </select>
                 </Field>
                 <Field id="trade" label="Trade" error={errors.trade?.message}>
                   <input id="trade" {...register('trade')} className="field" list="trade-suggestions" autoComplete="off" aria-invalid={Boolean(errors.trade)} />
@@ -723,6 +748,9 @@ export function WorkerRegistrationPage() {
                   columns={3}
                   className="grid-cols-2 gap-x-4"
                   items={[
+                    { label: 'Gender', value: (values.gender as string) || '' },
+                    { label: 'Employment', value: `${(values.employmentType as string) || ''}${values.contractor ? ` · ${values.contractor as string}` : ''}` },
+                    { label: 'Shift', value: (values.shift as string) || '' },
                     { label: 'Mobile number', value: (values.phone as string) || '' },
                     { label: 'Date of birth', value: values.dateOfBirth ? `${formatDate(values.dateOfBirth as string)}${age > 0 ? `, age ${age}` : ''}` : '' },
                     { label: 'Government ID', value: `${(values.idType as string) || 'ID'}${values.idNumber ? `, ${maskId(values.idNumber as string)}` : ''}` },

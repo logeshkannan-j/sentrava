@@ -2,14 +2,14 @@ import type { LucideIcon } from 'lucide-react'
 import {
   Activity, AlertTriangle, ArrowUpFromLine, BadgeCheck, BarChart3, Bell, BookOpen, Building2, CalendarCheck, Car, Contact,
   ClipboardCheck, ClipboardList, DoorOpen, Eye, FileBarChart, FileSearch, FileText, FileUp, FileWarning, FlaskConical, FolderKanban, FolderLock, Glasses, GraduationCap,
-  HardHat, HeartPulse, House, IdCard, KeyRound, Layers, LayoutDashboard, Leaf, LifeBuoy, ListChecks, Mail, Map, MessageCircle, PackageCheck, Plug, Radar, ScanLine, ScrollText,
+  HardHat, HeartPulse, House, IdCard, KeyRound, Layers, LayoutDashboard, Leaf, LifeBuoy, ListChecks, Mail, Map, MapPin, MessageCircle, PackageCheck, Plug, Radar, ScanLine, ScrollText,
   SearchCheck, Server, Settings, ShieldAlert, ShieldCheck, Siren, Sparkles, TrendingUp, UserCheck, UserCog, UserPlus, Users, Wrench,
 } from 'lucide-react'
 import type { LucideProps } from 'lucide-react'
 import { registerCatalog } from './registers'
 import type { ApiContext } from './types'
 
-export type NavKind = 'dashboard' | 'command-centre' | 'project-overview' | 'projects' | 'gate-dashboard' | 'gate-terminal' | 'worker-registration'
+export type NavKind = 'dashboard' | 'command-centre' | 'project-overview' | 'projects' | 'gate-dashboard' | 'gate-terminal' | 'security-gate' | 'worker-registration'
   | 'id-cards' | 'ai' | 'analytics' | 'reports' | 'predictive-risk' | 'notifications' | 'permissions' | 'audit' | 'system' | 'settings' | 'records'
   | 'departments' | 'users' | 'whatsapp' | 'downloads' | 'monthly-report'
   | 'staff-directory' | 'security-team' | 'id-card-control' | 'legal-documents' | 'induction-documents'
@@ -119,6 +119,7 @@ const rawNavItems: RawNavItem[] = [
   // SECURITY & ACCESS
   { key: 'gate-dashboard', label: 'Gate dashboard', short: 'Gate', module: 'Gate Dashboard', group: 'security', icon: DoorOpen, kind: 'gate-dashboard', description: 'Who and what has come through the gate: workers, visitors and vehicles.' },
   { key: 'worker-entry', label: 'Worker entry and exit', module: 'Worker Entry / Exit', keywords: 'gate terminal scan QR', group: 'security', icon: ScanLine, kind: 'gate-terminal', description: 'The gate terminal: scan an ID card to let a worker in or out.' },
+  { key: 'security-gate', label: 'Security Gate', short: 'Gate setup', module: 'Security Gate', keywords: 'gates gps location radius site zone setup', group: 'security', icon: MapPin, kind: 'security-gate', description: 'Set up the site gates: name, area and GPS point with the radius scanning is allowed within.' },
   { key: 'visitors', label: 'Visitor management', group: 'security', icon: UserCheck, kind: 'records', types: ['visitor'], create: create('visitor', 'Visitor Management', 'Pending', 'VIS', 'Pre-register visitor', 'Visit date') },
   { key: 'vehicles', label: 'Vehicle management', group: 'security', icon: Car, kind: 'records', types: ['vehicle'], create: create('vehicle', 'Vehicle Management', 'Scheduled', 'VEH', 'Register vehicle', 'Expected date') },
   { key: 'materials', label: 'Material gate pass', group: 'security', icon: PackageCheck, kind: 'records', types: ['material'], create: create('material', 'Material Gate Pass', 'Pending', 'MGP', 'New material gate pass', 'Movement date') },
@@ -550,7 +551,7 @@ export function navKeyForRegisterType(type: string): string | null {
   return key && navByKey[key] && navByKey[key].kind !== 'dashboard' ? key : null
 }
 
-type NavScope = Pick<ApiContext, 'allowedTypes' | 'canUseGate' | 'canManageUsers' | 'createTypes' | 'departments' | 'hasMonthlyReports'
+type NavScope = Pick<ApiContext, 'allowedTypes' | 'canUseGate' | 'canManageUsers' | 'createTypes' | 'departments' | 'hasMonthlyReports' | 'isAdmin' | 'role'
   | 'canViewSecurityTeam' | 'canViewIdCardControl' | 'canViewLegalDocs' | 'canViewInductionDocs'>
 
 /**
@@ -562,6 +563,7 @@ export function canViewNavItem(item: NavItem, scope: NavScope | null | undefined
   const allowed = scope.allowedTypes ?? '*'
   const canView = (type: string) => allowed === '*' || allowed.includes(type)
   if (item.kind === 'gate-dashboard' || item.kind === 'gate-terminal') return Boolean(scope.canUseGate)
+  if (item.kind === 'security-gate') return Boolean(scope.isAdmin || scope.canUseGate || ['workforce_admin', 'safety_manager', 'safety_officer'].includes(scope.role ?? ''))
   if (item.kind === 'users') return Boolean(scope.canManageUsers)
   // The onboarding wizard creates worker records; viewing safety induction does not grant that.
   if (item.kind === 'worker-registration') return canCreateType('worker', scope)

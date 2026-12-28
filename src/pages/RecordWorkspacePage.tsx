@@ -454,7 +454,7 @@ function RegisterPage({ item }: { item: NavItem }) {
           search={search}
           onSearchChange={setSearch}
           searchPlaceholder={`Search ${things}`}
-          onRowClick={(row) => openRecord({ id: row.id, type: row.type, module: row.module })}
+          onRowClick={(row) => openRecord({ id: row.id, type: row.type, module: row.module, status: row.status })}
           onExport={exportRows}
           exportLabel="Export"
           summary={showStatusBar ? (

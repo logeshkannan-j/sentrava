@@ -263,7 +263,7 @@ export function DashboardPage() {
     setSavedLayoutsValue((current: unknown) => readSavedLayouts(current).filter((item) => item.name !== name))
     toast.toast({ title: `Layout “${name}” deleted`, variant: 'info' })
   }
-  const open = (record: RecordRow) => openRecord({ id: record.id, type: record.type, module: record.module })
+  const open = (record: RecordRow) => openRecord({ id: record.id, type: record.type, module: record.module, status: record.status })
 
   const renderWidget = (id: WidgetId): ReactNode => {
     switch (id) {

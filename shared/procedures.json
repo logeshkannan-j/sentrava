@@ -1788,6 +1788,16 @@
           "evidence": [
             "Note of the reason for suspension"
           ]
+        },
+        "Rejected": {
+          "do": [
+            "Do not let the worker on site.",
+            "Tell the contractor what was wrong, for example an ID that does not match or a missing document.",
+            "Fix the details, then send the worker for verification again."
+          ],
+          "evidence": [
+            "The reason the worker was sent back"
+          ]
         }
       }
     },

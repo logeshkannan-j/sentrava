@@ -17,6 +17,7 @@ import { Skeleton, KpiSkeleton, TableSkeleton } from './components/ui/states'
 import { useIdle, useLocalStorageState, useMediaQuery } from './lib/hooks'
 import { downloadSectionForNavKey } from './lib/downloads'
 import { TOUR_START_EVENT, tourSeenHere } from './lib/tour'
+import { AWAITING_CHECK, requestWorkerReview } from './lib/worker-review'
 
 // Every page, and everything not needed for the first screen, is loaded only when it is first used.
 const loadCommandPalette = () => import('./components/layout/CommandPalette')
@@ -41,6 +42,7 @@ const pageLoaders = {
   projects: () => import('./pages/ProjectsPage').then((m) => ({ default: m.ProjectsPage })),
   'gate-dashboard': () => import('./pages/GateDashboardPage').then((m) => ({ default: m.GateDashboardPage })),
   'gate-terminal': () => import('./pages/GateTerminalPage').then((m) => ({ default: m.GateTerminalPage })),
+  'security-gate': () => import('./pages/SecurityGatePage').then((m) => ({ default: m.SecurityGatePage })),
   'worker-registration': () => import('./pages/WorkerRegistrationPage').then((m) => ({ default: m.WorkerRegistrationPage })),
   'id-cards': () => import('./pages/IdCardsPage').then((m) => ({ default: m.IdCardsPage })),
   ai: () => import('./pages/BiggiePage').then((m) => ({ default: m.BiggiePage })),
@@ -71,6 +73,7 @@ const ProjectOverviewPage = lazy(pageLoaders['project-overview'])
 const ProjectsPage = lazy(pageLoaders.projects)
 const GateDashboardPage = lazy(pageLoaders['gate-dashboard'])
 const GateTerminalPage = lazy(pageLoaders['gate-terminal'])
+const SecurityGatePage = lazy(pageLoaders['security-gate'])
 const WorkerRegistrationPage = lazy(pageLoaders['worker-registration'])
 const IdCardsPage = lazy(pageLoaders['id-cards'])
 const BiggiePage = lazy(pageLoaders.ai)
@@ -185,7 +188,7 @@ function readInitialRecent(): string[] {
 }
 
 /** Pages for the phone's bottom bar, in order of preference; the first four the role may open are shown, then Menu. */
-const mobileNavKeys = ['dashboard', 'departments', 'permits', 'gate-dashboard', 'worker-registration', 'whatsapp', 'ai']
+const mobileNavKeys = ['dashboard', 'departments', 'permits', 'gate-dashboard', 'security-gate', 'worker-registration', 'whatsapp', 'ai']
 const MOBILE_NAV_PAGES = 4
 
 export default function App({ onReady }: { onReady?: () => void }) {
@@ -451,9 +454,15 @@ export default function App({ onReady }: { onReady?: () => void }) {
     setLocked(true)
   }, [])
 
-  const openRecord = useCallback((record: { id: string; type?: string; module?: string }) => {
+  const openRecord = useCallback((record: { id: string; type?: string; module?: string; status?: string }) => {
+    // A finished registration is checked in ID cards, where Accept and Reject are.
+    if (record.type === 'worker' && record.status === AWAITING_CHECK) {
+      requestWorkerReview(record.id)
+      navigate('id-cards')
+      return
+    }
     setPendingRecord({ id: record.id, type: record.type, module: record.module, nonce: Date.now() })
-  }, [])
+  }, [navigate])
 
   const warmPage = useCallback((key: string) => warmPageCode(key), [])
   const warmCommandPalette = useCallback(() => { void loadCommandPalette().catch(() => undefined) }, [])
@@ -559,6 +568,7 @@ export default function App({ onReady }: { onReady?: () => void }) {
       case 'projects': return <ProjectsPage />
       case 'gate-dashboard': return <GateDashboardPage />
       case 'gate-terminal': return <GateTerminalPage />
+      case 'security-gate': return <SecurityGatePage />
       case 'worker-registration': return <WorkerRegistrationPage />
       case 'id-cards': return <IdCardsPage />
       case 'ai': return <BiggiePage chat={aiChat} />

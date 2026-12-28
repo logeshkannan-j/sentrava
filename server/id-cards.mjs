@@ -71,33 +71,19 @@ export function isLocalAddress(base) {
 }
 
 /**
- * The address printed in a card's QR: "<base>/verify/<code>#n=...&o=...". The part after "#" is a short copy of the
- * printed details; browsers never send it to the server. Optional details are dropped until the address fits.
+ * The address printed in a card's QR: "<base>/verify/<code>" and nothing else. The QR holds only the
+ * random card code — no name or other personal data — so anyone who photographs the QR learns no more
+ * than the code itself. The details a person needs are looked up from that code when it is checked.
+ * (Cards printed by older versions carried a "#n=..." fragment; scanners still accept those addresses,
+ * the fragment is simply never sent to the server.)
  */
-export function buildCardQrValue(base, code, details = {}) {
-  const address = `${base}/verify/${code}`
-  const fields = [
-    ['n', details.name, 40], ['o', details.company, 40], ['t', details.trade, 30],
-    ['p', details.project, 40], ['no', details.cardNumber, 24], ['u', details.validUntil, 10],
-  ].filter(([, value]) => typeof value === 'string' && value.trim())
-  const build = (list, nameMax = 40) => {
-    const params = new URLSearchParams()
-    for (const [key, value, max] of list) params.set(key, value.trim().replace(/\s+/g, ' ').slice(0, key === 'n' ? nameMax : max))
-    const fragment = params.toString()
-    return fragment ? `${address}#${fragment}` : address
-  }
-  let kept = fields
-  let value = build(kept)
-  for (const key of ['p', 't', 'o', 'u']) {
-    if (Buffer.byteLength(value) <= QR_VALUE_MAX_BYTES) break
-    kept = kept.filter(([name]) => name !== key)
-    value = build(kept)
-  }
-  for (const nameMax of [24, 12]) {
-    if (Buffer.byteLength(value) <= QR_VALUE_MAX_BYTES) break
-    value = build(kept, nameMax)
-  }
-  return Buffer.byteLength(value) <= QR_VALUE_MAX_BYTES ? value : address
+export function buildCardQrValue(base, code) {
+  return `${base}/verify/${code}`
+}
+
+/** Induction is complete only once the worker workflow has moved the worker to Active (or through the gate). */
+export function hasCompletedInduction(status) {
+  return GATE_STATUSES.includes(status)
 }
 
 // ---------- Image checks (by content, never by the name or type the browser claims) ----------
@@ -319,12 +305,16 @@ export function createIdCardStore(db) {
     return toCard(db.prepare('SELECT * FROM id_card_issues WHERE id = ?').get(id))
   }
 
-  /** The worker's current card, issuing the first one when the worker has none yet. */
+  /**
+   * The worker's current card, issuing the first one when the worker has none yet — but a card is
+   * issued only after induction is completed (the worker workflow reaching Active). A card that
+   * already exists keeps working through suspension and reinstatement, so it is returned as-is.
+   */
   function ensureCard(workerId, actor = {}) {
     const existing = activeCardRow(workerId)
     if (existing) return toCard(existing)
     const worker = getWorkerRow(workerId)
-    if (!worker) return null
+    if (!worker || !hasCompletedInduction(worker.status)) return null
     return insertCard(worker, { validUntil: defaultValidUntil(worker), reason: 'First card' }, actor)
   }
 
@@ -346,7 +336,7 @@ export function createIdCardStore(db) {
   /** Replace the worker's card with a new one. The old card code stops working immediately. */
   function reissueCard(workerId, { reason, validUntil }, actor = {}) {
     const worker = getWorkerRow(workerId)
-    if (!worker) return null
+    if (!worker || !hasCompletedInduction(worker.status)) return null
     const now = nowIso()
     db.exec('BEGIN')
     try {

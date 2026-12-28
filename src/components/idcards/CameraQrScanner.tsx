@@ -1,7 +1,8 @@
-// Read a QR code with the device camera (see src/lib/camera-scan.ts for which browsers can).
+// Read a QR code with the device camera: the browser's own BarcodeDetector where it has one
+// (Chrome on Android), otherwise the bundled jsQR reader on a canvas (Safari/Firefox).
 import { SwitchCamera, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { CAMERA_SUPPORT_MESSAGE, detectorClass } from '../../lib/camera-scan'
+import { detectorClass } from '../../lib/camera-scan'
 import { Button } from '../ui/primitives'
 
 export function CameraQrScanner({ onResult, onClose }: { onResult: (value: string) => void; onClose: () => void }) {
@@ -25,7 +26,8 @@ export function CameraQrScanner({ onResult, onClose }: { onResult: (value: strin
     let timer = 0
     const Detector = detectorClass()
     const start = async () => {
-      if (!Detector) { setError(CAMERA_SUPPORT_MESSAGE['no-reader']); return }
+      if (!navigator.mediaDevices?.getUserMedia) { setError('No camera is available in this browser. Type the ID instead.'); return }
+      const jsQr = Detector ? null : (await import('jsqr')).default
       try {
         const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false })
         if (cancelled) { stream.getTracks().forEach((track) => track.stop()); return }
@@ -37,13 +39,24 @@ export function CameraQrScanner({ onResult, onClose }: { onResult: (value: strin
         await video.play().catch(() => undefined)
         setReady(true)
         navigator.mediaDevices.enumerateDevices().then((devices) => { if (!cancelled) setCameras(devices.filter((device) => device.kind === 'videoinput').length) }).catch(() => undefined)
-        const detector = new Detector({ formats: ['qr_code'] })
+        const detector = Detector ? new Detector({ formats: ['qr_code'] }) : null
+        const canvas = document.createElement('canvas')
+        const context = canvas.getContext('2d', { willReadFrequently: true })
         const tick = async () => {
           if (cancelled || doneRef.current) return
           try {
-            if (video.readyState >= 2) {
-              const found = await detector.detect(video)
-              const value = found.find((item) => item.rawValue)?.rawValue
+            if (video.readyState >= 2 && video.videoWidth > 0) {
+              let value: string | undefined
+              if (detector) {
+                const found = await detector.detect(video)
+                value = found.find((item) => item.rawValue)?.rawValue
+              } else if (jsQr && context) {
+                canvas.width = video.videoWidth
+                canvas.height = video.videoHeight
+                context.drawImage(video, 0, 0, canvas.width, canvas.height)
+                const image = context.getImageData(0, 0, canvas.width, canvas.height)
+                value = jsQr(image.data, image.width, image.height, { inversionAttempts: 'dontInvert' })?.data || undefined
+              }
               if (value && !doneRef.current) {
                 doneRef.current = true
                 navigator.vibrate?.(60)

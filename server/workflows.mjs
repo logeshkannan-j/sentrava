@@ -15,6 +15,18 @@ const transitions = {
       roles: ['org_admin', 'project_admin', 'workforce_admin'],
       evidence: ['identity_checked'],
       reason: true,
+    }, {
+      // Sent back: the ID or documents did not match. The registration is fixed and sent again.
+      action: 'reject_worker',
+      to: 'Rejected',
+      roles: ['org_admin', 'project_admin', 'workforce_admin'],
+      reason: true,
+    }],
+    Rejected: [{
+      action: 'submit_for_verification',
+      to: 'Pending verification',
+      roles: ['org_admin', 'project_admin', 'workforce_admin'],
+      evidence: ['identity_checked', 'eligibility_reviewed'],
     }],
     Verified: [{
       action: 'schedule_induction',

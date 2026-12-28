@@ -5,7 +5,7 @@ import {
   canControlIdCards, canCreateRecord, canManageStaff, canUseGate, canViewIdCardControl, canViewType,
 } from './access.mjs'
 import {
-  PERSON_TYPES, PHOTO_MAX_BYTES, buildCardQrValue, isLocalAddress, normalizeCardCode, normalizeScanBase, parsePhotoUpload, todayIn,
+  PERSON_TYPES, PHOTO_MAX_BYTES, buildCardQrValue, hasCompletedInduction, isLocalAddress, normalizeCardCode, normalizeScanBase, parsePhotoUpload, todayIn,
 } from './id-cards.mjs'
 
 const ADMIN_ROLES = new Set(['org_admin', 'project_admin'])
@@ -164,15 +164,11 @@ function scanBaseFor(store, url, request) {
 }
 
 function cardView(card, worker, project, base, store) {
-  const meta = (() => { try { return JSON.parse(worker.meta_json || '{}') } catch { return {} } })()
-  const details = {
-    name: worker.name, company: worker.owner ?? '', trade: worker.trade || (typeof meta.designation === 'string' ? meta.designation : ''),
-    project: project?.name ?? '', cardNumber: worker.reference, validUntil: card.validUntil,
-  }
   return {
     workerId: worker.id, code: card.code, issueNo: card.issueNo, validUntil: card.validUntil, issuedAt: card.issuedAt,
     issuedByName: card.issuedByName, reason: card.reason,
-    verifyUrl: `${base}/verify/${card.code}`, qrValue: buildCardQrValue(base, card.code, details),
+    // The QR carries only this address with the random code — no personal data (see buildCardQrValue).
+    verifyUrl: `${base}/verify/${card.code}`, qrValue: buildCardQrValue(base, card.code),
     blocked: store.idCards.controlStatus(worker.id) === 'rejected',
     expired: Boolean(card.validUntil) && card.validUntil < todayIn(orgDetails(store).timezone),
   }
@@ -235,6 +231,7 @@ export async function handleIdCardRoutes(request, response, url, context, store)
     if (!canReissueCards(context.role)) { sendJson(response, 403, { error: 'Only administrators, the HR / workforce team and the safety team can issue new ID cards.' }); return true }
     const worker = idCards.getWorkerRow(decodeId(reissueMatch[1]))
     if (!worker || !context.projectIds.includes(worker.project_id)) { sendJson(response, 404, { error: 'Worker not found in the selected project.' }); return true }
+    if (!hasCompletedInduction(worker.status)) { sendJson(response, 403, { error: 'Induction is not completed for this worker yet, so no ID card can be issued.' }); return true }
     const body = await readBody(request, 16 * 1024)
     const reason = typeof body.reason === 'string' ? body.reason.trim() : ''
     if (reason.length < 3 || reason.length > 200) { sendJson(response, 400, { error: 'Give a reason for the new card (3 to 200 characters), for example "Card lost".' }); return true }

@@ -144,7 +144,7 @@ export function titleCase(value: string): string {
 
 export function humanizeAction(action: string): string {
   const map: Record<string, string> = {
-    submit_for_verification: 'Submit for verification', verify_worker: 'Verify worker', schedule_induction: 'Schedule induction',
+    submit_for_verification: 'Submit for verification', verify_worker: 'Verify worker', reject_worker: 'Reject worker', schedule_induction: 'Schedule induction',
     complete_induction: 'Complete induction', suspend_worker: 'Suspend worker', reinstate_worker: 'Reinstate worker',
     submit_for_approval: 'Submit for approval', approve_permit: 'Approve permit', activate_permit: 'Activate permit', close_permit: 'Close permit',
     assign_corrective_action: 'Assign corrective action', verify_corrective_action: 'Verify corrective action',

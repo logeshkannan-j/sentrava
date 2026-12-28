@@ -76,7 +76,7 @@ export function CommandCentrePage() {
     )
   }
 
-  const open = (record: { id: string; type?: string; module?: string }) => openRecord({ id: record.id, type: record.type, module: record.module })
+  const open = (record: { id: string; type?: string; module?: string; status?: string }) => openRecord({ id: record.id, type: record.type, module: record.module, status: record.status })
   const openZone = (zoneId: string) => {
     try { sessionStorage.setItem(ZONE_KEY, zoneId) } catch { /* storage is off: the map opens on its first zone */ }
     navigate('project-overview')

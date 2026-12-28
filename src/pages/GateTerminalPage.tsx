@@ -1,12 +1,12 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowDownLeft, ArrowUpRight, Camera, Check, LogIn, LogOut, ShieldAlert, Users, X } from 'lucide-react'
+import { ArrowDownLeft, ArrowUpRight, Camera, Check, LocateFixed, LogIn, LogOut, MapPin, ShieldAlert, Users, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { useApp } from '../lib/app-context'
 import { ApiError, gateAction, gateScan, getGate } from '../lib/api'
 import { useLocalStorageState, useMediaQuery } from '../lib/hooks'
 import type { GateEvent, GateScan } from '../lib/types'
-import { cn, formatTime } from '../lib/utils'
+import { cn, formatDate, formatTime } from '../lib/utils'
 import { KpiStrip, SafetySign, type KpiItem } from '../components/ui/kpi'
 import { Button, PageHeader, Panel, RefreshButton, SignMark } from '../components/ui/primitives'
 import { ErrorState, InlineAlert } from '../components/ui/states'
@@ -15,6 +15,8 @@ import { WorkerPortrait } from '../components/brand/WorkerPortrait'
 import { CameraQrScanner } from '../components/idcards/CameraQrScanner'
 import { RowsSkeleton } from '../components/workforce/list'
 import { CAMERA_SUPPORT_MESSAGE, cameraScanSupport, type CameraScanSupport } from '../lib/camera-scan'
+import { distanceM, getCurrentGpsReading, isFreshReading } from '../lib/gate-location'
+import type { GateGpsReading } from '../lib/types'
 import { photoPath, usePhotoSrc } from '../lib/id-cards'
 
 /** How the card was read. It is saved with every movement in the gate register. */
@@ -86,10 +88,17 @@ export function GateTerminalPage() {
   const { projectId, projects, setProjectId } = useApp()
   const queryClient = useQueryClient()
   const [gate, setGate] = useLocalStorageState<string>('sentrava.gateTerminal.gate', '')
+  const [gateId, setGateId] = useLocalStorageState<string>('sentrava.gateTerminal.gateId', '')
+  const [gps, setGps] = useState<GateGpsReading | null>(null)
+  const [scanGps, setScanGps] = useState<GateGpsReading | null>(null)
+  const [gpsBusy, setGpsBusy] = useState(false)
+  const [gpsError, setGpsError] = useState('')
+  const gpsErrorRef = useRef('')
   const [method, setMethod] = useLocalStorageState<Method>('sentrava.gateTerminal.method', 'QR scan')
   const [code, setCode] = useState('')
   const [checked, setChecked] = useState('')
   const [scan, setScan] = useState<GateScan | null>(null)
+  const [manualReason, setManualReason] = useState('')
   const [scanning, setScanning] = useState(false)
   const [acting, setActing] = useState(false)
   const [logging, setLogging] = useState(false)
@@ -109,13 +118,41 @@ export function GateTerminalPage() {
   const data = gateQuery.data
   const readOnlyScope = projectId === 'all'
 
-  // The site's own gates; a site without a gate list has one main gate, and then there is nothing to choose.
+  // Administrator-set gates with GPS points win; a site without any keeps the older gate names.
+  // With exactly one security gate it is selected automatically and there is nothing to choose.
+  const securityGates = useMemo(() => data?.securityGates ?? [], [data])
+  const activeSecurityGate = securityGates.find((entry) => entry.id === gateId) ?? securityGates[0] ?? null
   const gates = useMemo(() => {
     const names = (data?.gateLocations ?? []).map((location) => location.name).filter(Boolean)
     return names.length > 0 ? names : ['Main Gate']
   }, [data])
-  const activeGate = gates.includes(gate) || (!data && gate) ? gate : gates[0]
-  const severalGates = gates.length > 1
+  const activeGate = activeSecurityGate?.name ?? (gates.includes(gate) || (!data && gate) ? gate : gates[0])
+  const severalGates = activeSecurityGate ? securityGates.length > 1 : gates.length > 1
+
+  /** Take a fresh GPS reading (reusing one taken moments ago), remembering why it failed when it does. */
+  const captureGps = useCallback(async (force = false): Promise<GateGpsReading | null> => {
+    if (!force && isFreshReading(gps)) return gps
+    setGpsBusy(true)
+    setGpsError('')
+    gpsErrorRef.current = ''
+    try {
+      const reading = await getCurrentGpsReading()
+      setGps(reading)
+      return reading
+    } catch (error) {
+      const message = (error as Error).message
+      setGpsError(message)
+      gpsErrorRef.current = message
+      return null
+    } finally {
+      setGpsBusy(false)
+    }
+  }, [gps])
+
+  const gpsDistanceM = gps && activeSecurityGate
+    ? Math.round(distanceM({ lat: activeSecurityGate.lat, lng: activeSecurityGate.lng }, gps))
+    : null
+  const gpsZoneOk = Boolean(gps && activeSecurityGate && gpsDistanceM !== null && gpsDistanceM <= activeSecurityGate.radiusM && gps.accuracyM <= 75 && isFreshReading(gps))
   const mode = METHODS.some((item) => item.value === method) ? method : 'QR scan'
 
   const focusInput = useCallback(() => {
@@ -138,6 +175,8 @@ export function GateTerminalPage() {
   const clear = useCallback(() => {
     scanSeq.current += 1
     setScan(null)
+    setScanGps(null)
+    setManualReason('')
     setOutcome(null)
     setProblem(null)
     setCameraNote('')
@@ -162,7 +201,25 @@ export function GateTerminalPage() {
     setProblem(null)
     setCameraNote('')
     try {
-      const result = await gateScan({ code: value, gate: activeGate, direction: 'IN' })
+      // A gate with a GPS point needs this device's location before anything is checked; the server
+      // makes the final decision, this only avoids opening the camera somewhere it cannot pass.
+      let reading: GateGpsReading | undefined
+      if (activeSecurityGate) {
+        const captured = await captureGps()
+        if (seq !== scanSeq.current) return
+        if (!captured) {
+          setProblem({ title: 'Location needed', message: gpsErrorRef.current || 'Location is needed to scan at this gate. Turn on location on this device and scan again.' })
+          focusInput()
+          return
+        }
+        reading = captured
+        setScanGps(captured)
+      }
+      const result = await gateScan({
+        code: value, gate: activeGate, direction: 'IN',
+        ...(activeSecurityGate?.id ? { gateId: activeSecurityGate.id } : {}),
+        ...(reading ? { gps: reading } : {}),
+      })
       if (seq !== scanSeq.current) return
       setScan(result)
       setChecked(result.code || value.toUpperCase())
@@ -175,7 +232,7 @@ export function GateTerminalPage() {
     } finally {
       if (seq === scanSeq.current) setScanning(false)
     }
-  }, [activeGate, focusInput, readOnlyScope])
+  }, [activeGate, activeSecurityGate, captureGps, focusInput, readOnlyScope])
 
   const confirmMovement = useCallback(async () => {
     if (!scan?.found || !scan.eligible || !scan.suggestedDirection || acting) return
@@ -183,7 +240,13 @@ export function GateTerminalPage() {
     setActing(true)
     setProblem(null)
     try {
-      const response = await gateAction({ code: scan.code, direction, gate: activeGate, method: kindMethod(scan.kind, mode), logDenied: false })
+      const reading = scanGps ?? gps
+      const response = await gateAction({
+        code: scan.code, direction, gate: activeGate, method: kindMethod(scan.kind, mode), logDenied: false,
+        ...(scan.gateId ? { gateId: scan.gateId } : activeSecurityGate?.id ? { gateId: activeSecurityGate.id } : {}),
+        ...(reading ? { gps: reading } : {}),
+        ...(mode === 'Manual entry' ? { reason: manualReason.trim() } : {}),
+      })
       scanSeq.current += 1
       setOutcome({ kind: 'recorded', direction, name: response.event.name || scan.name || scan.code, code: response.event.code || scan.code })
       invalidateGate()
@@ -198,7 +261,7 @@ export function GateTerminalPage() {
     } finally {
       setActing(false)
     }
-  }, [acting, activeGate, invalidateGate, mode, scan])
+  }, [acting, activeGate, activeSecurityGate, gps, invalidateGate, manualReason, mode, scan, scanGps])
 
   const recordRefusal = useCallback(async () => {
     if (logging || readOnlyScope || !scan) return
@@ -207,12 +270,17 @@ export function GateTerminalPage() {
     setLogging(true)
     setProblem(null)
     try {
+      const refusalGate = {
+        ...(scan.gateId ? { gateId: scan.gateId } : activeSecurityGate?.id ? { gateId: activeSecurityGate.id } : {}),
+        ...((scanGps ?? gps) ? { gps: (scanGps ?? gps) as GateGpsReading } : {}),
+        ...(mode === 'Manual entry' && manualReason.trim() ? { reason: manualReason.trim() } : {}),
+      }
       if (!scan.found) {
-        await gateScan({ code: target, logDenied: true, gate: activeGate, direction: 'IN' })
+        await gateScan({ code: target, logDenied: true, gate: activeGate, direction: 'IN', ...refusalGate })
       } else {
         // The gate action records the refused attempt and then rejects the movement, so its refusal is the expected answer.
         try {
-          await gateAction({ code: target, direction: scan.suggestedDirection ?? 'IN', gate: activeGate, method: kindMethod(scan.kind, mode), logDenied: true })
+          await gateAction({ code: target, direction: scan.suggestedDirection ?? 'IN', gate: activeGate, method: kindMethod(scan.kind, mode), logDenied: true, ...refusalGate })
         } catch (caught) {
           if (!(caught instanceof ApiError)) throw caught
         }
@@ -225,7 +293,7 @@ export function GateTerminalPage() {
     } finally {
       setLogging(false)
     }
-  }, [activeGate, checked, invalidateGate, logging, mode, readOnlyScope, scan])
+  }, [activeGate, activeSecurityGate, checked, gps, invalidateGate, logging, manualReason, mode, readOnlyScope, scan, scanGps])
 
   const canUseCamera = cameraSupport === 'yes'
   const openCamera = useCallback(() => {
@@ -340,6 +408,9 @@ export function GateTerminalPage() {
               problem={problem}
               acting={acting}
               logging={logging}
+              manualRequired={mode === 'Manual entry'}
+              manualReason={manualReason}
+              onManualReasonChange={setManualReason}
               onConfirm={() => void confirmMovement()}
               onRefuse={() => void recordRefusal()}
               onCancel={reset}
@@ -347,7 +418,16 @@ export function GateTerminalPage() {
           ) : (
             <div className="p-4 sm:p-6">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-                {severalGates && (
+                {severalGates && (activeSecurityGate ? (
+                  <select
+                    value={activeSecurityGate.id}
+                    onChange={(event) => { setGateId(event.target.value); reset() }}
+                    className="field h-12 w-full min-w-0 py-0 font-semibold sm:w-auto"
+                    aria-label="Gate"
+                  >
+                    {securityGates.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
+                  </select>
+                ) : (
                   <select
                     value={activeGate}
                     onChange={(event) => { setGate(event.target.value); reset() }}
@@ -356,7 +436,7 @@ export function GateTerminalPage() {
                   >
                     {gates.map((name) => <option key={name} value={name}>{name}</option>)}
                   </select>
-                )}
+                ))}
                 <div role="group" aria-label="How the card is read" className="min-w-0">
                   <SegmentedControl<Method>
                     size="lg"
@@ -367,6 +447,35 @@ export function GateTerminalPage() {
                   />
                 </div>
               </div>
+
+              {activeSecurityGate && (
+                <div className="mt-4 flex items-center gap-3 rounded-xl border border-line px-3.5 py-3">
+                  <MapPin size={20} className={cn('shrink-0', gpsZoneOk ? 'text-success' : 'text-ink-3')} aria-hidden="true" />
+                  <div className="min-w-0 flex-1">
+                    <p className={cn('truncate text-ui font-semibold', gpsZoneOk ? 'text-success' : gps ? 'text-critical' : 'text-ink')}>
+                      {!gps
+                        ? `${activeSecurityGate.name} · location needed`
+                        : gps.accuracyM > 75
+                          ? `GPS too weak · ±${Math.round(gps.accuracyM)} m`
+                          : !isFreshReading(gps)
+                            ? 'Location is out of date'
+                            : gpsZoneOk
+                              ? `In site zone · ${gpsDistanceM} m from gate`
+                              : 'You are out of site zone'}
+                    </p>
+                    <p className="truncate text-label text-ink-3">
+                      {gpsError && !gps
+                        ? gpsError
+                        : gps
+                          ? `${gpsDistanceM ?? '—'} m from ${activeSecurityGate.name} (allowed ${activeSecurityGate.radiusM} m) · GPS ±${Math.round(gps.accuracyM)} m`
+                          : `Scanning is allowed within ${activeSecurityGate.radiusM} m of this gate.`}
+                    </p>
+                  </div>
+                  <Button type="button" variant="secondary" size="sm" icon={<LocateFixed size={15} />} loading={gpsBusy} onClick={() => void captureGps(true)}>
+                    Update
+                  </Button>
+                </div>
+              )}
 
               {cameraOpen && mode === 'QR scan' ? (
                 <div className="mt-5">
@@ -501,7 +610,7 @@ function Verdict({ tone, title, who, code, reason }: { tone: 'success' | 'critic
 }
 
 /** A checked card: the verdict, who it is, the three checks, and the one thing to do next. */
-function ScanResult({ scan, code, eligible, gate, problem, acting, logging, onConfirm, onRefuse, onCancel }: {
+function ScanResult({ scan, code, eligible, gate, problem, acting, logging, manualRequired, manualReason, onManualReasonChange, onConfirm, onRefuse, onCancel }: {
   scan: GateScan
   /** The code as it was scanned or typed, for a card that is not on record. */
   code: string
@@ -511,6 +620,10 @@ function ScanResult({ scan, code, eligible, gate, problem, acting, logging, onCo
   problem: Problem | null
   acting: boolean
   logging: boolean
+  /** Typed (manual) entry: the guard must give a reason before the movement can be recorded. */
+  manualRequired: boolean
+  manualReason: string
+  onManualReasonChange: (value: string) => void
   onConfirm: () => void
   onRefuse: () => void
   onCancel: () => void
@@ -518,7 +631,11 @@ function ScanResult({ scan, code, eligible, gate, problem, acting, logging, onCo
   const photoSrc = usePhotoSrc(scan.kind === 'worker' && scan.id ? photoPath('worker', scan.id, scan.photoTag) : null)
   const outbound = scan.suggestedDirection === 'OUT'
   const notice = eligible ? scan.notice : ''
-  const checks = scan.found ? [scan.identification, scan.induction, scan.authorization].filter((item): item is NonNullable<typeof item> => Boolean(item)) : []
+  const baseChecks = scan.found ? [scan.identification, scan.induction, scan.authorization].filter((item): item is NonNullable<typeof item> => Boolean(item)) : []
+  // When the zone passed, the zone line is shown as well; when it refused, the authorization line already carries that reason.
+  const checks = scan.geo?.enforced && scan.geo.ok && scan.found
+    ? [...baseChecks, { label: 'Site zone', value: `Within ${scan.geo.radiusM ?? '—'} m (${scan.geo.distanceM ?? '—'} m away)`, verified: true }]
+    : baseChecks
   const shownCode = scan.code || code
   return (
     <div aria-live="polite">
@@ -554,12 +671,41 @@ function ScanResult({ scan, code, eligible, gate, problem, acting, logging, onCo
         </ul>
       )}
 
+      {scan.attendance && (
+        <div className="border-t border-line px-4 py-2.5 sm:px-6">
+          <p className="text-label leading-snug text-ink-2">
+            <span className="font-semibold text-ink">{scan.attendance.shift} shift</span>
+            {' · '}{formatDate(scan.attendance.attendanceDate)}
+            {scan.attendance.rosteredShift !== scan.attendance.shift && <> · rostered: {scan.attendance.rosteredShift}</>}
+            {scan.attendance.alreadyIn && scan.attendance.lastInAt && <> · already in at {formatTime(scan.attendance.lastInAt)}</>}
+          </p>
+        </div>
+      )}
+
       <div className="border-t border-line p-4 sm:px-6 sm:py-5">
         {problem && <div className="mb-3"><InlineAlert tone="critical" title={problem.title}>{problem.message}</InlineAlert></div>}
         {eligible ? (
-          <Button type="button" variant="primary" size="lg" onClick={onConfirm} disabled={logging} loading={acting} icon={outbound ? <LogOut size={20} /> : <LogIn size={20} />} className="h-14 w-full text-lead">
-            {outbound ? 'Record exit' : 'Record entry'}
-          </Button>
+          <>
+            {manualRequired && (
+              <div className="mb-3">
+                <label htmlFor="gate-manual-reason" className="label">Reason for manual entry<span className="ml-0.5 text-critical">*</span></label>
+                <textarea
+                  id="gate-manual-reason"
+                  value={manualReason}
+                  onChange={(event) => onManualReasonChange(event.target.value)}
+                  rows={2}
+                  maxLength={500}
+                  placeholder="e.g. Card forgotten — photo checked"
+                  className="field w-full resize-y py-2 leading-relaxed"
+                  aria-invalid={manualReason.trim().length > 0 && manualReason.trim().length < 10}
+                />
+                <p className="mt-1 text-meta text-ink-3">At least 10 characters. This reason is saved with the entry.</p>
+              </div>
+            )}
+            <Button type="button" variant="primary" size="lg" onClick={onConfirm} disabled={logging || (manualRequired && manualReason.trim().length < 10)} loading={acting} icon={outbound ? <LogOut size={20} /> : <LogIn size={20} />} className="h-14 w-full text-lead">
+              {outbound ? 'Record exit' : 'Record entry'}
+            </Button>
+          </>
         ) : (
           <Button type="button" variant="danger" size="lg" onClick={onRefuse} disabled={acting} loading={logging} className="h-14 w-full text-lead">Record refusal</Button>
         )}

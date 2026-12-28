@@ -118,6 +118,56 @@ export interface AuditEvent {
   source?: 'workflow' | 'activity' | string
 }
 
+/** One GPS point a scanning device reported: where it is, how accurate that is, and when it was taken. */
+export interface GateGpsReading {
+  lat: number
+  lng: number
+  /** Metres of uncertainty the device reported for this reading. */
+  accuracyM: number
+  /** ISO time the reading was taken on the device. */
+  capturedAt: string
+}
+
+/** The server's site-zone verdict for a scan: how far the reading was from the gate point. */
+export interface GateZoneVerdict {
+  enforced: boolean
+  ok: boolean
+  withinZone: boolean
+  code: string
+  message: string
+  gateId: string
+  distanceM: number | null
+  accuracyM: number | null
+  radiusM: number | null
+  lat: number | null
+  lng: number | null
+  capturedAt: string | null
+}
+
+/** A security gate set up by an administrator: a named GPS point and the radius scanning is allowed within. */
+export interface SecurityGate {
+  id: string
+  projectId: string
+  name: string
+  area: string
+  lat: number
+  lng: number
+  radiusM: number
+  active: boolean
+  createdByName: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface SecurityGateInput {
+  name?: string
+  area?: string
+  lat?: number
+  lng?: number
+  radiusM?: number
+  active?: boolean
+}
+
 export interface GateEvent {
   id: string
   projectId?: string
@@ -126,6 +176,14 @@ export interface GateEvent {
   name: string
   direction: string
   gate: string
+  gateId?: string
+  gpsLat?: number | null
+  gpsLng?: number | null
+  gpsAccuracyM?: number | null
+  gpsDistanceM?: number | null
+  shift?: string
+  attendanceDate?: string
+  manualReason?: string
   method: string
   result: string
   detail: string
@@ -299,6 +357,8 @@ export interface GateData {
   events: GateEvent[]
   stats: GateStats
   gateLocations: GateLocation[]
+  /** Administrator-set gates with GPS points (active ones only); empty on sites that have none yet. */
+  securityGates: SecurityGate[]
   pendingList: RecordRow[]
   insideWorkerList: RecordRow[]
   insideVisitorList: RecordRow[]
@@ -311,6 +371,79 @@ export interface GateCheck {
   label: string
   value: string
   verified: boolean
+}
+
+export type WorkShift = 'Day' | 'Night'
+
+/** The shift window a worker scan falls in, and whether they are already marked in for it. */
+export interface GateAttendanceInfo {
+  shift: WorkShift
+  attendanceDate: string
+  rosteredShift: WorkShift
+  alreadyIn: boolean
+  lastInAt: string | null
+}
+
+/** Day/Night timing boundaries ("HH:MM") for one project. Night attendance belongs to its start date. */
+export interface SecurityShiftConfig {
+  day: { start: string; end: string }
+  night: { start: string; end: string }
+}
+
+/** One weekly roster entry: a worker's shift from a date until superseded. */
+export interface ShiftAssignment {
+  id: string
+  projectId: string
+  workerId: string
+  workerCode: string
+  workerName: string
+  shift: WorkShift
+  effectiveFrom: string
+  effectiveTo: string
+  createdByName: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface ShiftAssignmentInput {
+  workerId: string
+  shift: WorkShift
+  effectiveFrom: string
+  effectiveTo?: string
+}
+
+export interface AttendanceWorker {
+  workerId: string
+  code: string
+  name: string
+  trade: string
+  owner: string
+  gender: string
+  employmentType: string
+  rosteredShift: WorkShift
+  insideNow: boolean
+  firstInAt: string | null
+  manual: boolean
+}
+
+export interface GateAttendance {
+  date: string
+  shift: WorkShift
+  config: SecurityShiftConfig
+  window: { startsAt: string | null; endsAt: string | null }
+  counts: {
+    present: number
+    insideNow: number
+    male: number
+    female: number
+    other: number
+    genderUnspecified: number
+    inHouse: number
+    contractor: number
+    employmentUnspecified: number
+  }
+  assignedCount: number
+  present: AttendanceWorker[]
 }
 
 export interface GateScan {
@@ -330,6 +463,12 @@ export interface GateScan {
   identification?: GateCheck
   induction?: GateCheck
   authorization?: GateCheck
+  /** The site-zone check itself, shown as a fourth line when a gate point is enforced. */
+  siteZone?: GateCheck
+  gateId?: string
+  gateName?: string
+  geo?: GateZoneVerdict
+  attendance?: GateAttendanceInfo
   idCard?: { state: IdCardState; rejected: boolean; reason: string; decidedBy: string; decidedAt: string | null }
   message: string
   /** Set when entry is allowed but the guard should pass something on, such as a card that runs out soon. */

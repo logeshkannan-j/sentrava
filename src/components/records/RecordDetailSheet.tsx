@@ -19,6 +19,7 @@ import { WorkflowHistoryList, WorkflowPanel } from './WorkflowPanel'
 import { WorkflowStepDialog } from './WorkflowStepDialog'
 import { WorkflowTransitionDialog } from './WorkflowTransitionDialog'
 import { WorkerPhotoSection } from '../idcards/PersonPhoto'
+import { requestWorkerReview } from '../../lib/worker-review'
 
 /** "A, B or C": the roles that may do a step. */
 const anyOf = (names: string[]) => (names.length > 1 ? `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}` : names[0] ?? '')
@@ -70,7 +71,7 @@ function MetaValue({ type, fieldKey, value, meta, depth = 0 }: { type: string; f
 const asBuiltin = (action: WorkflowStepAction): WorkflowAction => ({ action: action.action, to: action.to, evidence: action.evidence.map((item) => item.key), reason: action.reason })
 
 export function RecordDetailSheet({ recordId, open, onClose }: { recordId: string; open: boolean; onClose: () => void }) {
-  const { projectId, projects } = useApp()
+  const { projectId, projects, navigate } = useApp()
   const [tab, setTab] = useState('overview')
   const [editOpen, setEditOpen] = useState(false)
   const [pendingAction, setPendingAction] = useState<WorkflowAction | null>(null)
@@ -90,7 +91,16 @@ export function RecordDetailSheet({ recordId, open, onClose }: { recordId: strin
   const workflow = workflowQuery.data?.workflow
   const readOnly = projectId === 'all'
   const project = projects.find((item) => item.id === record?.projectId)
-  const runStep = (action: WorkflowStepAction) => { if (action.kind === 'builtin') setPendingAction(asBuiltin(action)); else setPendingStep(action) }
+  const runStep = (action: WorkflowStepAction) => {
+    // Accepting or rejecting a worker happens in ID cards, with the photo, the ID and the registration ticks in view.
+    if (record?.type === 'worker' && (action.action === 'verify_worker' || action.action === 'reject_worker')) {
+      requestWorkerReview(record.id)
+      onClose()
+      navigate('id-cards')
+      return
+    }
+    if (action.kind === 'builtin') setPendingAction(asBuiltin(action)); else setPendingStep(action)
+  }
 
   return (
     <>

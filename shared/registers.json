@@ -214,6 +214,9 @@
       "fields": [
         { "key": "designation", "label": "Designation", "type": "text", "placeholder": "e.g. Rigging supervisor" },
         { "key": "bloodGroup", "label": "Blood group", "type": "select", "options": ["A+", "A-", "B+", "B-", "O+", "O-", "AB+", "AB-"] },
+        { "key": "gender", "label": "Gender", "type": "select", "options": ["Male", "Female", "Other"] },
+        { "key": "employmentType", "label": "Employment type", "type": "select", "options": ["In-house", "Contractor"] },
+        { "key": "shift", "label": "Shift", "type": "select", "options": ["Day", "Night"] },
         { "key": "phone", "label": "Phone", "type": "text", "placeholder": "+91 98••• ••210" },
         { "key": "emergencyContact", "label": "Emergency contact", "type": "text", "placeholder": "Name · relationship · phone" },
         { "key": "idNumber", "label": "Government ID reference", "type": "text", "placeholder": "Masked ID reference" },

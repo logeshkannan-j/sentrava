@@ -136,7 +136,7 @@ function PaletteBody({ seed }: { seed: string }) {
         result.push({
           id: `record-${record.id}`, group: 'Records', label: record.name, hint: page?.label ?? record.module, code: isDocumentType(record.type) ? record.code : undefined, status: record.status,
           icon: page?.icon ?? FileText,
-          onSelect: () => openRecord({ id: record.id, type: record.type, module: record.module }),
+          onSelect: () => openRecord({ id: record.id, type: record.type, module: record.module, status: record.status }),
         })
       })
     }
