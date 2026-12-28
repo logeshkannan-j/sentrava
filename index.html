@@ -2,6 +2,7 @@
 <html lang="en" data-theme="light">
   <head>
     <meta charset="UTF-8" />
+    <link rel="preload" as="image" href="/brand/santra-mark.png" fetchpriority="high" />
     <link rel="icon" type="image/png" href="/brand/santra-mark-192.png" />
     <link rel="apple-touch-icon" href="/brand/santra-mark-192.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
@@ -9,6 +10,10 @@
     <meta name="theme-color" content="#ffffff" />
     <meta name="description" content="SANTRA — safety-first construction EHS, workforce and site intelligence. Raise PPE and material requests, track permits, observations, incidents and compliance in one secure workspace." />
     <title>SANTRA &mdash; Construction Safety &amp; EHS Intelligence</title>
+    <script>
+      // GitHub Pages can only serve files, not run the app, so its copy of this page forwards to the live site.
+      if (/\.github\.io$/.test(location.hostname)) location.replace('https://sentrava-safety.onrender.com/' + location.hash)
+    </script>
     <script>
       // Use the saved colour theme and text size before the first paint, so dark-theme users get a dark
       // loading screen instead of a white flash and nothing changes size once the app starts.
@@ -35,25 +40,30 @@
       })()
     </script>
     <style>
-      /* Loading screen: the S is laid down like a road, the hard hat lands on it, the name comes up, and a road
-         keeps moving underneath for as long as the app is still loading. */
+      /* Loading screen: the logo and the name, nothing else. The S is laid down like a road, the hard hat settles
+         on it, the letters rise, and lane markings run down the road for as long as the app is still loading. */
       html { background: #ffffff; }
-      #boot-splash { position: fixed; inset: 0; z-index: 99999; display: grid; place-items: center; background: #ffffff; color: #101418; font-family: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif; transition: opacity .2s ease; }
-      #boot-splash .mark { display: grid; justify-items: center; gap: 10px; padding: 24px; }
-      #boot-splash .logo { width: 112px; height: 112px; overflow: visible; }
-      #boot-splash .lay { stroke-dasharray: 100; animation: boot-lay .8s cubic-bezier(.45,.05,.3,1) both; }
-      #boot-splash .hat { transform-box: fill-box; transform-origin: 50% 100%; animation: boot-hat .5s cubic-bezier(.3,1.35,.5,1) .6s both; }
-      #boot-splash .name, #boot-splash .tag { animation: boot-up .35s ease-out .75s both; }
-      #boot-splash .name { font-size: 24px; font-weight: 700; letter-spacing: .2em; padding-left: .2em; line-height: 1.2; }
-      #boot-splash .tag { font-size: 15px; line-height: 1.4; color: #48515c; text-align: center; }
-      #boot-splash .bar { width: 176px; height: 12px; overflow: hidden; background: #101418; margin-top: 12px; border-radius: 4px; }
-      #boot-splash .bar i { display: block; width: 208px; height: 2px; margin-top: 5px; background: repeating-linear-gradient(90deg, #ffc61a 0 18px, transparent 18px 32px); animation: boot-road .6s linear infinite; }
+      #boot-splash { position: fixed; inset: 0; z-index: 99999; display: grid; place-items: center; background: #ffffff; color: #101418; font-family: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif; transition: opacity .28s ease; }
+      #boot-splash .mark { display: grid; justify-items: center; padding: 24px; }
+      #boot-splash .logo { width: clamp(148px, 24vmin, 200px); height: auto; overflow: visible; }
+      #boot-splash .word { width: clamp(164px, 26vmin, 220px); height: auto; margin-top: 18px; fill: currentColor; }
+      #boot-splash .lay { stroke-dasharray: 100; animation: boot-lay .75s cubic-bezier(.5,.05,.2,1) both; }
+      #boot-splash .hat { animation: boot-hat .5s cubic-bezier(.2,.9,.25,1) .45s both; }
+      #boot-splash .lane { stroke-dasharray: 5 5; animation: boot-in .3s linear .8s both, boot-lane .55s linear infinite; }
+      #boot-splash .word path { animation: boot-up .45s cubic-bezier(.2,.8,.2,1) both; }
+      #boot-splash .word path:nth-child(1) { animation-delay: 0.55s; }
+      #boot-splash .word path:nth-child(2) { animation-delay: 0.60s; }
+      #boot-splash .word path:nth-child(3) { animation-delay: 0.65s; }
+      #boot-splash .word path:nth-child(4) { animation-delay: 0.70s; }
+      #boot-splash .word path:nth-child(5) { animation-delay: 0.75s; }
+      #boot-splash .word path:nth-child(6) { animation-delay: 0.80s; }
       @keyframes boot-lay { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 0; } }
-      @keyframes boot-hat { from { opacity: 0; transform: translateY(-90px) rotate(-10deg); } to { opacity: 1; transform: none; } }
-      @keyframes boot-up { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
-      @keyframes boot-road { to { transform: translateX(-32px); } }
-      @media (prefers-reduced-motion: reduce) { #boot-splash .lay, #boot-splash .hat, #boot-splash .name, #boot-splash .tag, #boot-splash .bar i { animation: none; } }
-      #boot-retry { margin-top: 12px; display: grid; justify-items: center; gap: 10px; max-width: 300px; text-align: center; font-size: 15px; line-height: 1.5; color: #48515c; }
+      @keyframes boot-hat { from { opacity: 0; transform: translateY(-56px); } to { opacity: 1; transform: none; } }
+      @keyframes boot-in { from { opacity: 0; } to { opacity: 1; } }
+      @keyframes boot-lane { from { stroke-dashoffset: 10; } to { stroke-dashoffset: 0; } }
+      @keyframes boot-up { from { opacity: 0; transform: translateY(700px); } to { opacity: 1; transform: none; } }
+      @media (prefers-reduced-motion: reduce) { #boot-splash .lay, #boot-splash .hat, #boot-splash .lane, #boot-splash .word path { animation: none; } }
+      #boot-retry { margin-top: 28px; display: grid; justify-items: center; gap: 10px; max-width: 300px; text-align: center; font-size: 15px; line-height: 1.5; color: #48515c; }
       #boot-retry p { margin: 0; }
       #boot-retry button { min-height: 40px; border: 1px solid #d2d7de; border-radius: 10px; background: #fff; padding: 8px 18px; font: inherit; font-weight: 600; color: #101418; cursor: pointer; }
       #boot-retry button:hover { background: #f6f7f9; }
@@ -62,8 +72,6 @@
       #boot-retry small:empty { display: none; }
       html[data-theme="dark"] { background: #0e1012; }
       html[data-theme="dark"] #boot-splash { background: #0e1012; color: #f1f3f5; }
-      html[data-theme="dark"] #boot-splash .tag { color: #bbc2ca; }
-      html[data-theme="dark"] #boot-splash .bar { background: #25292f; }
       html[data-theme="dark"] #boot-retry { color: #bbc2ca; }
       html[data-theme="dark"] #boot-retry button { border-color: #3a414a; background: #15181b; color: #f1f3f5; }
       html[data-theme="dark"] #boot-retry button:hover { background: #1b1f23; }
@@ -74,22 +82,22 @@
   <body>
     <div id="boot-splash" aria-hidden="true">
       <div class="mark">
-        <svg class="logo" viewBox="0 0 512 512" width="112" height="112">
+        <svg class="logo" viewBox="60 20 392 468">
           <defs>
             <mask id="boot-road" maskUnits="userSpaceOnUse" x="0" y="0" width="512" height="512">
-              <path class="lay" pathLength="100" fill="none" stroke="#fff" stroke-width="112" d="M300 172 C 150 150 60 190 100 245 C 140 300 400 300 385 370 C 372 420 260 440 150 478" />
+              <path class="lay" pathLength="100" fill="none" stroke="#fff" stroke-width="104" d="M172 168 C164 170 137 168 125 178 C113 188 97 215 98 228 C99 242 118 252 130 259 C142 266 153 267 170 271 C187 275 210 281 230 285 C250 290 271 293 290 298 C309 304 327 308 342 318 C357 328 380 343 380 356 C380 369 355 387 340 398 C325 409 308 413 290 421 C272 429 249 440 230 448 C211 456 185 464 176 467 L 130 484" />
             </mask>
             <!-- Drops the pale wedges in the picture (anything bluish-white), which show up on the dark screen. -->
             <filter id="boot-clean" color-interpolation-filters="sRGB"><feColorMatrix values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 -1.2 1 0" /></filter>
-            <clipPath id="boot-below"><path d="M0 184 H87 L128 148 L179 138 L235 160 V187 H512 V512 H0 Z" /></clipPath>
-            <clipPath id="boot-above"><path d="M0 0 H512 V187 H235 V160 L179 138 L128 148 L87 184 H0 Z" /></clipPath>
+            <clipPath id="boot-below"><path d="M0 184 H87 L128 148 L165 139 V187 H512 V512 H0 Z" /></clipPath>
+            <clipPath id="boot-above"><path d="M0 0 H512 V188 H164 V139 L128 148 L87 184 H0 Z" /></clipPath>
           </defs>
-          <g mask="url(#boot-road)"><image href="/brand/santra-mark-192.png" width="512" height="512" filter="url(#boot-clean)" clip-path="url(#boot-below)" /></g>
-          <g class="hat"><image href="/brand/santra-mark-192.png" width="512" height="512" filter="url(#boot-clean)" clip-path="url(#boot-above)" /></g>
+          <g mask="url(#boot-road)"><image href="/brand/santra-mark.png" width="512" height="512" filter="url(#boot-clean)" clip-path="url(#boot-below)" /></g>
+          <path class="lane" pathLength="100" fill="none" stroke="#fff" stroke-width="8" d="M172 168 C164 170 137 168 125 178 C113 188 97 215 98 228 C99 242 118 252 130 259 C142 266 153 267 170 271 C187 275 210 281 230 285 C250 290 271 293 290 298 C309 304 327 308 342 318 C357 328 380 343 380 356 C380 369 355 387 340 398 C325 409 308 413 290 421 C272 429 249 440 230 448 C270 430 245 442 218 453" />
+          <g class="hat"><image href="/brand/santra-mark.png" width="512" height="512" filter="url(#boot-clean)" clip-path="url(#boot-above)" /></g>
         </svg>
-        <div class="name">SANTRA</div>
-        <div class="tag">Construction safety and EHS intelligence</div>
-        <div class="bar"><i></i></div>
+        <!-- The name in the app's own lettering (Anek Tamil bold), as shapes so no font has to load first. -->
+        <svg class="word" viewBox="0 -1310 8610 1350"><path d="M513 27Q424 27 347 16Q269 4 206 -14Q142 -33 94 -53L67 -341Q146 -304 254 -272Q362 -241 483 -241Q600 -241 650 -270Q699 -300 699 -363L699 -370Q699 -412 677 -438Q654 -465 602 -487Q549 -510 460 -536Q326 -576 237 -625Q147 -674 103 -747Q59 -821 59 -934L59 -947Q59 -1121 178 -1213Q296 -1305 526 -1305Q664 -1305 765 -1281Q865 -1257 935 -1224L962 -956Q885 -993 788 -1018Q690 -1044 579 -1044Q501 -1044 457 -1031Q412 -1018 394 -993Q376 -969 376 -934L376 -930Q376 -894 397 -867Q417 -840 471 -815Q524 -790 623 -761Q756 -722 844 -677Q931 -633 975 -562Q1018 -492 1018 -375L1018 -359Q1018 -166 893 -69Q768 27 513 27Z" /><path d="M1383 0L1749 -1278L2219 -1278L2583 0L2267 0L1996 -1072L1973 -1072L1699 0ZM1694 -301L1694 -544L2270 -544L2270 -301Z" /><path d="M3433 -1279L3779 -341L3793 -341L3779 -881L3779 -1279L4077 -1279L4077 0L3658 0L3299 -959L3286 -959L3300 -407L3300 0L3002 0L3002 -1279Z" /><path d="M4877 0L4877 -1218L5190 -1218L5190 0ZM4524 -1017L4524 -1278L5542 -1278L5542 -1017Z" /><path d="M6708 0L6683 -241Q6677 -305 6658 -345Q6639 -386 6600 -405Q6561 -425 6496 -425L6207 -426L6207 -665L6508 -666Q6606 -666 6649 -709Q6692 -752 6692 -838L6692 -858Q6692 -943 6650 -985Q6607 -1028 6507 -1028L6205 -1028L6205 -1278L6552 -1278Q6787 -1278 6896 -1187Q7004 -1096 7004 -925L7004 -899Q7004 -770 6938 -698Q6872 -626 6737 -616L6737 -572L6673 -615Q6789 -607 6853 -567Q6917 -527 6948 -455Q6978 -384 6992 -278L7029 0ZM5990 0L5990 -1278L6294 -1278L6294 -579L6296 -463L6296 0Z" /><path d="M7387 0L7753 -1278L8223 -1278L8587 0L8271 0L8000 -1072L7977 -1072L7703 0ZM7698 -301L7698 -544L8274 -544L8274 -301Z" /></svg>
       </div>
     </div>
     <div id="root"></div>
